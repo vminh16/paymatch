@@ -1,0 +1,519 @@
+import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
+import { motion } from 'motion/react'
+import { useState, type ReactNode } from 'react'
+import type { BotId } from '../api/types'
+import { BOTS } from '../bots'
+import { reasonLabel } from '../labels'
+import { cn } from '../lib/cn'
+import { dayLabel, shortTime, vnd } from '../lib/format'
+import * as core from '../sandbox/core'
+import type { Invoice, Verification } from '../sandbox/model'
+import { unlockOf, UNLOCK_TEXT } from '../sandbox/reasons'
+import { useSandbox } from '../sandbox/view'
+import { BotAvatar } from './BotAvatar'
+import { StepUp } from './StepUp'
+import { TOOL_LABEL } from './ThinkingTimeline'
+import { Button } from './ui/button'
+
+// Everything the owner can do with one invoice, by status. Used in the right pane and inline in chat.
+// The UI only calls merchant-style endpoints; Gate re-checks every payment and the rail moves the money.
+
+const CHANNEL: Record<string, string> = { bank_transfer: 'Chuyển khoản', virtual_card: 'Thẻ ảo dùng một lần', escrow: 'Giải ngân từ cọc tạm giữ' }
+const fmtDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
+
+function useRun() {
+  const [error, setError] = useState<string | null>(null)
+  const run = <T,>(fn: () => T): T | undefined => {
+    setError(null)
+    try {
+      return fn()
+    } catch (e) {
+      setError(e instanceof core.ApiError ? e.message : 'Có lỗi, thử lại')
+      return undefined
+    }
+  }
+  return { error, run, setError }
+}
+const ErrorLine = ({ error }: { error: string | null }) => (error ? <p role="alert" className="text-[13px] text-red">{error}</p> : null)
+
+const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
+  <dl className="divide-y divide-line rounded-xl border border-line text-[13px]">
+    {rows.map(([k, v]) => (
+      <div key={k} className="flex gap-3 px-3 py-2">
+        <dt className="w-24 shrink-0 text-muted">{k}</dt>
+        <dd className="min-w-0 flex-1 font-medium break-words">{v}</dd>
+      </div>
+    ))}
+  </dl>
+)
+
+export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: (bot: BotId) => void }) {
+  const s = useSandbox()
+  const inv = s.invoices.find((i) => i.invoice_id === invoiceId)
+  if (!inv) return null
+  switch (inv.status) {
+    case 'new':
+    case 'investigating':
+      return <InvestigationLive invoice={inv} />
+    case 'pending_approval':
+      return <PendingDecision invoice={inv} />
+    case 'blocked':
+      return <Unlock invoice={inv} onAsk={onAsk} />
+    case 'approved':
+    case 'scheduled':
+    case 'paying':
+    case 'auto_pay_eligible':
+      return <PaymentProgress invoice={inv} />
+    case 'escrow_held':
+      return <EscrowHeld invoice={inv} />
+    case 'paid':
+      return <Receipt invoice={inv} />
+    case 'rejected':
+      return <Rejected invoice={inv} />
+    default:
+      return null
+  }
+}
+
+// ---------- intelligence loop: live investigation ----------
+export function InvestigationLive({ invoice }: { invoice: Invoice }) {
+  useSandbox()
+  const job = core.latestJobOf(invoice.invoice_id)
+  if (!job) return null
+  const events = core.visibleEvents(job.job_id)
+  const bots = [...new Set(job.events.filter((e) => e.bot_id && e.bot_id !== 'chief-accountant').map((e) => e.bot_id!))]
+  return (
+    <div aria-live="polite" className="space-y-1">
+      <p className="mb-2 text-[13px] text-muted">Kế toán trưởng giao việc cho {bots.length} bot, mỗi bot chỉ đọc dữ liệu, không bot nào chi được tiền.</p>
+      {bots.map((bot) => {
+        const mine = events.filter((e) => e.bot_id === bot)
+        const done = mine.find((e) => e.event === 'bot.finished')
+        const tool = mine.find((e) => e.event === 'bot.tool_called')?.tool_id
+        const state = done ? 'done' : mine.length ? 'running' : 'waiting'
+        return (
+          <div key={bot} className={cn('flex items-center gap-2.5 rounded-lg px-1 py-1 text-[13px] transition-opacity', state === 'waiting' && 'opacity-45')}>
+            <BotAvatar id={bot} size={26} animated={state === 'running'} />
+            <span className="min-w-0 flex-1">
+              <span className="font-medium">{BOTS[bot].name}</span>{' '}
+              <span className="text-muted">{state === 'waiting' ? 'chờ lượt' : tool ? TOOL_LABEL[tool] : 'nhận việc'}{state === 'running' && '…'}</span>
+            </span>
+            {state === 'running' && <motion.span aria-hidden className="size-1.5 rounded-full bg-ink" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, repeat: Infinity }} />}
+            {done && <span aria-label={done.severity === 'green' ? 'Không có vấn đề' : 'Có điểm cần xem'} className={cn('size-2.5 rounded-full', done.severity === 'red' ? 'bg-red' : done.severity === 'yellow' ? 'bg-[#e0a100]' : 'bg-green')} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ---------- action loop: approve ----------
+function PendingDecision({ invoice }: { invoice: Invoice }) {
+  const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>('idle')
+  if (mode === 'approve') return <ApproveFlow invoice={invoice} onCancel={() => setMode('idle')} />
+  if (mode === 'reject') return <RejectFlow invoice={invoice} onCancel={() => setMode('idle')} />
+  const preview = core.approvalPreview(invoice.invoice_id)
+  return (
+    <div className="space-y-2">
+      {preview.verification_required && <Notice tone="amber" icon={<Phone size={15} />}>Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.</Notice>}
+      <div className="flex gap-2">
+        <Button variant="primary" className="flex-1" disabled={preview.gate_decision === 'DENY' || preview.review_only} onClick={() => setMode('approve')}>
+          Duyệt {vnd(invoice.parsed.total_vnd)}
+        </Button>
+        <Button variant="outline" onClick={() => setMode('reject')}>Từ chối</Button>
+      </div>
+      {preview.review_only && <p className="text-xs text-muted">Quy tắc chi tiền đang ở chế độ chỉ đối soát: bạn tự trả bên ngoài.</p>}
+    </div>
+  )
+}
+
+export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
+  useSandbox()
+  const p = core.approvalPreview(invoice.invoice_id)
+  const [payOn, setPayOn] = useState(p.pay_on)
+  const [verification, setVerification] = useState<Verification['result'] | null>(null)
+  const [signing, setSigning] = useState(false)
+  const { error, run } = useRun()
+  const escrow = p.channel === 'escrow'
+  const v = p.verification_required && verification ? { result: verification } : null
+  const ready = p.gate_decision !== 'DENY' && (!p.verification_required || verification === 'confirmed')
+
+  if (signing)
+    return (
+      <div className="space-y-2">
+        <StepUp
+          actionHash={core.approveActionHash(invoice.invoice_id, p.intent_hash, p.job_id, v)}
+          summary={`${escrow ? 'giải ngân' : 'trả'} ${vnd(p.amount_vnd)} cho ${p.payee?.account_name}`}
+          onCancel={() => setSigning(false)}
+          onProof={(proof) => {
+            const ok = run(() => core.approve(invoice.invoice_id, { intent_hash: p.intent_hash, job_id: p.job_id, auth_proof: proof, verification: v ?? undefined, pay_on: payOn }))
+            if (!ok) setSigning(false)
+          }}
+        />
+        <ErrorLine error={error} />
+      </div>
+    )
+
+  return (
+    <div className="space-y-3">
+      <Rows
+        rows={[
+          ['Trả cho', p.payee ? <span key="payee">{p.payee.account_name}<span className="block text-xs font-normal text-muted">{p.payee.kind === 'card_merchant' ? 'Mã cửa hàng thẻ' : p.payee.bank_name} {p.payee.account_number_masked} · lấy từ danh bạ đã xác minh, không lấy từ hóa đơn</span></span> : 'Chưa có tài khoản đã xác minh'],
+          ['Số tiền', <span key="amount" className="tabular-nums">{vnd(p.amount_vnd)}</span>],
+          ['Kênh', CHANNEL[p.channel]],
+        ]}
+      />
+      {!escrow && (
+        <fieldset className="text-[13px]">
+          <legend className="mb-1.5 text-xs text-muted">Ngày trả</legend>
+          <div className="flex gap-2">
+            {[...new Set([p.pay_on, core.getState().today])].sort().map((d) => (
+              <label key={d} className={cn('relative flex flex-1 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5', payOn === d ? 'border-ink bg-hover font-medium' : 'border-line')}>
+                <input type="radio" name="pay_on" className="sr-only" checked={payOn === d} onChange={() => setPayOn(d)} />
+                {d === core.getState().today ? 'Trả ngay hôm nay' : `Đến hạn ${dayLabel(d)}`}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <GateLine decision={p.gate_decision} reasons={p.gate_reasons} />
+      {p.verification_required && (
+        <fieldset className="rounded-xl border border-amber/30 bg-amber-soft/60 px-3 py-2.5 text-[13px]">
+          <legend className="sr-only">Kết quả gọi xác minh</legend>
+          <p className="mb-2">Gọi số lưu trong hợp đồng <span className="font-medium tabular-nums">{core.getState().vendors.find((x) => x.vendor_id === invoice.vendor_id)?.phone_on_file}</span>, không dùng số trong tin nhắn. Kết quả:</p>
+          {(['confirmed', 'not_reachable', 'denied_by_vendor'] as const).map((r) => (
+            <label key={r} className="flex items-center gap-2 py-0.5">
+              <input type="radio" name="verification" checked={verification === r} onChange={() => setVerification(r)} />
+              {r === 'confirmed' ? 'Người bán xác nhận đúng tài khoản và số tiền' : r === 'not_reachable' ? 'Không liên lạc được' : 'Người bán nói không phải họ'}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <ErrorLine error={error} />
+      <div className="flex gap-2">
+        <Button variant="primary" className="flex-1" disabled={!ready} onClick={() => setSigning(true)}>Xác thực và duyệt</Button>
+        <Button variant="outline" onClick={onCancel}>Hủy</Button>
+      </div>
+    </div>
+  )
+}
+
+function GateLine({ decision, reasons }: { decision: string; reasons: { code: string; detail: string }[] }) {
+  const why = reasons.filter((r) => r.code !== 'APPROVAL_MISSING' || reasons.length === 1)
+  return (
+    <div className={cn('rounded-xl px-3 py-2.5 text-[13px]', decision === 'DENY' ? 'bg-red-soft text-red' : 'bg-ground')}>
+      <p className="font-medium">{decision === 'DENY' ? 'Payment Gate sẽ chặn khoản này' : 'Payment Gate: cần bạn duyệt'}</p>
+      <ul className="mt-1 space-y-0.5 text-muted">
+        {why.map((r) => <li key={r.code} className={decision === 'DENY' ? 'text-red' : undefined}>{r.detail}</li>)}
+      </ul>
+      {decision !== 'DENY' && <p className="mt-1 text-xs text-muted">Lúc chi, Gate kiểm lại toàn bộ; hóa đơn, người nhận hay số tiền đổi thì lần duyệt mất hiệu lực.</p>}
+    </div>
+  )
+}
+
+function Notice({ tone, icon, children }: { tone: 'red' | 'amber' | 'muted' | 'green'; icon?: ReactNode; children: ReactNode }) {
+  const cls = { red: 'bg-red-soft text-red', amber: 'bg-amber-soft text-amber', muted: 'bg-ground text-muted', green: 'bg-green-soft text-green' }[tone]
+  return <p className={cn('flex gap-2 rounded-lg px-3 py-2 text-[13px] leading-relaxed', cls)}>{icon && <span aria-hidden className="mt-0.5 shrink-0">{icon}</span>}<span>{children}</span></p>
+}
+
+// ---------- payment progress and receipt ----------
+type StepState = 'done' | 'running' | 'todo'
+function Steps({ steps }: { steps: { label: string; meta?: string; state: StepState }[] }) {
+  return (
+    <ol className="space-y-0">
+      {steps.map((st, i) => (
+        <li key={st.label} className="relative flex gap-3 pb-3 last:pb-0">
+          {i < steps.length - 1 && <span aria-hidden className={cn('absolute top-5 left-[9px] h-[calc(100%-14px)] w-px', st.state === 'done' ? 'bg-green/40' : 'bg-line')} />}
+          <span aria-hidden className={cn('relative grid size-[19px] shrink-0 place-items-center rounded-full border', st.state === 'done' ? 'border-green bg-green text-surface' : st.state === 'running' ? 'border-ink' : 'border-line bg-surface')}>
+            {st.state === 'done' && <Check size={12} strokeWidth={3} />}
+            {st.state === 'running' && <motion.span className="size-2 rounded-full bg-ink" animate={{ scale: [0.6, 1, 0.6] }} transition={{ duration: 1.1, repeat: Infinity }} />}
+          </span>
+          <span className={cn('text-[13px] leading-[19px]', st.state === 'todo' && 'text-muted')}>
+            {st.label}
+            {st.meta && <span className="block text-xs text-muted">{st.meta}</span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function PaymentProgress({ invoice }: { invoice: Invoice }) {
+  const s = useSandbox()
+  const { error, run } = useRun()
+  const approval = [...s.approvals].reverse().find((a) => a.invoice_id === invoice.invoice_id && a.status !== 'superseded')
+  const intent = core.intentOf(invoice.invoice_id)
+  const live = intent && ['authorized', 'executing', 'settled'].includes(intent.status) ? intent : null
+  const due = invoice.scheduled_for ?? s.today
+  const future = invoice.status === 'scheduled' && due > s.today
+  const st = (done: boolean, running: boolean): StepState => (done ? 'done' : running ? 'running' : 'todo')
+  return (
+    <div className="space-y-3">
+      <Steps
+        steps={[
+          { label: approval?.method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${approval.mandate_version}` : approval?.method === 'bulk' ? 'Bạn duyệt hàng loạt' : 'Bạn duyệt (đã xác thực)', meta: approval && shortTime(approval.created_at), state: 'done' },
+          { label: future ? `Hẹn trả ${dayLabel(due)}` : 'Đến ngày trả', meta: future ? 'Thủ quỹ xếp theo hạn trả để giữ tiền trong ví lâu nhất' : undefined, state: st(!future, false) },
+          { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: st(!!live, !future && !live) },
+          { label: `${CHANNEL[live?.channel ?? approval?.channel ?? 'bank_transfer']} qua MoMo`, meta: live ? `Nội dung: ${live.transfer_memo}` : undefined, state: st(live?.status === 'settled', invoice.status === 'paying') },
+        ]}
+      />
+      <ErrorLine error={error} />
+      {invoice.status === 'scheduled' && (
+        <div className="flex gap-2">
+          {future && <Button variant="primary" className="flex-1" onClick={() => run(() => core.payNow(invoice.invoice_id))}>Trả ngay hôm nay</Button>}
+          <Button variant="outline" className={cn(!future && 'flex-1')} onClick={() => run(() => core.cancelPayment(invoice.invoice_id))}>Hủy lịch trả</Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Receipt({ invoice }: { invoice: Invoice }) {
+  const s = useSandbox()
+  const entry = s.ledger.find((e) => e.invoice_id === invoice.invoice_id && (e.kind === 'payment' || e.kind === 'escrow_release'))
+  if (!entry) return null
+  const acc = s.accounts.find((a) => a.vendor_account_id === entry.payee_account_id)
+  return (
+    <motion.section initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} aria-label="Biên nhận chi tiền" className="space-y-2.5">
+      <p className="flex items-center gap-2 text-[15px] font-semibold text-green">
+        <span className="grid size-6 place-items-center rounded-full bg-green text-surface"><Check size={14} strokeWidth={3} aria-hidden /></span>
+        Đã chi {vnd(entry.amount_vnd)}
+      </p>
+      <Rows
+        rows={[
+          ['Người nhận', acc?.account_name ?? ''],
+          ['Tài khoản', acc?.kind === 'card_merchant' ? `Thẻ ảo, cửa hàng ${acc.merchant_id}` : `${acc?.bank_name} ${acc?.account_number}`],
+          ['Kênh', CHANNEL[entry.channel]],
+          ['Nội dung', entry.memo],
+          ['Mã giao dịch', <span key="txn" className="tabular-nums">{entry.rail_txn_id}</span>],
+          ['Thời gian', `${shortTime(entry.at)} ${fmtDate(entry.at.slice(0, 10))}`],
+          ['Số dư sau', <span key="balance" className="tabular-nums">{vnd(entry.balance_after_vnd)}</span>],
+        ]}
+      />
+    </motion.section>
+  )
+}
+
+// ---------- reject with a correction request ----------
+const REJECT_REASONS = ['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM', 'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE'] as const
+
+export function RejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
+  const fits = REJECT_REASONS.filter((r) => invoice.reason_codes.includes(r))
+  const [reason, setReason] = useState<core.RejectReason>(fits[0] ?? 'OTHER')
+  const [note, setNote] = useState('')
+  const { error, run } = useRun()
+  const draft = core.adjustmentDraft(invoice, reason)
+  return (
+    <div className="space-y-3">
+      <label className="block text-[13px]">
+        <span className="text-xs text-muted">Lý do từ chối</span>
+        <select value={reason} onChange={(e) => setReason(e.target.value as core.RejectReason)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">
+          {[...fits, 'OTHER' as const].map((r) => <option key={r} value={r}>{r === 'OTHER' ? 'Lý do khác' : reasonLabel(r)}</option>)}
+        </select>
+      </label>
+      <label className="block text-[13px]">
+        <span className="text-xs text-muted">Ghi chú (không bắt buộc)</span>
+        <input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+      </label>
+      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : <p className="text-xs text-muted">{reason === 'OTHER' && invoice.severity === 'red' ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo; dấu hiệu sẽ được gửi ẩn danh cho mạng cảnh báo của MoMo.' : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
+      <ErrorLine error={error} />
+      <div className="flex gap-2">
+        <Button variant="primary" className="flex-1" onClick={() => run(() => core.reject(invoice.invoice_id, reason, note.trim() || null))}>Từ chối hóa đơn</Button>
+        <Button variant="outline" onClick={onCancel}>Hủy</Button>
+      </div>
+    </div>
+  )
+}
+
+function AdjustmentPreview({ subject, body }: { subject: string; body: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="rounded-xl border border-line">
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+        <p className="min-w-0 flex-1 truncate text-[13px] font-medium">{subject}</p>
+        <Button size="sm" variant="ghost" aria-label="Sao chép thư" onClick={() => navigator.clipboard?.writeText(`${subject}\n\n${body}`).then(() => setCopied(true))}>
+          <Copy size={14} aria-hidden /> {copied ? 'Đã chép' : 'Chép'}
+        </Button>
+      </div>
+      <p className="max-h-56 overflow-y-auto px-3 py-2 text-[13px] leading-relaxed whitespace-pre-line">{body}</p>
+      <p className="border-t border-line px-3 py-1.5 text-[11.5px] text-muted">Số liệu do hệ thống điền từ hợp đồng, không do AI viết. Bạn tự gửi cho người bán.</p>
+    </div>
+  )
+}
+
+function Rejected({ invoice }: { invoice: Invoice }) {
+  const s = useSandbox()
+  const adj = s.adjustments.find((a) => a.invoice_id === invoice.invoice_id)
+  const flagged = s.trace.some((t) => t.invoice_id === invoice.invoice_id && t.event === 'indicator.flagged')
+  return (
+    <div className="space-y-2.5">
+      <Notice tone="muted">Đã từ chối{invoice.rejected ? ` lúc ${shortTime(invoice.rejected.at)}: ${invoice.rejected.reason_code === 'OTHER' ? 'lý do khác' : reasonLabel(invoice.rejected.reason_code).toLowerCase()}` : ''}{invoice.rejected?.note ? ` (${invoice.rejected.note})` : ''}. Không có khoản chi nào.</Notice>
+      {flagged && <Notice tone="green">Dấu hiệu lừa đảo đã gửi ẩn danh cho mạng cảnh báo chéo của MoMo để bảo vệ các cửa hàng khác.</Notice>}
+      {adj && <AdjustmentPreview subject={adj.subject} body={adj.body} />}
+    </div>
+  )
+}
+
+// ---------- red invoice: the one way to unlock ----------
+function Unlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
+  const [rejecting, setRejecting] = useState(false)
+  const way = unlockOf(invoice.reason_codes)
+  if (rejecting) return <RejectFlow invoice={invoice} onCancel={() => setRejecting(false)} />
+  return (
+    <div className="space-y-3">
+      <Notice tone="red" icon={<Lock size={15} />}>{way ? UNLOCK_TEXT[way] : 'Hóa đơn đang bị khóa'}. Payment Gate không cho chi hóa đơn đỏ, kể cả khi bạn bấm duyệt.</Notice>
+      {way === 'account_change' && <AccountChange invoice={invoice} onAsk={onAsk} />}
+      {way === 'escrow' && <EscrowSetup invoice={invoice} />}
+      <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>
+    </div>
+  )
+}
+
+function AccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
+  const s = useSandbox()
+  const [signing, setSigning] = useState(false)
+  const { error, run } = useRun()
+  const vendor = s.vendors.find((v) => v.vendor_id === invoice.vendor_id)
+  const v = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'verified' && x.status !== 'approved')
+  const current = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && a.status === 'verified' && a.kind === 'bank_account')
+  if (!vendor) return null
+  if (!v) return <p className="text-[13px] text-muted">Chưa có yêu cầu đổi tài khoản nào được ghi nhận cho người bán này.</p>
+  if (v.status === 'rejected')
+    return <Notice tone="muted">Bạn đã không chấp nhận tài khoản mới; tài khoản cũ giữ nguyên. Hóa đơn vẫn khóa vì tin nhắn đổi tài khoản: nếu người bán gửi lại hóa đơn sạch thì duyệt hóa đơn đó, hóa đơn này nên từ chối.</Notice>
+  const result = v.callback?.result
+  return (
+    <div className="space-y-3 text-[13px]">
+      <Rows
+        rows={[
+          ['Đang dùng', current ? `${current.bank_name} ${current.account_number}` : 'Chưa có'],
+          ['Đề nghị đổi', `${v.proposed_account.bank_name} ${v.proposed_account.account_number}, ${v.proposed_account.account_name}`],
+        ]}
+      />
+      <Steps
+        steps={[
+          { label: `Gọi số lưu trong hợp đồng: ${vendor.phone_on_file}`, meta: 'Không gọi số trong tin nhắn hay trên hóa đơn', state: result === 'confirmed' ? 'done' : 'running' },
+          { label: 'Xác thực để cập nhật danh bạ', meta: 'Tài khoản cũ ngừng dùng, hóa đơn được điều tra lại', state: result === 'confirmed' ? 'running' : 'todo' },
+        ]}
+      />
+      {!result || result === 'not_reachable' ? (
+        <div className="space-y-1.5">
+          {result === 'not_reachable' && <Notice tone="amber">Lần gọi trước không liên lạc được. Gọi lại trước khi làm gì tiếp.</Notice>}
+          <p className="text-xs text-muted">Kết quả cuộc gọi</p>
+          <div className="grid gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'confirmed'))}>Người bán xác nhận có đổi tài khoản</Button>
+            <Button variant="outline" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'denied_by_vendor'))}>Người bán nói không hề yêu cầu đổi</Button>
+            <Button variant="ghost" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'not_reachable'))}>Không liên lạc được</Button>
+          </div>
+        </div>
+      ) : result === 'denied_by_vendor' ? (
+        <div className="space-y-2">
+          <Notice tone="red" icon={<CircleAlert size={15} />}>Người bán không yêu cầu đổi: tin nhắn là giả mạo. Không chuyển vào tài khoản mới.</Notice>
+          <Button variant="outline" className="w-full" onClick={() => run(() => core.rejectVerification(v.verification_id, 'Người bán xác nhận không yêu cầu đổi'))}>Ghi nhận và giữ tài khoản cũ</Button>
+          {onAsk && <Button variant="ghost" size="sm" className="w-full" onClick={() => onAsk('fraud-control')}>Hỏi Chống gian lận nên làm gì tiếp</Button>}
+        </div>
+      ) : signing ? (
+        <StepUp
+          actionHash={core.verificationActionHash(v.verification_id)}
+          summary={`đổi tài khoản nhận của ${vendor.name} sang ${v.proposed_account.bank_name} ${v.proposed_account.account_number}`}
+          onCancel={() => setSigning(false)}
+          onProof={(proof) => {
+            if (!run(() => core.approveVerification(v.verification_id, proof))) setSigning(false)
+          }}
+        />
+      ) : (
+        <Button variant="primary" className="w-full" onClick={() => setSigning(true)}>Xác thực đổi tài khoản</Button>
+      )}
+      <ErrorLine error={error} />
+    </div>
+  )
+}
+
+function EscrowSetup({ invoice }: { invoice: Invoice }) {
+  const s = useSandbox()
+  const [signing, setSigning] = useState<'account' | 'escrow' | null>(null)
+  const [note, setNote] = useState('')
+  const { error, run } = useRun()
+  const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
+  const account = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && ['escrow_only', 'verified'].includes(a.status))
+  const pending = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'escrow_only' && x.status === 'pending')
+  if (invoice.reason_codes.includes('UNKNOWN_VENDOR') || !invoice.vendor_id) return <p className="text-[13px] text-muted">Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.</p>
+  if (!po) return <p className="text-[13px] text-muted">Cần một đơn đặt hàng để đặt cọc tạm giữ; hóa đơn này không gắn đơn đặt nào.</p>
+  const preview = account ? core.escrowPreview(po.purchase_order_id, account.vendor_account_id) : null
+  return (
+    <div className="space-y-3 text-[13px]">
+      <p className="leading-relaxed text-muted">Cọc nằm ở MoMo, không tới tay người bán. Chỉ giải ngân khi quán xác nhận nhận đủ hàng và bạn duyệt; quá hạn thì tự hoàn về ví.</p>
+      <Steps
+        steps={[
+          { label: 'Ghi nhận tài khoản công ty của người bán (chỉ nhận cọc)', meta: account ? `${account.bank_name} ${account.account_number}, ${account.account_name}` : pending ? `${pending.proposed_account.bank_name} ${pending.proposed_account.account_number}, ${pending.proposed_account.account_name}` : 'Chưa có, xin người bán tài khoản đứng tên công ty', state: account ? 'done' : 'running' },
+          { label: `Đặt cọc ${vnd(po.total_vnd)} cho đơn đặt ${po.lines[0]?.name.toLowerCase()}`, meta: preview ? `Hết hạn ${dayLabel(preview.expires_on)}` : undefined, state: account ? 'running' : 'todo' },
+          { label: 'Quán xác nhận nhận hàng, bạn duyệt giải ngân', state: 'todo' },
+        ]}
+      />
+      {!account && pending && (signing === 'account' ? (
+        <StepUp
+          actionHash={core.verificationActionHash(pending.verification_id)}
+          summary={`ghi nhận ${pending.proposed_account.bank_name} ${pending.proposed_account.account_number} chỉ để nhận cọc`}
+          onCancel={() => setSigning(null)}
+          onProof={(proof) => run(() => core.approveVerification(pending.verification_id, proof, note)) ?? setSigning(null)}
+        />
+      ) : (
+        <div className="space-y-2">
+          <label className="block">
+            <span className="text-xs text-muted">Bằng chứng tài khoản đứng tên công ty</span>
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ví dụ: đã đối chiếu giấy phép kinh doanh và sao kê" className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+          </label>
+          <Button variant="primary" className="w-full" disabled={!note.trim()} onClick={() => setSigning('account')}>Xác thực ghi nhận tài khoản</Button>
+        </div>
+      ))}
+      {account && preview && (signing === 'escrow' ? (
+        <StepUp
+          actionHash={preview.action_hash}
+          summary={`đặt cọc ${vnd(preview.amount_vnd)} vào ${account.bank_name} ${account.account_number}`}
+          onCancel={() => setSigning(null)}
+          onProof={(proof) => run(() => core.createEscrow({ purchase_order_id: po.purchase_order_id, vendor_account_id: account.vendor_account_id, source_invoice_id: invoice.invoice_id, auth_proof: proof })) ?? setSigning(null)}
+        />
+      ) : (
+        <>
+          {preview.gate_decision === 'DENY' && <Notice tone="red">{preview.gate_reasons.map((r) => r.detail).join(' ')}</Notice>}
+          <Button variant="primary" className="w-full" disabled={preview.gate_decision === 'DENY'} onClick={() => setSigning('escrow')}>
+            <Landmark size={15} aria-hidden /> Đặt cọc tạm giữ {vnd(preview.amount_vnd)}
+          </Button>
+        </>
+      ))}
+      <ErrorLine error={error} />
+    </div>
+  )
+}
+
+function EscrowHeld({ invoice }: { invoice: Invoice }) {
+  const s = useSandbox()
+  const [approving, setApproving] = useState(false)
+  const { error, run } = useRun()
+  const escrow = s.escrows.find((e) => e.purchase_order_id === invoice.purchase_order_id && e.status === 'held')
+  const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
+  const gr = s.receipts.find((r) => r.purchase_order_id === invoice.purchase_order_id)
+  const approved = s.approvals.some((a) => a.invoice_id === invoice.invoice_id && a.status === 'active' && a.channel === 'escrow')
+  const store = s.stores.find((x) => x.store_id === po?.store_id)?.name
+  if (!escrow || !po) return null
+  return (
+    <div className="space-y-3 text-[13px]">
+      <Steps
+        steps={[
+          { label: `Đang giữ cọc ${vnd(escrow.amount_vnd)} tại MoMo`, meta: `Hết hạn ${dayLabel(escrow.expires_on)}, quá hạn tự hoàn về ví`, state: 'done' },
+          { label: `${store} xác nhận nhận hàng`, meta: gr ? `${gr.confirmed_by}, ${shortTime(gr.confirmed_at)}` : undefined, state: gr ? 'done' : 'running' },
+          { label: 'Bạn duyệt giải ngân', state: approved ? 'done' : gr ? 'running' : 'todo' },
+        ]}
+      />
+      {!gr && (
+        <div className="rounded-xl border border-dashed border-line px-3 py-2.5">
+          <p className="mb-2 text-xs text-muted">Môi trường thử: đóng vai quản lý {store}</p>
+          <Button variant="outline" size="sm" className="w-full" onClick={() => run(() => core.confirmGoodsReceipt(po.purchase_order_id, po.lines.map((l) => ({ sku: l.sku, quantity_received: l.quantity })), `Quản lý ${store}`))}>
+            <PackageCheck size={15} aria-hidden /> Xác nhận đã nhận đủ {po.lines.map((l) => `${l.quantity} ${l.name.toLowerCase()}`).join(', ')}
+          </Button>
+        </div>
+      )}
+      {!approved && (approving ? <ApproveFlow invoice={invoice} onCancel={() => setApproving(false)} /> : <Button variant="primary" className="w-full" onClick={() => setApproving(true)}>Duyệt giải ngân {vnd(escrow.amount_vnd)}</Button>)}
+      {approved && !gr && <Notice tone="muted">Đã duyệt. MoMo tự giải ngân ngay khi quán xác nhận nhận hàng.</Notice>}
+      <ErrorLine error={error} />
+    </div>
+  )
+}

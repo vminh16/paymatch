@@ -62,7 +62,7 @@ Người dùng hỏi bằng chữ; agent điều phối trả lời bằng dữ 
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
-| POST | `/m/conversations` | O A S | `{title?, context?: {invoice_id?}}` → `201 Conversation` |
+| POST | `/m/conversations` | O A S | `{title?, context?: {invoice_id?, bot_id?}}` → `201 Conversation`. `bot_id` (một bot `active` của tenant, khác `chief-accountant`) = **kênh riêng với bot đó**: UI hiện hội thoại dưới tên bot, job `question` chỉ được gọi `ask_<bot_id>` và tool thống kê. Bot không tồn tại/không active → `400 VALIDATION_FAILED` field `context.bot_id` |
 | GET | `/m/conversations` | O A S | trang `Conversation` của chính người dùng |
 | GET | `/m/conversations/{conversation_id}` | O A S | `Conversation` + `messages: [Message]` |
 | POST | `/m/conversations/{conversation_id}/messages` | O A S | `{text ≤ 2000 ký tự}` → `202 {message_id, reply_message_id, job_id}`. Tạo job `question`. Theo dõi câu trả lời qua SSE `GET /m/jobs/{job_id}/events` (`answer.delta`, rồi `job.completed`), sau đó `GET` hội thoại để lấy bản đã kiểm trích dẫn |

@@ -23,6 +23,7 @@ Không tự nghĩ ra định dạng hay con số. Mỗi loại dữ liệu mà s
 | Giá nguyên liệu, bao bì | Trang sản phẩm siêu thị trực tuyến | ❌ Không truy cập được từ môi trường này | [sources.md §3](sources.md#3-giá-hàng-hóa) |
 | Tin nhắn/email lừa đảo | Bài cảnh báo công khai của công an, ngân hàng, ví điện tử | ❌ Chưa thu thập | [sources.md](sources.md) |
 | Persona doanh nghiệp | Đề xuất chuỗi F&B 15 quán + bếp trung tâm | 🟡 Đề xuất, chưa chốt | [persona.md](persona.md) |
+| Sandbox demo trên web | Kịch bản BRD §14, sai lệch đã ghi nhận | 🟢 Đang dùng | [sandbox-demo.md](sandbox-demo.md) |
 
 ## Thư mục
 
@@ -32,6 +33,7 @@ docs/04-data/
 ├── einvoice-xml.md      # cây thẻ XML hóa đơn GTGT theo QĐ 1271, ánh xạ sang mô hình của PayMatch
 ├── sources.md           # nguồn số liệu thật, quy tắc thu thập
 ├── persona.md           # doanh nghiệp giả lập (đề xuất)
+├── sandbox-demo.md      # sandbox web: kịch bản demo, sai lệch BRD/mock/code
 └── references/          # bản gốc mẫu thật (không sửa)
     └── QD-1271-QD-CT-2025.pdf
 ```

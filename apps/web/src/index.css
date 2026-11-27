@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+  --color-ground: #f6f6f3;
+  --color-surface: #ffffff;
+  --color-ink: #16171a;
+  --color-muted: #5c5f66;
+  --color-line: #e6e5e0;
+  --color-hover: #efeee9;
+  --color-green: #1f7a4d;
+  --color-green-soft: #e3f3ea;
+  --color-amber: #8a5600;
+  --color-amber-soft: #fdf1d4;
+  --color-red: #b42318;
+  --color-red-soft: #fde8e6;
+  --color-canvas: #fcfcfb;
+  --color-paper: #fdfdfb;
+  --color-accent: #16171a;
+  --color-on-accent: #ffffff;
+}
+
+/* Dark theme: same tokens, own steps (not an automatic flip). Accent is set at runtime from preferences. */
+.dark {
+  color-scheme: dark;
+  --color-ground: #111214;
+  --color-surface: #1a1b1e;
+  --color-ink: #ececea;
+  --color-muted: #a3a5ab;
+  --color-line: #2d2e33;
+  --color-hover: #26272b;
+  --color-green: #4cc38a;
+  --color-green-soft: #16352a;
+  --color-amber: #f0b54a;
+  --color-amber-soft: #3a2d12;
+  --color-red: #f07a6e;
+  --color-red-soft: #3e1c18;
+  --color-canvas: #161719;
+  --color-paper: #1d1e21;
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--color-ground); color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* Bot avatars: idle float with an occasional head tilt; faster bob while thinking. */
+.bot-lid { transform-box: fill-box; transform-origin: center; transition: transform 70ms ease-in-out; }
+.bot-idle { transform-origin: 50% 80%; animation: bot-idle 7s ease-in-out infinite; }
+.bot-think { transform-origin: 50% 80%; animation: bot-think 0.9s ease-in-out infinite; }
+@keyframes bot-idle {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  20% { transform: translateY(-1.5px) rotate(0); }
+  40% { transform: translateY(0) rotate(0); }
+  48% { transform: translateY(0) rotate(-6deg); }
+  56% { transform: translateY(0) rotate(4deg); }
+  62% { transform: translateY(0) rotate(0); }
+  80% { transform: translateY(-1.5px) rotate(0); }
+}
+@keyframes bot-think {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-2px) rotate(3deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-idle, .bot-think { animation: none; }
+}

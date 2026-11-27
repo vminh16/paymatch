@@ -15,6 +15,7 @@ reset:            ## nạp lại dữ liệu sim-world + DB về trạng thái d
 
 test:             ## lint + unit + bất biến + contract + agent (fake/replay)
 	uv run --all-packages pytest -q
+	npm --prefix apps/web test
 
 test-e2e:
 	@echo "TODO: chạy tests/e2e trên docker compose"

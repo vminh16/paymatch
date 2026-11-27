@@ -21,7 +21,7 @@ việc ──► chief-accountant (ReAct)
 | `task_type` | Khởi tạo | Đầu ra | Ngân sách mặc định | Điều kiện hoàn tất (code kiểm) |
 |---|---|---|---|---|
 | `investigate_invoice` | hóa đơn mới về; điều tra lại | Finding của các bot + tờ trình 5 dòng; **màu do core tính** | 30 s, 12 bước điều phối | có Finding của mọi bot bắt buộc theo loại hóa đơn; thiếu → core thêm vàng |
-| `question` | người dùng hỏi trong hội thoại | câu trả lời + trích dẫn tool_call + (tùy chọn) đề xuất hành động | 15 s, 8 bước | mọi con số trong câu trả lời trỏ tới một tool_call |
+| `question` | người dùng hỏi trong hội thoại (hội thoại có `context.bot_id` → điều phối chỉ được gọi `ask_<bot_id>` + tool thống kê; câu trả lời vẫn do điều phối viết) | câu trả lời + trích dẫn tool_call + (tùy chọn) đề xuất hành động | 15 s, 8 bước | mọi con số trong câu trả lời trỏ tới một tool_call |
 | `report` | người dùng yêu cầu; lịch cuối ngày | báo cáo ngắn + bảng số | 20 s, 8 bước | như `question` |
 
 Thêm loại việc mới = thêm một dòng cấu hình (tool được phép, ngân sách, điều kiện hoàn tất, prompt vai trò). Không thêm graph mới.

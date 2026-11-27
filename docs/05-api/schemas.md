@@ -343,7 +343,7 @@ EvidenceChain:                        # F6, PII che mặc định
 ## 9. Hội thoại và báo cáo
 
 ```yaml
-Conversation: {conversation_id, user_id, title, context: {invoice_id?} | null, status: open | archived, created_at, updated_at}
+Conversation: {conversation_id, user_id, title, context: {invoice_id?, bot_id?} | null, status: open | archived, created_at, updated_at}
 Message:
   message_id, conversation_id
   role: user | assistant
