@@ -1,42 +1,43 @@
 @import "tailwindcss";
 
+/* Light MoMo tone: neutrals carry a faint pink, the accent is MoMo magenta. Status colours keep their own hues. */
 @theme {
   --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
-  --color-ground: #f6f6f3;
+  --color-ground: #faf5f8;
   --color-surface: #ffffff;
-  --color-ink: #16171a;
-  --color-muted: #5c5f66;
-  --color-line: #e6e5e0;
-  --color-hover: #efeee9;
+  --color-ink: #22141e;
+  --color-muted: #6b5a66;
+  --color-line: #efe2ea;
+  --color-hover: #f7ebf2;
   --color-green: #1f7a4d;
   --color-green-soft: #e3f3ea;
   --color-amber: #8a5600;
   --color-amber-soft: #fdf1d4;
   --color-red: #b42318;
   --color-red-soft: #fde8e6;
-  --color-canvas: #fcfcfb;
-  --color-paper: #fdfdfb;
-  --color-accent: #16171a;
+  --color-canvas: #fffbfd;
+  --color-paper: #fffcfe;
+  --color-accent: #a50064;
   --color-on-accent: #ffffff;
 }
 
 /* Dark theme: same tokens, own steps (not an automatic flip). Accent is set at runtime from preferences. */
 .dark {
   color-scheme: dark;
-  --color-ground: #111214;
-  --color-surface: #1a1b1e;
-  --color-ink: #ececea;
-  --color-muted: #a3a5ab;
-  --color-line: #2d2e33;
-  --color-hover: #26272b;
+  --color-ground: #140f13;
+  --color-surface: #1d161b;
+  --color-ink: #f1e9ee;
+  --color-muted: #ad9ca8;
+  --color-line: #33272f;
+  --color-hover: #2a2027;
   --color-green: #4cc38a;
   --color-green-soft: #16352a;
   --color-amber: #f0b54a;
   --color-amber-soft: #3a2d12;
   --color-red: #f07a6e;
   --color-red-soft: #3e1c18;
-  --color-canvas: #161719;
-  --color-paper: #1d1e21;
+  --color-canvas: #181216;
+  --color-paper: #201820;
 }
 
 html, body, #root { height: 100%; }

@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+/* Internal tool: neutral and quiet so the data leads. MoMo magenta only for the primary action and the current page. */
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+  --color-ground: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-ink: #1d1d20;
+  --color-muted: #5f6168;
+  --color-line: #e3e5e8;
+  --color-hover: #f0f2f5;
+  --color-soft: #fbeef5;
+  --color-momo: #a50064;
+  --color-violet: #5b3fb0;
+  --color-violet-soft: #f0edf9;
+  --color-green: #1f7a4d;
+  --color-green-soft: #e3f3ea;
+  --color-amber: #8a5600;
+  --color-amber-soft: #fdf1d4;
+  --color-red: #b42318;
+  --color-red-soft: #fde8e6;
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--color-ground); color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* The PayMatch mark, same gradient as the landing page. */
+@utility bg-brand { background: linear-gradient(100deg, #ec3d5c 0%, #d82d8b 45%, #8b3fd9 100%); }

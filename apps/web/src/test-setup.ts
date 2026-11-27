@@ -13,3 +13,6 @@ globalThis.IntersectionObserver ??= class {
     return []
   }
 } as unknown as typeof IntersectionObserver
+
+// jsdom has no layout, so scrolling a message into view is a no-op in tests.
+Element.prototype.scrollIntoView = () => {}

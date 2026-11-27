@@ -54,6 +54,8 @@ Event:
 | `escrow.failed` | gate | `{escrow_id, failure_code}` | `source_invoice_id` giữ `blocked` | approval → `superseded`; `notification.created` |
 | `notification.created` | core | `{notification_id, kind, user_ids}` | — | đẩy SSE tenant |
 | `bot.status_changed` | core | `{bot_id, version, from, to}` | — | audit |
+| `incident.opened` / `incident.status_changed` | console-api | `{incident_id, kind, severity, status}` | — | thông báo nội bộ, read model |
+| `incident.recheck_requested` | console-api | `{incident_id, bot_ids, window_from, window_to}` | hóa đơn chưa chi có Finding của `bot_ids` trong khung giờ: xử lý như `:reinvestigate`; hóa đơn `paid` trong khung giờ: `notification.created` (kind `incident_recheck`) cho chủ chuỗi | intent `authorized` → `:cancel {reason: INVOICE_REINVESTIGATED}` |
 
 Hết hạn cọc chỉ có **một** nguồn kích hoạt: core-worker thấy `expires_on` đã qua → `POST /gate/escrows/{id}:refund {reason: EXPIRED}`. PO bị hủy (`POST /m/purchase-orders/{id}:cancel`) → `:refund {reason: ORDER_CANCELLED}`.
 

@@ -3,6 +3,7 @@ import { BarChart3, Bell, Bot, Building2, Inbox, MessageSquare, PackageCheck, Pa
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { BotId, Conversation, InvoiceSummary, Severity } from '../api/types'
 import { BOT_IDS, BOTS } from '../bots'
+import { GRADIENT } from '../landing/motion'
 import { cn } from '../lib/cn'
 import { dueByDay } from '../lib/cashflow'
 import { dayLabel, millions, shortTime, vnd } from '../lib/format'
@@ -78,7 +79,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
       onKeyDown={(e) => e.key === 'Escape' && setHovered(null)}
     >
       <nav aria-label="Điều hướng chính" className="flex h-full w-[60px] flex-col items-center gap-1 py-3">
-        <span aria-label="PayMatch" className="mb-3 grid size-9 place-items-center rounded-xl bg-accent text-[13px] font-bold tracking-tight text-on-accent">PM</span>
+        <span aria-label="PayMatch" className="mb-3 grid size-9 place-items-center rounded-xl text-[13px] font-bold tracking-tight text-white" style={{ background: GRADIENT }}>PM</span>
         {SECTIONS.map(({ id, label, icon: Icon, bottom }) => (
           <button
             key={id}

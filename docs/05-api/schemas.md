@@ -327,7 +327,7 @@ CaseAction: {action_id, case_id, type: CaseActionType, payload, maker, checker |
 HardBlock: {hard_block_id, indicator_ids, list_ref, case_action_id, applied_at}   # bảng risk.hard_blocks, Gate đọc
 CrossAlert: {cross_alert_id, indicator_ids, reason_codes, published_by, status: published | withdrawn, affected_invoice_count: integer, published_at, withdrawn_at | null}
 KillSwitchScope: indicator | tenant | bot | tool | auto_pay_global
-KillSwitch: {kill_switch_id, scope: KillSwitchScope, target_id: string | null, reason, engaged_by, engaged_at, status: engaged | released, released_at | null}
+KillSwitch: {kill_switch_id, scope: KillSwitchScope, target_id: string | null, reason, engaged_by, engaged_at, status: engaged | released, released_at | null, incident_id: string | null}   # incident_id: §7, đề xuất
 KillSwitchReleaseRequest: {request_id, kill_switch_id, maker, checker | null, status: proposed | approved | rejected, created_at, decided_at | null}
 EvidenceChain:                        # F6, PII che mặc định
   ticket_id, tenant_ref
@@ -338,6 +338,14 @@ EvidenceChain:                        # F6, PII che mặc định
   tool_calls: [{tool_call_id, tool_id, bot_id, provenance, at}]
   trace_id: string
   approval: Approval | null
+# Sự cố agent (console-api.md §7, đề xuất)
+IncidentKind: wrong_payment | prompt_injection | model_failure | tool_outage | quality_drift
+IncidentSeverity: sev1 | sev2 | sev3
+Incident: {incident_id, kind: IncidentKind, severity: IncidentSeverity, title, status: investigating | mitigated | resolved | closed, commander, bot_ids: [BotId], tool_ids: [string], window_from, window_to | null, opened_at, closed_by | null, timeline: [IncidentEvent], postmortem: Postmortem | null}
+IncidentEvent: {at, staff_id, kind: opened | note | status | kill_switch | rollback | model_switch | recheck, text, ref: string | null}   # ref = kill_switch_id, bot_id@version, purpose…
+IncidentImpact: {window_from, window_to, jobs: integer, by_severity: {green, yellow, red}, tenants: integer, unpaid_invoices: integer, paid: {count: integer, total_vnd: integer}, rechecked_at | null}
+Postmortem: {summary, root_cause, follow_ups: [string], regression_case: string}   # regression_case: id ca test/cassette mới để lỗi không lặp lại
+BotErrorGroup: {bot_id, tool_id | null, error: timeout | invalid_output | tool_error | guardrail_block, count: integer, first_at, last_at, sample_job_ids: [string]}
 ```
 
 ## 9. Hội thoại và báo cáo
@@ -365,7 +373,7 @@ Report: {report_id, kind, from, to, status: pending | completed | failed, messag
 ## 10. Thông báo
 
 ```yaml
-NotificationKind: cross_alert_affected | payment_failed | daily_summary | verification_needed | bot_review_needed | escrow_expiring
+NotificationKind: cross_alert_affected | payment_failed | daily_summary | verification_needed | bot_review_needed | escrow_expiring | incident_recheck
 Notification: {notification_id, kind, invoice_ids: [string], title: string, body: string, read_at: Timestamp | null, created_at}
 # title/body sinh từ mẫu cố định trong code theo kind; không chèn chữ untrusted
 ```

@@ -7,7 +7,7 @@ import { cn } from '../lib/cn'
 import { setLang, useLang, type Lang } from '../lib/i18n'
 import { COPY, type Copy } from './copy'
 import { HeroDemo } from './HeroDemo'
-import { BotRow, type SignInKind } from './SignIn'
+import { BotRow, CONSOLE_URL, type SignInKind } from './SignIn'
 import { Assemble, BrandMark, C, GRADIENT, Intro, INTRO_MS, ScrollFill, ScrollRoot, Tile, useIntro, Wordmark, Words } from './motion'
 
 export function Landing({ onSignIn }: { onSignIn: (kind: SignInKind) => void }) {
@@ -176,9 +176,10 @@ function Hero({ t, display, start, onMerchant, onConsole }: { t: Copy; display: 
         <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} onClick={onMerchant} className="flex h-12 items-center gap-2 rounded-full px-6 text-[15px] font-medium text-white shadow-[0_12px_30px_-10px_rgba(165,0,100,0.6)]" style={{ background: C.momo }}>
           <Store size={17} aria-hidden /> {t.hero.merchant}
         </motion.button>
-        <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} onClick={onConsole} className="flex h-12 items-center gap-2 rounded-full border bg-white px-6 text-[15px] font-medium" style={{ borderColor: C.line }}>
+        {/* With a console URL configured, staff go straight to the console app; otherwise the sign-in page explains. */}
+        <motion.a whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} href={CONSOLE_URL ?? '#'} onClick={(e) => { if (!CONSOLE_URL) { e.preventDefault(); onConsole() } }} className="flex h-12 items-center gap-2 rounded-full border bg-white px-6 text-[15px] font-medium" style={{ borderColor: C.line }}>
           <ShieldHalf size={17} aria-hidden /> {t.hero.console}
-        </motion.button>
+        </motion.a>
       </motion.div>
       <motion.div ref={demo} {...appear(0.9)} className="relative mt-14" style={{ perspective: 1400 }}>
         <motion.div style={{ rotateX, scale, transformOrigin: '50% 0%' }}>

@@ -11,7 +11,7 @@ import { LangSwitch } from './Landing'
 import { BrandMark, C, GRADIENT } from './motion'
 
 // The console is its own internal app (architecture.md §9); this page only links to it when configured.
-const CONSOLE_URL: string | undefined = import.meta.env.VITE_CONSOLE_URL || undefined
+export const CONSOLE_URL: string | undefined = import.meta.env.VITE_CONSOLE_URL || undefined
 export type SignInKind = 'store' | 'console'
 
 export function SignIn({ kind: initial, onSignIn, onBack }: { kind: SignInKind; onSignIn: (s: Session) => void; onBack: () => void }) {

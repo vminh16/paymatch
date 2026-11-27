@@ -15,7 +15,7 @@ describe('account', () => {
     renderApp()
     fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Ngọc Lan' }))
-    expect(screen.getByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
+    expect(await screen.findByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cài đặt' }))
@@ -65,7 +65,7 @@ describe('landing', () => {
     fireEvent.change(await screen.findByLabelText('Phone number'), { target: { value: '0901000002' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'demo1234' } })
     fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: /^Sign in$/ }))
-    expect(screen.getByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
+    expect(await screen.findByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
     expect(JSON.parse(sessionStorage.getItem('paymatch.session')!).user.role).toBe('accountant')
   })
 })

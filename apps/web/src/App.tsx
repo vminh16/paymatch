@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { addUserNote, createConversation, getConversation, listConversations, sendMessage } from './api/conversations'
 import type { BotId, ProposedAction } from './api/types'
 import { AccountMenu, SettingsDialog } from './components/Account'
@@ -19,13 +19,19 @@ import { XmlUnparseable } from './sandbox/xml'
 const PENDING_POLL_MS = 500
 const TITLE_MAX = 60
 const CHIEF: BotId = 'chief-accountant'
+const FIRST_CONVERSATION = 'conv_cups'
 
 export default function App() {
   const qc = useQueryClient()
   const [session, setSession] = useState<Session | null>(readSession)
 
-  const signIn = (next: Session) => {
+  // Load the first screen's data before switching, so the chat fades in complete instead of popping in piece by piece.
+  const signIn = async (next: Session) => {
     saveSession(next)
+    await Promise.all([
+      qc.prefetchQuery({ queryKey: ['conversations'], queryFn: listConversations }),
+      qc.prefetchQuery({ queryKey: ['conversation', FIRST_CONVERSATION], queryFn: () => getConversation(FIRST_CONVERSATION) }),
+    ])
     setSession(next)
   }
   const signOut = () => {
@@ -36,7 +42,11 @@ export default function App() {
 
   return (
     <>
-      {session ? <Workspace key={session.session_jwt} session={session} onSignOut={signOut} /> : <SignedOut onSignIn={signIn} />}
+      <AnimatePresence mode="wait">
+        <motion.div key={session?.session_jwt ?? 'signed-out'} className="h-full" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3, ease: [0.2, 0.7, 0.2, 1] }}>
+          {session ? <Workspace session={session} onSignOut={signOut} /> : <SignedOut onSignIn={signIn} />}
+        </motion.div>
+      </AnimatePresence>
       {DEMO_MODE && <DemoDock />}
     </>
   )
@@ -45,11 +55,11 @@ export default function App() {
 // Before sign-in: the public landing page, then the merchant sign-in. The console is a separate app.
 function SignedOut({ onSignIn }: { onSignIn: (s: Session) => void }) {
   const [view, setView] = useState<'landing' | SignInKind>('landing')
-  useEffect(() => applyPreferences(DEFAULT_PREFERENCES), [])
+  useLayoutEffect(() => applyPreferences(DEFAULT_PREFERENCES), [])
   useEffect(() => watchSystemTheme(() => applyPreferences(DEFAULT_PREFERENCES)), [])
   return (
     <AnimatePresence mode="wait">
-      <motion.div key={view === 'landing' ? 'landing' : 'signin'} className="h-full" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.25 }}>
+      <motion.div key={view === 'landing' ? 'landing' : 'signin'} className="h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
         {view === 'landing' ? <Landing onSignIn={setView} /> : <SignIn kind={view} onSignIn={onSignIn} onBack={() => setView('landing')} />}
       </motion.div>
     </AnimatePresence>
@@ -61,9 +71,10 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const user = session.user
   const prefs = usePreferences(user.user_id)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  useEffect(() => applyPreferences(prefs), [prefs])
+  // Before paint, so the user's theme never flashes in after the public pages' colours.
+  useLayoutEffect(() => applyPreferences(prefs), [prefs])
   useEffect(() => watchSystemTheme(() => applyPreferences(loadPreferences(user.user_id))), [user.user_id])
-  const [activeId, setActiveId] = useState<string | null>('conv_cups')
+  const [activeId, setActiveId] = useState<string | null>(FIRST_CONVERSATION)
   const [draft, setDraft] = useState<ChatTarget>({ botId: CHIEF })
   const [pane, setPane] = useState<Pane | null>(null)
 

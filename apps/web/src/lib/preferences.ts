@@ -7,7 +7,7 @@ export const AVATAR_ICONS = ['coffee', 'cup', 'croissant', 'store', 'leaf', 'sun
 export type AvatarIcon = (typeof AVATAR_ICONS)[number]
 
 export const ACCENTS = {
-  ink: { label: 'Mực', light: '#16171a', dark: '#ececea' },
+  ink: { label: 'Mực', light: '#22141e', dark: '#f1e9ee' },
   pink: { label: 'Hồng', light: '#a50064', dark: '#f27cbf' },
   blue: { label: 'Xanh dương', light: '#1f5fbf', dark: '#82aef2' },
   green: { label: 'Xanh lá', light: '#1f7a4d', dark: '#62cf9b' },
@@ -22,7 +22,8 @@ export type Preferences = {
   avatar: { kind: AvatarKind; icon: AvatarIcon; color: string; photo: string | null }
 }
 
-export const DEFAULT_PREFERENCES: Preferences = { theme: 'system', accent: 'ink', avatar: { kind: 'initials', icon: 'coffee', color: AVATAR_COLORS[0], photo: null } }
+// Light MoMo by default, so the app continues the tone of the public pages; dark stays one tap away.
+export const DEFAULT_PREFERENCES: Preferences = { theme: 'light', accent: 'pink', avatar: { kind: 'initials', icon: 'coffee', color: AVATAR_COLORS[1], photo: null } }
 export const PHOTO_MAX_BYTES = 1024 * 1024
 
 const keyOf = (user_id: string) => `paymatch.prefs.${user_id}`

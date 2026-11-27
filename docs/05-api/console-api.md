@@ -80,3 +80,28 @@ Mọi endpoint ở đây bắt buộc header `X-Ticket-Id`; thiếu → `403 TIC
 | GET | `/console/jobs/{job_id}/trace` | PA RL | `{trace_id, spans: [{name, bot_id, tool_id, started_at, duration_ms, status}], tool_calls: [{tool_call_id, tool_id, provenance}]}` (không có nội dung dữ liệu) |
 
 Sửa trần nền tảng (`PlatformLimits`) không có trong v1: giá trị nạp từ seed.
+
+## 7. Sự cố agent (đề xuất v0.3, 27/11/2026)
+
+Trạng thái: **đề xuất**, chưa có trong `contracts/openapi/core-console.yaml`; demo chạy trên bản giả lập trong `apps/console`. Ngắt khẩn cấp (§4) chỉ là bước **khoanh vùng**. Một sự cố gom cả vòng: phát hiện → khoanh vùng → đo phạm vi ảnh hưởng → khắc phục → kiểm tra lại các quyết định bot đã ra trong khung giờ lỗi → đóng bằng postmortem. Cách làm theo NIST SP 800-61 (contain, eradicate, recover) và runbook vận hành agent; lý do ở [architecture.md §9](../02-architecture/architecture.md).
+
+**Mức độ.** `sev1` tiền có thể đã đi sai hoặc bot bị điều khiển · `sev2` bot hỏng diện rộng nhưng chưa chi sai · `sev3` chất lượng giảm. Mỗi `IncidentKind` có **mức sàn** (seed `incident_kinds`); mở thấp hơn sàn → `422 VALIDATION_FAILED code=SEVERITY_BELOW_FLOOR`. Phân vân thì chọn mức cao hơn.
+
+| Method | Path | Vai | Body → Kết quả |
+|---|---|---|---|
+| GET | `/console/bot-errors` | RA RL PA | `?hours=24` → `[BotErrorGroup]`: lỗi bot gộp theo `bot_id × tool_id × error`, kèm vài `job_id` mẫu để mở trace (§6) |
+| POST | `/console/incidents` | RA RL PA | `{kind, severity, title, bot_ids, tool_ids, window_from}` → `201 Incident (investigating)`, người mở là `commander`. Phát `incident.opened` |
+| GET | `/console/incidents` | mọi vai | lọc `status`. CSKH cũng xem để trả lời khách |
+| GET | `/console/incidents/{incident_id}` | mọi vai | `Incident` kèm `timeline` |
+| POST | `/console/incidents/{incident_id}/notes` | RA RL PA | `{text}` → dòng timeline |
+| GET | `/console/incidents/{incident_id}/impact` | RA RL PA | `IncidentImpact`: số lượt điều tra có bot liên quan trong `[window_from, window_to ?? now]`, theo màu, số cửa hàng, số hóa đơn **chưa chi**, số khoản **đã chi** và tổng tiền. Chỉ số đếm, không có id hóa đơn |
+| POST | `/console/incidents/{incident_id}:recheck` | RA RL | `{reason}` → `202 IncidentImpact`. Hóa đơn chưa chi trong khung giờ được core điều tra lại như `/m/invoices/{id}:reinvestigate` (approval `superseded`, intent `authorized` hủy với `INVOICE_REINVESTIGATED`). Khoản đã chi: core gửi thông báo cho cửa hàng tự đối soát. Một người làm được vì chỉ siết chặt. Phát `incident.recheck_requested` |
+| POST | `/console/bots/{bot_id}:rollback` | PA | `{to_version, reason, incident_id?}` → `Bot`. Chỉ về version từng `active` (đã duyệt); phiên mới chốt version mới (agent-lifecycle-and-memory.md). Phát `bot.status_changed` |
+| POST | `/console/incidents/{incident_id}:mitigate` | commander | `{note}` → `mitigated` (đã khoanh vùng, không còn lan) |
+| POST | `/console/incidents/{incident_id}:resolve` | commander | `{note}` → `resolved`, chốt `window_to = now` |
+| POST | `/console/incidents/{incident_id}/postmortem` | commander | `Postmortem` → lưu. Chỉ khi `resolved` |
+| POST | `/console/incidents/{incident_id}:close` | RL (Checker, ≠ commander) | → `closed`. Thiếu postmortem → `409 INVALID_STATE` |
+
+Khoanh vùng dùng lại các nút sẵn có, ghi `incident_id` để timeline tự nối: `POST /console/kill-switches` nhận thêm `incident_id?`; "chế độ an toàn" chính là kill switch `auto_pay_global` (bot vẫn điều tra và đề xuất, không khoản nào tự chi); chuyển mô hình dự phòng là `PATCH /console/model-configs/{purpose}` với `incident_id?` trong body. Timeline tự ghi: mở, ghi chú, đổi trạng thái, kill switch, rollback, đổi mô hình, kiểm tra lại.
+
+Gỡ ngắt khẩn cấp gắn với sự cố vẫn theo maker-checker ở §4. Thu hồi tiền đã chi sai nằm ngoài PayMatch (rail/ngân hàng); console chỉ cho số khoản và tổng tiền để đội xử lý.
