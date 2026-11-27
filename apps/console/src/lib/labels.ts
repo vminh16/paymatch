@@ -67,16 +67,16 @@ export const INCIDENT_SEV: Record<IncidentSeverity, { label: string; means: stri
   sev3: { label: 'SEV3', means: 'Chất lượng giảm' },
 }
 export const INCIDENT_STATUS: Record<IncidentStatus, string> = { investigating: 'Đang điều tra', mitigated: 'Đã khoanh vùng', resolved: 'Đã khắc phục', closed: 'Đã đóng' }
-export const PLAYBOOK: Record<PlaybookStep, { title: string; why: string }> = {
-  safe_mode: { title: 'Bật chế độ an toàn', why: 'Tắt tự chi toàn mạng: bot vẫn điều tra và đề xuất, mọi khoản chờ người duyệt.' },
-  kill_bot: { title: 'Ngắt bot liên quan', why: 'Bot không nhận việc mới; hóa đơn cần bot đó ra vàng, không bao giờ xanh.' },
-  kill_tool: { title: 'Ngắt tool liên quan', why: 'Không bot nào gọi được tool; dữ liệu lỗi hoặc độc không vào được nữa.' },
-  fallback_model: { title: 'Chuyển sang mô hình dự phòng', why: 'Đổi mô hình chính và dự phòng cho bot điều tra.' },
-  rollback: { title: 'Quay bot về phiên bản trước', why: 'Bỏ thay đổi gần nhất; chỉ về phiên bản từng chạy và đã duyệt.' },
-  recheck: { title: 'Kiểm tra lại hóa đơn trong khung giờ lỗi', why: 'Hóa đơn chưa chi được điều tra lại; khoản đã chi được báo cho cửa hàng đối soát.' },
-  mitigate: { title: 'Xác nhận đã khoanh vùng', why: 'Lỗi không còn lan; người chỉ huy xác nhận.' },
-  resolve: { title: 'Xác nhận đã khắc phục', why: 'Nguyên nhân đã sửa, chốt khung giờ lỗi. Nhớ đề xuất gỡ các ngắt khẩn cấp.' },
-  postmortem: { title: 'Viết postmortem', why: 'Không đổ lỗi cá nhân: nguyên nhân gốc, việc tiếp theo, và một ca test để lỗi không lặp lại.' },
+export const PLAYBOOK: Record<PlaybookStep, { title: string; why: string; action: string }> = {
+  safe_mode: { title: 'Bật chế độ an toàn', why: 'Tắt tự chi toàn mạng: bot vẫn điều tra và đề xuất, mọi khoản chờ người duyệt.', action: 'Bật chế độ an toàn' },
+  kill_bot: { title: 'Ngắt bot liên quan', why: 'Bot không nhận việc mới; hóa đơn cần bot đó ra vàng, không bao giờ xanh.', action: 'Ngắt bot' },
+  kill_tool: { title: 'Ngắt tool liên quan', why: 'Không bot nào gọi được tool; dữ liệu lỗi hoặc độc không vào được nữa.', action: 'Ngắt tool' },
+  fallback_model: { title: 'Chuyển sang mô hình dự phòng', why: 'Đổi mô hình chính và dự phòng cho bot điều tra.', action: 'Đổi mô hình' },
+  rollback: { title: 'Quay bot về phiên bản trước', why: 'Bỏ thay đổi gần nhất; chỉ về phiên bản từng chạy và đã duyệt.', action: 'Quay về bản trước' },
+  recheck: { title: 'Kiểm tra lại hóa đơn trong khung giờ lỗi', why: 'Hóa đơn chưa chi: hủy lần duyệt cũ và lệnh chi chưa chạy, bot điều tra lại. Khoản đã chi: báo cửa hàng đối soát.', action: 'Yêu cầu kiểm tra lại' },
+  mitigate: { title: 'Xác nhận đã khoanh vùng', why: 'Lỗi không còn lan; người chỉ huy xác nhận.', action: 'Xác nhận' },
+  resolve: { title: 'Xác nhận đã khắc phục', why: 'Nguyên nhân đã sửa, chốt khung giờ lỗi. Nhớ đề xuất gỡ các ngắt khẩn cấp.', action: 'Xác nhận' },
+  postmortem: { title: 'Viết postmortem', why: 'Không đổ lỗi cá nhân: nguyên nhân gốc, việc tiếp theo, và một ca test để lỗi không lặp lại.', action: 'Viết postmortem' },
 }
 export const BOT_ERROR: Record<BotErrorKind, string> = { timeout: 'Quá thời gian', invalid_output: 'Kết quả sai định dạng', tool_error: 'Tool trả lỗi', guardrail_block: 'Bị rào an toàn chặn' }
 

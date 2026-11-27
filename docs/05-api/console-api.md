@@ -100,7 +100,7 @@ Trạng thái: **đề xuất**, chưa có trong `contracts/openapi/core-console
 | POST | `/console/incidents/{incident_id}:mitigate` | commander | `{note}` → `mitigated` (đã khoanh vùng, không còn lan) |
 | POST | `/console/incidents/{incident_id}:resolve` | commander | `{note}` → `resolved`, chốt `window_to = now` |
 | POST | `/console/incidents/{incident_id}/postmortem` | commander | `Postmortem` → lưu. Chỉ khi `resolved` |
-| POST | `/console/incidents/{incident_id}:close` | RL (Checker, ≠ commander) | → `closed`. Thiếu postmortem → `409 INVALID_STATE` |
+| POST | `/console/incidents/{incident_id}:close` | RL (Checker, ≠ commander) | → `closed`. Thiếu postmortem → `409 INVALID_STATE`; còn kill switch `engaged` có `incident_id` này → `409 INVALID_STATE detail=kill_switches_engaged` (không để tool/bot bị tắt mà không ai theo dõi) |
 
 Khoanh vùng dùng lại các nút sẵn có, ghi `incident_id` để timeline tự nối: `POST /console/kill-switches` nhận thêm `incident_id?`; "chế độ an toàn" chính là kill switch `auto_pay_global` (bot vẫn điều tra và đề xuất, không khoản nào tự chi); chuyển mô hình dự phòng là `PATCH /console/model-configs/{purpose}` với `incident_id?` trong body. Timeline tự ghi: mở, ghi chú, đổi trạng thái, kill switch, rollback, đổi mô hình, kiểm tra lại.
 

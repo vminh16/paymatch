@@ -170,7 +170,7 @@ function treasury({ invoice, mandate, balance_vnd, today }: InvestigationContext
   const evidence: Evidence[] = []
   if (total > mandate.limits.per_invoice_vnd) {
     codes.push('OVER_LIMIT')
-    evidence.push({ kind: 'tool_call', where: 'Hạn mức tự chi', text: `${money(total)} lớn hơn hạn mức tự chi ${money(mandate.limits.per_invoice_vnd)} mỗi hóa đơn, nên cần bạn duyệt.`, anchor: { field: 'totals' } })
+    evidence.push({ kind: 'tool_call', where: 'Hạn mức tự chi', text: `${money(total)} lớn hơn hạn mức tự chi ${money(mandate.limits.per_invoice_vnd)} mỗi hóa đơn, nên không được tự chi.`, anchor: { field: 'totals' } })
   }
   if (balance_vnd < total) {
     codes.push('LOW_BALANCE')

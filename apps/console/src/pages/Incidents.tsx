@@ -163,7 +163,7 @@ function IncidentDetail({ id }: { id: string }) {
         right={<>
           <span className={cn('text-[15px]', sevClass(inc.severity))}>{INCIDENT_SEV[inc.severity].label}</span>
           {open && can(me, INCIDENT_ROLES) && <Button onClick={() => setDoing('note')}>Ghi chú</Button>}
-          {canClose && <Button variant="primary" onClick={() => act(() => closeIncident(me, inc.incident_id), 'Đã đóng sự cố')}>Duyệt postmortem và đóng</Button>}
+          {canClose && <Button variant="primary" disabled={linked.length > 0} title={linked.length ? 'Gỡ hết ngắt khẩn cấp của sự cố trước' : undefined} onClick={() => act(() => closeIncident(me, inc.incident_id), 'Đã đóng sự cố')}>Duyệt postmortem và đóng</Button>}
         </>} />
 
       {open && next && (
@@ -172,7 +172,9 @@ function IncidentDetail({ id }: { id: string }) {
         </Card>
       )}
       {inc.status === 'resolved' && inc.postmortem && <p className="mt-2 text-[13px] text-amber">Chờ một trưởng nhóm rủi ro khác người chỉ huy duyệt postmortem để đóng.</p>}
-      {inc.status !== 'investigating' && linked.length > 0 && <p className="mt-2 text-[13px] text-amber">{linked.length} ngắt khẩn cấp của sự cố này vẫn bật. Khi đã an toàn, đề xuất gỡ ở trang Ngắt khẩn cấp (cần hai người).</p>}
+      {inc.status !== 'investigating' && linked.length > 0 && (
+        <p className="mt-2 text-[13px] text-amber">{linked.length} ngắt khẩn cấp của sự cố này vẫn bật; phải gỡ hết mới đóng được sự cố. <button className="font-medium underline" onClick={() => go({ page: 'kill' })}>Đề xuất gỡ ở trang Ngắt khẩn cấp</button> (cần hai người).</p>
+      )}
 
       <Section title="Các bước xử lý">
         <Table head={['', 'Bước', 'Vì sao', 'Ai làm', '']}>
@@ -185,7 +187,7 @@ function IncidentDetail({ id }: { id: string }) {
                 <Td className={cn('font-medium', done && 'text-muted')}>{PLAYBOOK[step].title}</Td>
                 <Td className="text-[13px] text-muted">{PLAYBOOK[step].why}</Td>
                 <Td className="whitespace-nowrap text-[13px] text-muted">{who.label}</Td>
-                <Td className="text-right">{open && !done && <Button variant={step === next ? 'primary' : 'outline'} disabled={!who.ok} title={who.ok ? undefined : `Cần: ${who.label}`} onClick={() => setDoing(step)}>Làm</Button>}</Td>
+                <Td className="text-right">{open && !done && <Button variant={step === next ? 'primary' : 'outline'} disabled={!who.ok} title={who.ok ? undefined : `Cần: ${who.label}`} onClick={() => setDoing(step)}>{PLAYBOOK[step].action}</Button>}</Td>
               </tr>
             )
           })}
@@ -276,11 +278,25 @@ function StepDialog({ step, inc, onClose }: { step: PlaybookStep; inc: Incident;
         onConfirm={(r) => act(() => recheckIncident(me, id, r), 'Đã yêu cầu kiểm tra lại')} />
     )
   }
-  const to = step === 'mitigate' ? 'mitigated' : 'resolved'
+  return <StatusDialog step={step} id={id} onClose={onClose} />
+}
+
+function StatusDialog({ step, id, onClose }: { step: PlaybookStep; id: string; onClose: () => void }) {
+  const me = useStaff()
+  const act = useAct()
+  const [sure, setSure] = useState(false)
+  const resolve = step === 'resolve'
   return (
-    <ReasonDialog title={PLAYBOOK[step].title} label={step === 'mitigate' ? 'Đã khoanh vùng bằng cách nào?' : 'Đã sửa nguyên nhân thế nào?'} confirm="Xác nhận" onClose={onClose}
-      effect={step === 'resolve' ? 'Chốt giờ kết thúc khung lỗi là bây giờ. Sau đó viết postmortem.' : undefined}
-      onConfirm={(n) => act(() => setIncidentStatus(me, id, to, n), step === 'mitigate' ? 'Đã khoanh vùng' : 'Đã khắc phục')} />
+    <ReasonDialog title={PLAYBOOK[step].title} label={resolve ? 'Đã sửa nguyên nhân thế nào?' : 'Đã khoanh vùng bằng cách nào?'} confirm="Xác nhận" ready={!resolve || sure} onClose={onClose}
+      effect={resolve ? 'Chốt giờ kết thúc khung lỗi là bây giờ. Nếu còn đang chờ bên khác sửa thì đừng xác nhận: sự cố vẫn ở "Đã khoanh vùng".' : 'Lỗi không còn lan: ngắt khẩn cấp hoặc đổi cấu hình đã có hiệu lực.'}
+      onConfirm={(n) => act(() => setIncidentStatus(me, id, resolve ? 'resolved' : 'mitigated', n), resolve ? 'Đã khắc phục' : 'Đã khoanh vùng')}>
+      {resolve && (
+        <label className="mt-4 flex items-start gap-2 text-[13.5px]">
+          <input type="checkbox" className="mt-1 accent-momo" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+          Nguyên nhân đã được sửa và tôi đã thấy bot chạy bình thường trở lại.
+        </label>
+      )}
+    </ReasonDialog>
   )
 }
 

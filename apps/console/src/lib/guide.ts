@@ -13,8 +13,9 @@ export const metricLabel = (k: keyof HealthLimits) => METRIC_LABEL[k]
 
 // A suggested next step for an alert, so an analyst is never left wondering what the console expects.
 export type NextStep = 'kill_indicator' | 'cross_alert' | 'case_hard_block' | 'review'
-export function nextStep(a: Alert): NextStep {
-  if (a.source === 'rail') return 'kill_indicator'
+// `killed`: every indicator of the alert already has an engaged kill switch, so stopping it again is not the next step.
+export function nextStep(a: Alert, killed = false): NextStep {
+  if (a.source === 'rail') return killed ? 'review' : 'kill_indicator'
   if (a.source === 'simo') return 'case_hard_block'
   return a.source_tenant_count >= 2 ? 'cross_alert' : 'review'
 }

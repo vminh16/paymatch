@@ -21,3 +21,11 @@ describe('next step for an alert', () => {
     expect(nextStep(alert({}))).toBe('review')
   })
 })
+
+describe('next step for an alert whose indicator is already stopped', () => {
+  it('does not suggest stopping it again', () => {
+    const rail = { alert_id: 'a', indicator_ids: ['i'], reason_codes: [], source: 'rail' as const, source_tenant_count: 1, status: 'open' as const, assignee: null, created_at: '' }
+    expect(nextStep(rail)).toBe('kill_indicator')
+    expect(nextStep(rail, true)).toBe('review')
+  })
+})

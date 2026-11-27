@@ -29,6 +29,7 @@ Ranh giới vẫn giữ: bot giả chỉ đọc và trả Finding; màu do code 
 | Si-rô Hương Việt | 8.424.000đ | 🔴 TK cá nhân, câu lệnh giấu, rủi ro thuế, chưa nhận hàng | F7: ghi nhận TK công ty `escrow_only` → đặt cọc → quán nhận hàng → duyệt giải ngân |
 | Phần mềm Bán Hàng Nhanh | 12.000.000đ | 🟢 | Tự chi bằng thẻ ảo ngày 27/11 |
 | Tiền nước Quán 3 | 4.200.000đ | 🟡 80 m³, gấp ~6 lần trung vị 13 m³ | Duyệt hoặc từ chối |
+| Văn phòng phẩm Hồng Hà, giấy A4 (XML) | 2.203.200đ | 🟢, NCC không nằm trong danh sách tự chi | Nằm ở "Sạch, chờ bạn duyệt": duyệt một chạm hoặc duyệt hàng loạt |
 | Đá viên, Văn phòng phẩm (PDF) | 1.600.000đ, 850.500đ | 🟡 không có XML | Duyệt hàng loạt (mandate cho phép ≤ 2 triệu) |
 | Bánh mì Hạnh Phúc | 6.696.000đ | 🟢, đã xếp lịch 02/12 | Nút "MoMo phát cảnh báo chéo" kéo về chờ duyệt, bắt buộc ghi kết quả gọi |
 
@@ -74,7 +75,7 @@ Kịch bản sẵn: cảnh báo thẻ ảo bị quẹt nơi khác (đã ngắt, 
 | D-GR-QTY | Hóa đơn tính nhiều hơn số đã nhận không có mã lý do riêng | Không gắn cờ | Có cần mã kiểu `QUANTITY_ABOVE_RECEIPT` |
 | D-MANDATE-MOCK | Mock UI cũ để mandate `ask_first` 20/40 triệu; BRD §14 và QT-01 cần tự chi 30/50 triệu | Mandate v3 `auto_pay` 30/50 triệu, khung 07:00–22:00 | Đã theo BRD |
 | D-SYRUP | BRD gọi si-rô là "người bán mới"; F7 cần NCC có trong danh bạ để ghi TK `escrow_only` | Si-rô có trong danh bạ, chưa có TK nào | Luồng thêm NCC (`POST /m/vendors`) chưa có trên UI |
-| D-CLOCK | Khung giờ tự chi phụ thuộc giờ thật | Ngày sandbox bắt đầu 10:00 và chạy theo thời gian thật | Chỉ cho demo |
+| D-CLOCK | Khung giờ tự chi phụ thuộc giờ thật | Ngày sandbox bắt đầu 10:00 và chạy theo thời gian thật; console cũng vậy, nên mọi thao tác ghi sau các mốc seed buổi sáng | Chỉ cho demo |
 | D-NOTIF | Không có `NotificationKind` cho "đã chi" hay "tạm dừng tự chi" | Biên nhận hiện trong hội thoại và khung phải; tạm dừng hiện trong Quy tắc chi tiền | Có cần thêm kind không |
 | D-AUDIT | Truy vết dùng thêm nhãn `auto_pay.suspended`, `auto_pay.lifted`, `vendor_verification.callback`, `vendor_verification.rejected`, `mandate.created`, `day.advanced` ngoài catalog events.md | Chỉ là dòng audit của sandbox, không phải sự kiện outbox | Đưa vào events.md nếu core cũng phát |
 | D-ESCROW-AUTO | Mandate có thể cho tự chi hóa đơn giải ngân cọc không | Không: giải ngân luôn cần chủ chuỗi duyệt kênh `escrow` | payment-gate.md §3 |

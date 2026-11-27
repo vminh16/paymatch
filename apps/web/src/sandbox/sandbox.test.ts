@@ -165,7 +165,7 @@ describe('reject, bulk, alerts, mandate', () => {
 
   it('bulk approval takes only the eligible items and pays them', () => {
     const p = core.bulkPreview()
-    expect(p.items.filter((i) => i.eligible).map((i) => i.invoice_id).sort()).toEqual(['inv_ice_0930', 'inv_office_0215'])
+    expect(p.items.filter((i) => i.eligible).map((i) => i.invoice_id).sort()).toEqual(['inv_ice_0930', 'inv_office_0215', 'inv_paper_0502'])
     core.bulkApprove(p.preview_id, sign(p.action_hash))
     expect(inv('inv_ice_0930').scheduled_for).toBe('2026-11-30') // treasury keeps the due date
     core.payNow('inv_ice_0930')
@@ -173,7 +173,7 @@ describe('reject, bulk, alerts, mandate', () => {
     settle()
     expect(inv('inv_ice_0930').status).toBe('paid')
     expect(inv('inv_office_0215').status).toBe('paid')
-    expect(core.dailySummary().bulk_approved.count).toBe(2)
+    expect(core.dailySummary().bulk_approved.count).toBe(3)
   })
 
   it('a cross alert pulls a scheduled payment back and requires a callback', () => {

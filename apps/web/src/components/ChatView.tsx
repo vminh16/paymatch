@@ -188,6 +188,8 @@ function InvoiceChip({ invoice }: { invoice: InvoiceSummary }) {
       <span className="font-medium">{invoice.vendor_name ?? 'Người bán chưa có trong danh bạ'}</span>
       <span className="text-muted">{invoice.symbol} · {invoice.number}</span>
       <span className="font-medium tabular-nums">{vnd(invoice.total_vnd)}</span>
+      {/* Colour is the risk verdict and stays; the status says what happened since. */}
+      <span className="text-muted">· {STATUS_LABEL[invoice.status]}</span>
     </span>
   )
 }

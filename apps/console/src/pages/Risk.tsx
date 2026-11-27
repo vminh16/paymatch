@@ -5,7 +5,7 @@ import { NEXT_STEP, nextStep, type NextStep } from '../lib/guide'
 import { ALERT_STATUS, alertTitle, INDICATOR, reasonLabel, SOURCE } from '../lib/labels'
 import { Button, Card, Dialog, Empty, PageHead, Pill, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
 import {
-  addCaseAction, approveCaseAction, assignAlert, can, closeCase, dismissAlert, openCase, publishCrossAlert, rejectCaseAction, staffName,
+  activeKillSwitch, addCaseAction, approveCaseAction, assignAlert, can, closeCase, dismissAlert, openCase, publishCrossAlert, rejectCaseAction, staffName,
 } from '../sandbox/core'
 import type { Alert, AlertStatus, CaseAction } from '../sandbox/model'
 import { useConsole } from '../sandbox/view'
@@ -69,13 +69,14 @@ function AlertDetail({ alert }: { alert: Alert }) {
   const act = useAct()
   const go = useNav()
   const [dialog, setDialog] = useState<AlertDialog>(null)
-  const step = nextStep(alert)
+  const killed = alert.indicator_ids.every((i) => activeKillSwitch('indicator', i))
+  const step = nextStep(alert, killed)
   const closed = alert.status === 'dismissed' || alert.status === 'escalated'
   const occurrences = s.occurrences[alert.alert_id] ?? []
   const caseOf = s.cases.find((c) => c.alert_ids.includes(alert.alert_id))
   const crossOf = s.cross_alerts.find((x) => x.status === 'published' && x.indicator_ids.some((i) => alert.indicator_ids.includes(i)))
   const open = (d: AlertDialog) => (d === 'review' ? act(() => assignAlert(me, alert.alert_id, me.staff_id), 'Bạn đang xử lý cảnh báo này') : setDialog(d))
-  const others = (['review', 'cross_alert', 'case_hard_block', 'kill_indicator'] as NextStep[]).filter((x) => x !== step && !(x === 'review' && alert.assignee === me.staff_id))
+  const others = (['review', 'cross_alert', 'case_hard_block', 'kill_indicator'] as NextStep[]).filter((x) => x !== step && !(x === 'review' && alert.assignee === me.staff_id) && !(x === 'kill_indicator' && killed))
   const shortLabel = (x: NextStep) => (x === 'review' ? 'Nhận xử lý' : x === 'case_hard_block' ? 'Mở case' : x === 'kill_indicator' ? 'Ngắt khẩn cấp' : 'Cảnh báo chéo')
 
   return (
@@ -94,6 +95,7 @@ function AlertDetail({ alert }: { alert: Alert }) {
           </div>
         </div>
       )}
+      {killed && !closed && <p className="mt-3 text-[13.5px] text-red">Dấu hiệu này đang bị ngắt khẩn cấp: Gate đã chặn mọi khoản chi tới nó. Việc còn lại là xác minh rồi bỏ qua hoặc mở case.</p>}
       {crossOf && <p className="mt-3 text-[13.5px]">Đã phát cảnh báo chéo <span className="font-mono">{crossOf.cross_alert_id}</span> ({staffName(crossOf.published_by)}, {when(crossOf.published_at)}): {crossOf.affected_invoice_count} hóa đơn bị kéo về vàng.</p>}
       {caseOf && <p className="mt-3 text-[13.5px]">Thuộc <button className="font-medium text-momo hover:underline" onClick={() => go({ page: 'cases', id: caseOf.case_id })}>{caseOf.case_id}</button>.</p>}
 

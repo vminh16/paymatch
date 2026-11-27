@@ -126,7 +126,7 @@ export function Home() {
 
 // Quiet brand shapes, like a cloud console's welcome header; purely decorative.
 const Decor = () => (
-  <svg aria-hidden viewBox="0 0 360 160" className="pointer-events-none absolute top-0 right-0 hidden h-[160px] w-[360px] md:block">
+  <svg aria-hidden viewBox="0 0 360 160" className="pointer-events-none absolute top-0 right-0 hidden h-[160px] w-[360px] xl:block">
     <circle cx="70" cy="30" r="7" fill="#d82d8b" opacity=".85" />
     <circle cx="300" cy="44" r="16" fill="#8b3fd9" opacity=".18" />
     <circle cx="150" cy="112" r="9" fill="#ec3d5c" opacity=".7" />
@@ -192,8 +192,9 @@ function QuickAccess() {
     <Section title="Truy cập nhanh">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
         {items.map((i) => (
-          <button key={i.page} onClick={() => go({ page: i.page })} className="flex h-[68px] items-center gap-3 rounded-xl border border-line bg-surface px-4 text-left text-[14px] font-medium hover:border-ink/25 hover:shadow-sm">
-            <i.icon size={18} aria-hidden className="text-muted" /> {i.label}
+          <button key={i.page} onClick={() => go({ page: i.page })} className="flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3.5 text-left hover:border-ink/25 hover:shadow-sm">
+            <i.icon size={18} aria-hidden className="mt-0.5 shrink-0 text-muted" />
+            <span><span className="block text-[14px] font-medium">{i.label}</span><span className="mt-0.5 block text-[12.5px] leading-snug text-muted">{i.hint}</span></span>
           </button>
         ))}
       </div>

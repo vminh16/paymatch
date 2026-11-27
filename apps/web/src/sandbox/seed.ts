@@ -42,6 +42,7 @@ const contract: SandboxState['contract'] = [
   { contract_no: 'HĐ-DL-2026', vendor_id: 'ven_veg', sku: 'VEG-XL', name: 'Xà lách', base_unit: 'kg', pack_qty: 1, pack_price: 120_000 },
   { contract_no: 'HĐ-DL-2026', vendor_id: 'ven_veg', sku: 'VEG-CC', name: 'Cà chua', base_unit: 'kg', pack_qty: 1, pack_price: 100_000 },
   { contract_no: 'HĐ-HP-2026', vendor_id: 'ven_bread', sku: 'BM-QUE', name: 'Bánh mì que', base_unit: 'ổ', pack_qty: 1, pack_price: 15_500 },
+  { contract_no: 'HĐ-HH-2026', vendor_id: 'ven_office', sku: 'VPP-A4', name: 'Giấy A4 70gsm', base_unit: 'ram', pack_qty: 1, pack_price: 68_000 },
 ]
 const stores = [
   { store_id: 'st_kitchen', name: 'Bếp trung tâm' }, { store_id: 'st_q2', name: 'Quán 2' }, { store_id: 'st_q3', name: 'Quán 3' },
@@ -81,6 +82,8 @@ export const XML = {
   pos: buildInvoiceXml(spec({ symbol: 'C26TBN', number: '0000311', issued_on: TODAY, seller: seller('ven_pos', 'Cầu Giấy, Hà Nội'), lines: [{ sku: 'POS-16', name: 'Phần mềm bán hàng 16 điểm, tháng 12/2026', unit: 'Tháng', quantity: 1, unit_price: 12_000_000, vat_rate: 'KCT' }] })),
   water: buildInvoiceXml(spec({ symbol: 'K26TGD', number: '0098311', issued_on: '2026-11-24', seller: seller('ven_water', 'Gò Vấp, TP.HCM', { number: '102010000112233', bank_name: 'Vietinbank' }), lines: [{ sku: null, name: 'Tiền nước sinh hoạt kỳ 11/2026, Quán 3', unit: 'm³', quantity: 80, unit_price: 50_000, vat_rate: '5%' }] })),
   veg: buildInvoiceXml(spec({ symbol: 'C26TDL', number: '0001126', issued_on: TODAY, seller: seller('ven_veg', 'Đà Lạt, Lâm Đồng', { number: '5300205123456', bank_name: 'Agribank' }), lines: [{ sku: 'VEG-XL', name: 'Xà lách', unit: 'kg', quantity: 40, unit_price: 120_000, vat_rate: '5%' }, { sku: 'VEG-CC', name: 'Cà chua', unit: 'kg', quantity: 32, unit_price: 100_000, vat_rate: '5%' }] })),
+  // Clean invoice from a vendor outside the auto-pay list: green, so it waits in "Sạch, chờ bạn duyệt".
+  paper: buildInvoiceXml(spec({ symbol: 'C26THH', number: '0000502', issued_on: TODAY, seller: seller('ven_office', 'Hoàn Kiếm, Hà Nội', { number: '19030123456019', bank_name: 'Techcombank' }), lines: [{ sku: 'VPP-A4', name: 'Giấy A4 70gsm', unit: 'Ram', quantity: 30, unit_price: 68_000, vat_rate: '8%' }] })),
   bread: buildInvoiceXml(spec({ symbol: 'C26THP', number: '0000418', issued_on: TODAY, seller: seller('ven_bread', 'Quận 3, TP.HCM', { number: '060114445566', bank_name: 'Sacombank' }), lines: [{ sku: 'BM-QUE', name: 'Bánh mì que', unit: 'Ổ', quantity: 400, unit_price: 15_500, vat_rate: '8%' }] })),
 }
 
@@ -189,6 +192,7 @@ export function seedState(): SandboxState {
   add('07:40', { invoice_id: 'inv_ice_0930', store_id: 'st_q2', pdf: { parsed: pdf('0000930', '0316667788', 'Đá viên Tinh Khiết', 'Đá viên tinh khiết', 400, 'kg', 4_000, 0), note: 'Ảnh chụp hóa đơn giấy, đá viên 400 kg × 4.000đ', entered_by: 'Kế toán Hoa' } })
   add('07:50', { invoice_id: 'inv_office_0215', store_id: 'st_office', pdf: { parsed: pdf('0000215', '0101234561', 'Văn phòng phẩm Hồng Hà', 'Giấy in nhiệt K80', 50, 'cuộn', 15_750, 8), note: 'PDF đính kèm email, giấy in nhiệt 50 cuộn', entered_by: 'Kế toán Hoa' } })
   add('08:10', { invoice_id: 'inv_pos_0311', xml: XML.pos, store_id: 'st_office' })
+  add('08:20', { invoice_id: 'inv_paper_0502', xml: XML.paper, store_id: 'st_office' })
   add('08:35', {
     invoice_id: 'inv_water_q3', xml: XML.water, store_id: 'st_q3',
     utility: { period: '11/2026', reading_m3: 80, history_m3: [12, 13, 14, 12, 13, 15, 13, 12, 14, 13, 12, 13], revenue_vnd: 186_000_000, revenue_prev_vnd: 184_500_000 },

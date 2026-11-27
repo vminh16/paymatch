@@ -116,7 +116,8 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
             transition={{ duration: 0.15, ease: 'easeOut' }}
             className={cn(
               'flex h-[calc(100%-16px)] w-[300px] flex-col self-center overflow-hidden rounded-2xl border border-line bg-surface',
-              pinned ? 'relative mr-2' : 'absolute top-2 left-[60px] shadow-[0_12px_40px_-12px_rgba(22,23,26,0.25)]',
+              // Below lg a pinned panel floats too, so the chat keeps its width on narrow screens.
+              pinned ? 'relative mr-2 max-lg:absolute max-lg:top-2 max-lg:left-[60px] max-lg:mr-0 max-lg:shadow-[0_12px_40px_-12px_rgba(22,23,26,0.25)]' : 'absolute top-2 left-[60px] shadow-[0_12px_40px_-12px_rgba(22,23,26,0.25)]',
             )}
           >
             <PanelHeader title={SECTIONS.find((s) => s.id === shown)!.label} pinned={pinned === shown} onPin={() => togglePin(shown)} />

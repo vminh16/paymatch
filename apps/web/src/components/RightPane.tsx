@@ -68,7 +68,7 @@ export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 24 }}
       transition={{ duration: 0.18, ease: 'easeOut' }}
-      className="flex w-[420px] shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-xl"
+      className="flex w-[420px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-xl"
     >
       <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line px-5">
         {(pane.kind === 'invoice' || pane.kind === 'bulk') && (

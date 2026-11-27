@@ -81,7 +81,7 @@ describe('RightPane', () => {
 
   it('bulk approval lists only what the mandate allows', () => {
     show({ kind: 'bulk' })
-    expect(screen.getByRole('button', { name: /Xác thực và duyệt 2 khoản/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Xác thực và duyệt 3 khoản/ })).toBeInTheDocument()
     expect(screen.getAllByText('Lý do này phải duyệt từng khoản').length).toBeGreaterThan(0)
   })
 

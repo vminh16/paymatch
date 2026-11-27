@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { cn } from '../lib/cn'
 import { when } from '../lib/format'
 import { INDICATOR, SCOPE } from '../lib/labels'
-import { Button, Card, PageHead, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
+import { Button, Card, Dialog, PageHead, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
 import { approveRelease, can, engageKillSwitch, getState, rejectRelease, requestRelease, staffName } from '../sandbox/core'
 import type { KillSwitch, KillSwitchScope } from '../sandbox/model'
 import { useConsole } from '../sandbox/view'
@@ -66,7 +66,7 @@ function EngagedRow({ k }: { k: KillSwitch }) {
   const s = useConsole()
   const me = useStaff()
   const act = useAct()
-  const [dialog, setDialog] = useState<'request' | 'reject' | null>(null)
+  const [dialog, setDialog] = useState<'request' | 'reject' | 'approve' | null>(null)
   const req = s.release_requests.find((r) => r.kill_switch_id === k.kill_switch_id && r.status === 'proposed')
   const risk = can(me, ['risk_analyst', 'risk_lead'])
   const canCheck = req && can(me, ['risk_lead']) && req.maker !== me.staff_id
@@ -88,12 +88,22 @@ function EngagedRow({ k }: { k: KillSwitch }) {
         {canCheck && (
           <span className="inline-flex gap-1.5">
             <Button variant="ghost" onClick={() => setDialog('reject')}>Từ chối</Button>
-            <Button variant="primary" onClick={() => act(() => approveRelease(me, req.request_id), 'Đã gỡ ngắt khẩn cấp')}>Duyệt gỡ</Button>
+            <Button variant="primary" onClick={() => setDialog('approve')}>Duyệt gỡ</Button>
           </span>
         )}
         {risk && !req && <Button onClick={() => setDialog('request')}>Đề xuất gỡ</Button>}
         {dialog === 'request' && (
           <ReasonDialog title="Đề xuất gỡ ngắt khẩn cấp" effect="Ngắt vẫn bật cho tới khi một trưởng nhóm rủi ro khác duyệt." confirm="Gửi đề xuất" onClose={() => setDialog(null)} onConfirm={(r) => act(() => requestRelease(me, k.kill_switch_id, r), 'Đã gửi đề xuất gỡ')} />
+        )}
+        {dialog === 'approve' && req && (
+          <Dialog title="Duyệt gỡ ngắt khẩn cấp" onClose={() => setDialog(null)}>
+            <div className="mt-3 border-l-2 border-red py-0.5 pl-3 text-[13.5px] text-red">Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {targetName(k.scope, k.target_id)} hoạt động lại ngay ở Payment Gate.</div>
+            <p className="mt-3 text-[13.5px]">{staffName(req.maker)} đề xuất: “{req.reason}”</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setDialog(null)}>Hủy</Button>
+              <Button variant="primary" onClick={() => act(() => approveRelease(me, req.request_id), 'Đã gỡ ngắt khẩn cấp') && setDialog(null)}>Xác nhận gỡ</Button>
+            </div>
+          </Dialog>
         )}
         {dialog === 'reject' && req && (
           <ReasonDialog title="Từ chối gỡ" label="Vì sao giữ ngắt?" confirm="Từ chối" onClose={() => setDialog(null)} onConfirm={(r) => act(() => rejectRelease(me, req.request_id, r), 'Đã từ chối, ngắt vẫn bật')} />

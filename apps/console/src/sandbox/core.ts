@@ -35,6 +35,7 @@ let seq = 0
 export function initConsole(seed: () => ConsoleState) {
   state = seed()
   seq = 0
+  startedAt = Date.now()
   emit()
 }
 export const getState = () => state
@@ -47,12 +48,14 @@ function emit() {
 }
 
 const nextId = (prefix: string) => `${prefix}_n${++seq}`
-// The demo day is fixed; the time of day is real, so the timeline reads naturally while presenting.
+// The demo day starts at 10:00 (after the seeded events) and then runs in real time, so timelines stay in order (sandbox-demo.md D-CLOCK).
+const DAY_START_S = 10 * 3600
+let startedAt = Date.now()
 export function nowIso(): string {
-  const t = new Date()
-  const hh = String(t.getHours()).padStart(2, '0')
-  const mm = String(t.getMinutes()).padStart(2, '0')
-  const ss = String(t.getSeconds()).padStart(2, '0')
+  const secs = DAY_START_S + Math.floor((Date.now() - startedAt) / 1000)
+  const hh = String(Math.min(23, Math.floor(secs / 3600))).padStart(2, '0')
+  const mm = String(Math.floor(secs / 60) % 60).padStart(2, '0')
+  const ss = String(secs % 60).padStart(2, '0')
   return `${state.today}T${hh}:${mm}:${ss}+07:00`
 }
 
@@ -431,6 +434,8 @@ export function closeIncident(actor: Staff, id: string) {
   const inc = liveIncident(id)
   checker(actor, inc.commander)
   if (!inc.postmortem) throw new ApiError(409, 'INVALID_STATE', 'Cần postmortem trước khi đóng', 'postmortem')
+  // A closed incident must not leave its own containment behind: the tool or bot would stay off with nobody watching.
+  if (state.kill_switches.some((k) => k.incident_id === id && k.status === 'engaged')) throw new ApiError(409, 'INVALID_STATE', 'Còn ngắt khẩn cấp của sự cố đang bật: đề xuất gỡ và chờ duyệt trước khi đóng', 'kill_switches_engaged')
   inc.status = 'closed'
   inc.closed_by = actor.staff_id
   log(inc, actor, 'status', 'Đóng sự cố')

@@ -145,3 +145,21 @@ describe('agent incidents', () => {
     expect(() => core.openIncident(dung(), { kind: 'quality_drift', severity: 'sev3', title: 'x', bot_ids: ['tax'], tool_ids: [], window_from: '2026-11-27T08:00:00+07:00' })).toThrow(err('ROLE_NOT_ALLOWED'))
   })
 })
+
+describe('incident close keeps containment honest', () => {
+  it('refuses to close while a kill switch engaged for the incident is still on', () => {
+    const chi = who('stf_chi')
+    const inc = core.openIncident(binh(), { kind: 'tool_outage', severity: 'sev2', title: 'Cổng thuế lỗi', bot_ids: ['tax'], tool_ids: ['einvoice_portal'], window_from: '2026-11-27T08:10:00+07:00' })
+    const k = core.engageKillSwitch(binh(), 'tool', 'einvoice_portal', 'Cổng thuế 504', inc.incident_id)
+    core.setIncidentStatus(binh(), inc.incident_id, 'resolved', 'Cổng đã ổn')
+    core.savePostmortem(binh(), inc.incident_id, { summary: 's', root_cause: 'r', follow_ups: [], regression_case: 'eval/tax/portal-504' })
+    expect(() => core.closeIncident(chi, inc.incident_id)).toThrow(expect.objectContaining({ code: 'INVALID_STATE', detail: 'kill_switches_engaged' }))
+    core.approveRelease(chi, core.requestRelease(binh(), k.kill_switch_id, 'Cổng ổn định 30 phút').request_id)
+    core.closeIncident(chi, inc.incident_id)
+    expect(core.getState().incidents[0].status).toBe('closed')
+  })
+
+  it('stamps actions after the seeded morning, so timelines stay in order', () => {
+    expect(core.nowIso() >= '2026-11-27T10:00:00+07:00').toBe(true)
+  })
+})

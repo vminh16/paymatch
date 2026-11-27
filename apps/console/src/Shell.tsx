@@ -10,40 +10,41 @@ export type Page = 'home' | 'incidents' | 'errors' | 'alerts' | 'cases' | 'cross
 export type Route = { page: Page; id?: string }
 
 // Each page lists the roles that console-api lets in (console-api.md); a role only sees its own pages.
-type NavItem = { page: Page; label: string; icon: LucideIcon; roles: StaffRole[] }
+// hint: one plain sentence for staff new to the terms (shown on hover and on the home page).
+type NavItem = { page: Page; label: string; icon: LucideIcon; roles: StaffRole[]; hint: string }
 const ALL: StaffRole[] = ['risk_analyst', 'risk_lead', 'support_agent', 'platform_admin']
 const RISK: StaffRole[] = ['risk_analyst', 'risk_lead']
 export const NAV: { group: string | null; items: NavItem[] }[] = [
-  { group: null, items: [{ page: 'home', label: 'Việc của tôi', icon: Home, roles: ALL }] },
+  { group: null, items: [{ page: 'home', label: 'Việc của tôi', icon: Home, roles: ALL, hint: 'Mọi việc đang chờ bạn, gấp nhất lên đầu' }] },
   {
     group: 'Sự cố agent',
     items: [
-      { page: 'incidents', label: 'Sự cố', icon: Siren, roles: ALL },
-      { page: 'errors', label: 'Lỗi bot', icon: Activity, roles: ['risk_analyst', 'risk_lead', 'platform_admin'] },
+      { page: 'incidents', label: 'Sự cố', icon: Siren, roles: ALL, hint: 'Khi bot hỏng hoặc làm sai: khoanh vùng, khắc phục, kiểm tra lại, rút kinh nghiệm' },
+      { page: 'errors', label: 'Lỗi bot', icon: Activity, roles: ['risk_analyst', 'risk_lead', 'platform_admin'], hint: 'Lỗi của bot 24 giờ qua, gộp theo bot và tool' },
     ],
   },
   {
     group: 'Rủi ro',
     items: [
-      { page: 'alerts', label: 'Cảnh báo', icon: ShieldAlert, roles: RISK },
-      { page: 'cases', label: 'Case', icon: ScrollText, roles: RISK },
-      { page: 'cross', label: 'Cảnh báo chéo', icon: Network, roles: RISK },
-      { page: 'kill', label: 'Ngắt khẩn cấp', icon: Power, roles: ALL },
+      { page: 'alerts', label: 'Cảnh báo', icon: ShieldAlert, roles: RISK, hint: 'Dấu hiệu gian lận (tài khoản, số điện thoại, thẻ) bị báo ở một hay nhiều cửa hàng' },
+      { page: 'cases', label: 'Case', icon: ScrollText, roles: RISK, hint: 'Hồ sơ điều tra gom nhiều cảnh báo; nơi đề xuất chặn cứng' },
+      { page: 'cross', label: 'Cảnh báo chéo', icon: Network, roles: RISK, hint: 'Báo một dấu hiệu cho mọi cửa hàng: hóa đơn khớp phải xác minh trước khi trả' },
+      { page: 'kill', label: 'Ngắt khẩn cấp', icon: Power, roles: ALL, hint: 'Chặn ngay một dấu hiệu, cửa hàng, bot hoặc tool ở cổng thanh toán' },
     ],
   },
   {
     group: 'Chăm sóc khách hàng',
     items: [
-      { page: 'evidence', label: 'Tra bằng chứng', icon: FileSearch, roles: ['support_agent', 'risk_lead'] },
-      { page: 'access', label: 'Nhật ký truy cập', icon: Users, roles: ['risk_lead', 'platform_admin'] },
+      { page: 'evidence', label: 'Tra bằng chứng', icon: FileSearch, roles: ['support_agent', 'risk_lead'], hint: 'Khách khiếu nại: xem cả chuỗi từ giao dịch tới người duyệt' },
+      { page: 'access', label: 'Nhật ký truy cập', icon: Users, roles: ['risk_lead', 'platform_admin'], hint: 'Ai đã xem bằng chứng nào, theo ticket nào' },
     ],
   },
   {
     group: 'Nền tảng',
     items: [
-      { page: 'fleet', label: 'Đội bot', icon: Bot, roles: ['platform_admin'] },
-      { page: 'tenants', label: 'Cửa hàng và tool', icon: Building2, roles: ['platform_admin', 'risk_lead'] },
-      { page: 'config', label: 'Mô hình và hạn mức', icon: SlidersHorizontal, roles: ALL },
+      { page: 'fleet', label: 'Đội bot', icon: Bot, roles: ['platform_admin'], hint: 'Sức khỏe 7 bot trên mọi cửa hàng' },
+      { page: 'tenants', label: 'Cửa hàng và tool', icon: Building2, roles: ['platform_admin', 'risk_lead'], hint: 'Cấp hoặc thu hồi dữ liệu (tool) bot được dùng ở từng cửa hàng' },
+      { page: 'config', label: 'Mô hình và hạn mức', icon: SlidersHorizontal, roles: ALL, hint: 'Trần tự chi của nền tảng và mô hình AI đang dùng' },
     ],
   },
 ]
@@ -51,6 +52,7 @@ export const allowedPage = (roles: StaffRole[], page: Page) => NAV.some((g) => g
 export const navItem = (page: Page) => NAV.flatMap((g) => g.items).find((i) => i.page === page)!
 
 const NAV_KEY = 'paymatch.console.nav'
+const NARROW_PX = 1024
 const NavCtx = createContext<(r: Route) => void>(() => {})
 export const useNav = () => useContext(NavCtx)
 const SessionCtx = createContext<StaffSession | null>(null)
@@ -67,7 +69,8 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
   const s = useConsole()
   const me = session.staff
   // Pinned open or a 64px rail; the rail opens over the page while hovered. Remembered per browser.
-  const [wide, setWide] = useState(() => localStorage.getItem(NAV_KEY) !== 'rail')
+  // Narrow windows start as a rail so the menu never covers the page.
+  const [wide, setWide] = useState(() => (localStorage.getItem(NAV_KEY) ?? (window.innerWidth >= NARROW_PX ? 'open' : 'rail')) === 'open')
   const [peek, setPeek] = useState(false)
   const show = wide || peek
   const toggle = () => { localStorage.setItem(NAV_KEY, wide ? 'rail' : 'open'); setWide(!wide); setPeek(false) }
@@ -113,7 +116,7 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
                           const n = badges[i.page] ?? 0
                           return (
                             <li key={i.page} className={show ? 'pr-3' : 'px-2'}>
-                              <button onClick={() => onRoute({ page: i.page })} aria-current={active ? 'page' : undefined} title={show ? undefined : i.label}
+                              <button onClick={() => { onRoute({ page: i.page }); setPeek(false) }} aria-current={active ? 'page' : undefined} title={show ? i.hint : `${i.label}: ${i.hint}`}
                                 className={cn('relative flex h-10 w-full items-center gap-3.5 text-[14px] whitespace-nowrap', show ? 'rounded-r-full pl-6' : 'justify-center rounded-lg', active ? 'bg-soft font-medium text-momo' : 'text-ink/85 hover:bg-hover')}>
                                 <i.icon size={18} aria-hidden className={cn('shrink-0', !active && 'text-muted')} />
                                 {show ? i.label : <span className="sr-only">{i.label}</span>}
