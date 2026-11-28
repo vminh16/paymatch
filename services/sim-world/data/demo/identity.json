@@ -1,5 +1,12 @@
 {
   "demo_otp": "123456",
+  "demo_password": "demo1234",
+  "sample_user_ids": [
+    "usr_01M885AXP309SER6BAC46N5FJT",
+    "usr_01M88KDM92WAXYR1VPJ05VGKVV",
+    "usr_01M887WZ0M8SJP6H2P4689AH6B",
+    "usr_01M88GTF6Q5RJ7F8RPCTW9RXZX"
+  ],
   "merchant_users": [
     {
       "user_id": "usr_01M885AXP309SER6BAC46N5FJT",
@@ -24,7 +31,9 @@
         "sto_01M887WZW5ED7D9V9ZA6R3SXEK",
         "sto_01M88F9XTZQGGZWJVC5YP4RYP4",
         "sto_01M88EX5B609CFYQKTCYCCN3XN"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000001"
     },
     {
       "user_id": "usr_01M88KDM92WAXYR1VPJ05VGKVV",
@@ -49,7 +58,9 @@
         "sto_01M887WZW5ED7D9V9ZA6R3SXEK",
         "sto_01M88F9XTZQGGZWJVC5YP4RYP4",
         "sto_01M88EX5B609CFYQKTCYCCN3XN"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000002"
     },
     {
       "user_id": "usr_01M88C4YVYNVPSQTNSP971TVZS",
@@ -74,7 +85,9 @@
         "sto_01M887WZW5ED7D9V9ZA6R3SXEK",
         "sto_01M88F9XTZQGGZWJVC5YP4RYP4",
         "sto_01M88EX5B609CFYQKTCYCCN3XN"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000003"
     },
     {
       "user_id": "usr_01M88BVWTZ09DV2B3NQ42AG038",
@@ -84,7 +97,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M8890N9Y7RRHWTHDZPHWM785"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000004"
     },
     {
       "user_id": "usr_01M886DV6EYAY5D64B5RS88P3A",
@@ -94,7 +109,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88AH796F0YZQY7N8M0G9WEQ"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000005"
     },
     {
       "user_id": "usr_01M88KA7V4NF8TTBE81DN3XA2X",
@@ -104,7 +121,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88F95QCSJH586BGKGH3QDRP"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000006"
     },
     {
       "user_id": "usr_01M88EZXA4ET2N2MPPKQXB0RAF",
@@ -114,7 +133,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88DVVCVFSCAZJ4EG65042EN"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000007"
     },
     {
       "user_id": "usr_01M884VA36Z4NC6SJ266A584CZ",
@@ -124,7 +145,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88CQ1YPNGZSQBR64M53KG6X"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000008"
     },
     {
       "user_id": "usr_01M88D5AHA88ZEZTJPRYKV8KZC",
@@ -134,7 +157,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88GKJB26RN0ERWES3FK7PQ4"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000009"
     },
     {
       "user_id": "usr_01M883TD7APGD5H69M0A6ZT3TZ",
@@ -144,7 +169,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88F038XDMS7RRA9JXP4T02P"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000010"
     },
     {
       "user_id": "usr_01M88GX4QA1D9DTFM5WCW73P9M",
@@ -154,7 +181,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88D9ZPNG6V5GAKPM64A3BNX"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000011"
     },
     {
       "user_id": "usr_01M88B2C3TPEEY8AGWF73RZZ7K",
@@ -164,7 +193,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88JF33EBZ9ARGED7SCDTK72"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000012"
     },
     {
       "user_id": "usr_01M884A58GA376XAFMYR8PC3P2",
@@ -174,7 +205,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M885W4A9A4WF209CFGHNPDVR"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000013"
     },
     {
       "user_id": "usr_01M884SQBQK1FFNQTP51E04NNG",
@@ -184,7 +217,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88JYQ1RA4Z27757ST5G002J"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000014"
     },
     {
       "user_id": "usr_01M886DVBG3GY8QWKGEACMJYTE",
@@ -194,7 +229,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88DJ8TYZBC3JDHYCJF0R6ZQ"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000015"
     },
     {
       "user_id": "usr_01M88EMWQ6NZ3H1N6RGX7NWDGK",
@@ -204,7 +241,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88BCW0E458D0J16V4Z3XQ4X"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000016"
     },
     {
       "user_id": "usr_01M88ETMD8RY0GFC9W37W8JZYS",
@@ -214,7 +253,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M887WZW5ED7D9V9ZA6R3SXEK"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000017"
     },
     {
       "user_id": "usr_01M88958R30TGWJYT3P2Y265BS",
@@ -224,7 +265,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88F9XTZQGGZWJVC5YP4RYP4"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000018"
     },
     {
       "user_id": "usr_01M887WZ0M8SJP6H2P4689AH6B",
@@ -234,7 +277,9 @@
       "role": "store_manager",
       "store_ids": [
         "sto_01M88EX5B609CFYQKTCYCCN3XN"
-      ]
+      ],
+      "tenant_name": "Chuỗi Lá Xanh",
+      "phone": "0901000019"
     },
     {
       "user_id": "usr_01M88GTF6Q5RJ7F8RPCTW9RXZX",
@@ -246,7 +291,9 @@
         "sto_01M8899P9R060PPNCJXW99F9VZ",
         "sto_01M88C91N84HQP488PN6R6QF4E",
         "sto_01M884TAKQRRS96Z7650S8BV30"
-      ]
+      ],
+      "tenant_name": "Bếp Phố Xanh",
+      "phone": "0901000020"
     },
     {
       "user_id": "usr_01M88ERWBKQFWBNHS1C5422VG6",
@@ -258,7 +305,9 @@
         "sto_01M8899P9R060PPNCJXW99F9VZ",
         "sto_01M88C91N84HQP488PN6R6QF4E",
         "sto_01M884TAKQRRS96Z7650S8BV30"
-      ]
+      ],
+      "tenant_name": "Bếp Phố Xanh",
+      "phone": "0901000021"
     }
   ],
   "staff_users": [

@@ -1,11 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { motion } from 'motion/react'
 import { ArrowLeft, ArrowRight, KeyRound, Phone, ShieldHalf, Store } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { BotAvatar } from '../components/BotAvatar'
 import { cn } from '../lib/cn'
 import { useLang } from '../lib/i18n'
-import { ApiError, signInWithPassword, type Session } from '../sandbox/core'
-import { useSandbox } from '../sandbox/view'
+import { listDemoAccounts, signInWithPassword, type Session } from '../api/auth'
+import { ApiError } from '../api/http'
 import { COPY } from './copy'
 import { LangSwitch } from './Landing'
 import { BrandMark, C, GRADIENT } from './motion'
@@ -57,15 +58,15 @@ export function SignIn({ kind: initial, onSignIn, onBack }: { kind: SignInKind; 
 }
 
 function StoreForm({ onSignIn }: { onSignIn: (s: Session) => void }) {
-  const s = useSandbox()
+  const { data: accounts = [] } = useQuery({ queryKey: ['demo-accounts'], queryFn: listDemoAccounts })
   const t = COPY[useLang()].login
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(false)
 
-  const attempt = (p: string, pw: string) => {
+  const attempt = async (p: string, pw: string) => {
     try {
-      onSignIn(signInWithPassword(p, pw))
+      onSignIn(await signInWithPassword(p, pw))
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 401) throw e
       setError(true)
@@ -105,21 +106,18 @@ function StoreForm({ onSignIn }: { onSignIn: (s: Session) => void }) {
         <h2 id="samples" className="px-1 text-[13px] font-semibold">{t.samples}</h2>
         <p className="px-1 text-[12.5px]" style={{ color: C.muted }}>{t.samplesSub}</p>
         <ul className="mt-2 space-y-1">
-          {s.logins.map((l) => {
-            const u = s.users.find((x) => x.user_id === l.user_id)!
-            return (
-              <li key={l.phone}>
-                <button onClick={() => { setPhone(l.phone); setPassword(l.password); attempt(l.phone, l.password) }} aria-label={`${t.quick} ${u.name}`} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-white">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white" style={{ background: GRADIENT }}>{u.name.split(' ').pop()![0]}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{u.name} <span className="font-normal" style={{ color: C.muted }}>· {t.roles[u.role]}</span></span>
-                    <span className="block font-mono text-[12px]" style={{ color: C.muted }}>{l.phone} / {l.password}</span>
-                  </span>
-                  <span className="text-[12.5px] font-medium opacity-70 group-hover:opacity-100" style={{ color: C.momo }}>{t.quick}</span>
-                </button>
-              </li>
-            )
-          })}
+          {accounts.map((u) => (
+            <li key={u.phone}>
+              <button onClick={() => { setPhone(u.phone); setPassword(u.password); attempt(u.phone, u.password) }} aria-label={`${t.quick} ${u.name}`} className="group flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-white">
+                <span className="grid size-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold text-white" style={{ background: GRADIENT }}>{u.name.split(' ').pop()![0]}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{u.name} <span className="font-normal" style={{ color: C.muted }}>· {t.roles[u.role]}</span></span>
+                  <span className="block font-mono text-[12px]" style={{ color: C.muted }}>{u.tenant_name} · {u.phone} / {u.password}</span>
+                </span>
+                <span className="text-[12.5px] font-medium opacity-70 group-hover:opacity-100" style={{ color: C.momo }}>{t.quick}</span>
+              </button>
+            </li>
+          ))}
         </ul>
       </section>
       <p className="mt-4 text-xs" style={{ color: C.muted }}>{t.sandbox}</p>

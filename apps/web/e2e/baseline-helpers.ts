@@ -3,15 +3,17 @@ import { expect, type Page } from '@playwright/test'
 // Shared helpers for the baseline specs. Screenshots go to the baseline output folder.
 // Screenshots go to e2e/.results/shots (git-ignored); override with E2E_SHOTS_DIR to keep a baseline elsewhere.
 export const SHOTS = process.env.E2E_SHOTS_DIR ?? 'e2e/.results/shots'
-export const ACCOUNTS = { owner: 'Nguyễn Ngọc Lan', accountant: 'Trần Thu Hoa', manager: 'Lê Minh Quân' } as const
+// Sample sign-ins served by sim-world (GET /sim/identity/demo-accounts); needs the backend up (make up).
+export const ACCOUNTS = { owner: 'Nguyễn Thị Lan', accountant: 'Trần Thu Trang', manager: 'Vũ Thành Long' } as const
 
 export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png` })
 
 // Collects browser console errors and uncaught page errors; call expectNoErrors at the end of a test.
-export function watchErrors(page: Page) {
+// `allow` lists console lines a test provokes on purpose (e.g. the browser's own log of an expected 401).
+export function watchErrors(page: Page, allow: RegExp[] = []) {
   const errors: string[] = []
   // Failed external loads (Google Fonts when the machine is offline or the network flaps) are environment noise, not app errors.
-  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource: net::ERR_/.test(m.text()) && errors.push(`console: ${m.text()}`))
+  page.on('console', (m) => m.type() === 'error' && ![/Failed to load resource: net::ERR_/, ...allow].some((r) => r.test(m.text())) && errors.push(`console: ${m.text()}`))
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   return {
     errors,

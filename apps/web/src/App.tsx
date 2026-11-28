@@ -13,7 +13,8 @@ import { SignIn, type SignInKind } from './landing/SignIn'
 import { applyPreferences, DEFAULT_PREFERENCES, loadPreferences, usePreferences, watchSystemTheme } from './lib/preferences'
 import { clearSession, readSession, saveSession } from './lib/session'
 import { botOf, findThread, type ChatTarget } from './lib/threads'
-import { ApiError, getState, ingest, type Session } from './sandbox/core'
+import { getMe, type Session } from './api/auth'
+import { ApiError, getState, ingest } from './sandbox/core'
 import { XmlUnparseable } from './sandbox/xml'
 
 const PENDING_POLL_MS = 500
@@ -29,6 +30,7 @@ export default function App() {
   const signIn = async (next: Session) => {
     saveSession(next)
     await Promise.all([
+      qc.prefetchQuery({ queryKey: ['me'], queryFn: () => getMe(next) }),
       qc.prefetchQuery({ queryKey: ['conversations'], queryFn: listConversations }),
       qc.prefetchQuery({ queryKey: ['conversation', FIRST_CONVERSATION], queryFn: () => getConversation(FIRST_CONVERSATION) }),
     ])

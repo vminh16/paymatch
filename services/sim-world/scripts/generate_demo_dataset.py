@@ -703,6 +703,7 @@ def generate_dataset(out_dir: Path, seed: int = 42) -> dict[str, Any]:
     owner_by_tenant_key: dict[str, str] = {}
     accountant_by_tenant_key: dict[str, str] = {}
 
+    tenant_short_name = {ids.make("ten", t["key"]): t["short_name"] for t in spec["tenants"]}
     for t in spec["tenants"]:
         ten_id = ids.make("ten", t["key"])
         wal_id = ids.make("wal", t["key"])
@@ -2395,7 +2396,13 @@ def generate_dataset(out_dir: Path, seed: int = 42) -> dict[str, Any]:
         out_dir / "identity.json",
         {
             "demo_otp": spec["demo_otp"],
-            "merchant_users": merchant_users,
+            "demo_password": spec["demo_password"],
+            "sample_user_ids": [ids.make("usr", k) for k in spec["sample_login_user_keys"]],
+            # Simulated MoMo ID phone numbers, sequential so testers can guess them.
+            "merchant_users": [
+                {**u, "tenant_name": tenant_short_name[u["tenant_id"]], "phone": f"0901{i:06d}"}
+                for i, u in enumerate(merchant_users, 1)
+            ],
             "staff_users": staff_users,
         },
     )

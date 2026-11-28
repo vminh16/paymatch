@@ -12,6 +12,8 @@ Dữ liệu nạp từ `services/sim-world/data/` vào bộ nhớ; `POST /sim/sc
 |---|---|---|---|
 | GET | `/sim/identity/.well-known/jwks.json` | core | khóa công khai để kiểm `momo_token`, `sso_token`, `auth_proof` |
 | POST | `/sim/identity/merchant-tokens` | trình duyệt (demo) | `{user_id}` (người dùng seed) → `{momo_token}` |
+| POST | `/sim/identity/merchant-logins` | trình duyệt (demo) | `{phone, password}` → `{momo_token}`. Thay màn đăng nhập MoMo ID; SĐT lạ và sai mật khẩu cùng trả `401` |
+| GET | `/sim/identity/demo-accounts` | trình duyệt (demo) | `{accounts: [{user_id, name, role, tenant_name, phone, password}]}`: tài khoản mẫu hiện trên trang đăng nhập, lấy từ bộ dữ liệu demo |
 | POST | `/sim/identity/staff-tokens` | trình duyệt (demo) | `{staff_id}` → `{sso_token}` |
 | POST | `/sim/identity/step-up-challenges` | trình duyệt | `{momo_token, action_hash}` → `{challenge_id, expires_at, demo_otp}` (`demo_otp` chỉ có ở demo; ngoài đời gửi qua app). `expires_at` và `exp` của `auth_proof` tính theo **giờ thật**, không theo đồng hồ demo `/sim/scenario/clock`, vì core kiểm hạn token bằng giờ hệ thống |
 | POST | `/sim/identity/step-up-challenges/{challenge_id}:verify` | trình duyệt | `{otp}` → `{auth_proof}` (JWT: `sub`, `action_hash`, `jti`, `exp` = 5 phút, `amr: ["otp"]`) |

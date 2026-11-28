@@ -1,12 +1,36 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+
+// Stand-in for sim-world identity + merchant-api auth, shaped like contracts/openapi.
+const ACCOUNTS = [
+  { user_id: 'usr_lan', name: 'Nguyễn Thị Lan', role: 'owner', tenant_name: 'Chuỗi Lá Xanh', phone: '0901000001', password: 'demo1234' },
+  { user_id: 'usr_trang', name: 'Trần Thu Trang', role: 'accountant', tenant_name: 'Chuỗi Lá Xanh', phone: '0901000002', password: 'demo1234' },
+  { user_id: 'usr_long', name: 'Vũ Thành Long', role: 'store_manager', tenant_name: 'Chuỗi Lá Xanh', phone: '0901000019', password: 'demo1234' },
+]
+const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }))
+function fakeBackend(url: string, init?: RequestInit) {
+  const body = init?.body ? JSON.parse(String(init.body)) : {}
+  if (url === '/sim/identity/demo-accounts') return reply(200, { accounts: ACCOUNTS })
+  if (url === '/sim/identity/merchant-logins') {
+    const a = ACCOUNTS.find((x) => x.phone === body.phone && x.password === body.password)
+    return a ? reply(200, { momo_token: `mt.${a.user_id}` }) : reply(401, { code: 'UNAUTHENTICATED' })
+  }
+  if (url === '/m/auth/session') {
+    const a = ACCOUNTS.find((x) => body.momo_token === `mt.${x.user_id}`)!
+    return reply(201, { session_jwt: `jwt.${a.user_id}`, expires_at: '2999-01-01T00:00:00Z', user: { user_id: a.user_id, name: a.name, role: a.role, store_ids: [] } })
+  }
+  if (url === '/m/me') return reply(200, { tenant: { tenant_id: 'ten_x', name: 'CÔNG TY TNHH CHUỖI LÁ XANH', tax_id: '0999000001' } })
+  return reply(404, { code: 'NOT_FOUND' })
+}
 
 beforeEach(() => {
   sessionStorage.clear()
   localStorage.clear()
+  vi.stubGlobal('fetch', vi.fn(fakeBackend))
 })
+afterEach(() => vi.unstubAllGlobals())
 
 const renderApp = () => render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>)
 
@@ -14,7 +38,7 @@ describe('account', () => {
   it('signs in, changes theme and accent in settings, then signs out', async () => {
     renderApp()
     fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Ngọc Lan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
     expect(await screen.findByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản' }))
@@ -50,7 +74,7 @@ describe('landing', () => {
     fireEvent.change(screen.getByLabelText('Phone number'), { target: { value: '0901000002' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'nope' } })
     fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: /^Sign in$/ }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Wrong phone number or password')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Wrong phone number or password')
     expect(screen.getAllByRole('button', { name: /^Sign in as / })).toHaveLength(3)
 
     fireEvent.click(screen.getByRole('radio', { name: /MoMo console/ }))

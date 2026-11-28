@@ -4,7 +4,7 @@ import { vnd } from '../lib/format'
 import { autoPaidToday, channelOf, escrowHashOf, evaluate, heldEscrowOf, bulkAllowed } from './gate'
 import { hashOf } from './hash'
 import { botsFor, FIRST_TOOL, investigate, packOf, perUnit } from './investigate'
-import type { AdjustmentRequest, Approval, ExpenseRecord, Finding, Invoice, Job, JobEvent, Mandate, ParsedInvoice, PaymentIntent, UntrustedMessage, User, Verification } from './model'
+import type { AdjustmentRequest, Approval, ExpenseRecord, Finding, Invoice, Job, JobEvent, Mandate, ParsedInvoice, PaymentIntent, UntrustedMessage, Verification } from './model'
 import { floorSeverity, maxSeverity, QT03 } from './reasons'
 import { mandateOf, type SandboxState, type TraceEvent } from './state'
 import { arithmeticOk, parseInvoiceXml } from './xml'
@@ -670,24 +670,6 @@ export function liftSuspension(vendor_id: string, auth_proof?: AuthProof) {
 
 export function markNotificationsRead() {
   mutate(() => state.notifications.forEach((n) => (n.read_at ??= nowIso())))
-}
-
-// ---------- session: stand-in for POST /sim/identity/merchant-tokens + POST /m/auth/session ----------
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000
-export type Session = { session_jwt: string; expires_at: number; user: User }
-
-export function createSession(user_id: string): Session {
-  const user = state.users.find((u) => u.user_id === user_id)
-  if (!user) throw new ApiError(401, 'UNAUTHENTICATED', 'Không tìm thấy người dùng')
-  // shortcut: an opaque sandbox token, not a signed JWT; real core verifies momo_token against JWKS.
-  return { session_jwt: `sbx.${user_id}.${hashOf({ user_id, at: nowMs() }).slice(0, 16)}`, expires_at: nowMs() + SESSION_TTL_MS, user: structuredClone(user) }
-}
-
-// Simulated MoMo ID sign-in: same error for an unknown phone and a wrong password.
-export function signInWithPassword(phone: string, password: string): Session {
-  const login = state.logins.find((l) => l.phone === phone.replace(/\s/g, '') && l.password === password)
-  if (!login) throw new ApiError(401, 'UNAUTHENTICATED', 'Sai số điện thoại hoặc mật khẩu')
-  return createSession(login.user_id)
 }
 
 // ---------- expense records (QT-05): recorded only, never paid ----------

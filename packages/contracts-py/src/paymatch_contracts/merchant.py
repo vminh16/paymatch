@@ -68,7 +68,8 @@ class Tenant(BaseModel):
         populate_by_name=True,
     )
     tenant_id: Annotated[str, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')]
-    name: str
+    name: Annotated[str, Field(description='Tên pháp nhân trên hóa đơn')]
+    tax_id: str
 
 
 class MeResponse(BaseModel):

@@ -123,6 +123,52 @@ paths:
         "404":
           $ref: "#/components/responses/ProblemError"
 
+  /sim/identity/merchant-logins:
+    post:
+      tags: [identity]
+      operationId: loginMerchant
+      summary: Simulated MoMo ID sign-in with phone and demo password
+      description: Same 401 for an unknown phone and a wrong password. Browser access only when DEMO_MODE=true.
+      security:
+        - ServiceKeyAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MerchantLoginRequest"
+            example:
+              phone: "0901000001"
+              password: demo1234
+      responses:
+        "200":
+          description: Signed momo_token JWT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MerchantTokenResponse"
+        "400":
+          $ref: "#/components/responses/ProblemError"
+        "401":
+          $ref: "#/components/responses/ProblemError"
+
+  /sim/identity/demo-accounts:
+    get:
+      tags: [identity]
+      operationId: listDemoAccounts
+      summary: Sample merchant sign-ins shown on the demo sign-in page
+      security:
+        - ServiceKeyAuth: []
+        - {}
+      responses:
+        "200":
+          description: Sample accounts from the demo dataset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoAccountList"
+
   /sim/identity/staff-tokens:
     post:
       tags: [identity]
@@ -1289,6 +1335,41 @@ components:
       properties:
         user_id:
           type: string
+
+    MerchantLoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          minLength: 1
+
+    DemoAccountList:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [user_id, name, role, tenant_name, phone, password]
+            properties:
+              user_id:
+                type: string
+              name:
+                type: string
+              role:
+                type: string
+                enum: [owner, accountant, store_manager]
+              tenant_name:
+                type: string
+              phone:
+                type: string
+              password:
+                type: string
 
     MerchantTokenResponse:
       type: object

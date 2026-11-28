@@ -320,6 +320,7 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
     assert me.status_code == 200
     assert me.json()["role"] == "owner"
     assert "invoices:approve" in me.json()["permissions"]
+    assert me.json()["tenant"]["tax_id"]
 
     # 2. Upload XML (202), replay same sha256 (200 no-op), upload modified same key (409 DUPLICATE_INVOICE)
     cups_xml = (DEMO_DATA_DIR / "inbox/attachments/1C26TNX_00000744.xml").read_bytes()

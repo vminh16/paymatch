@@ -9,7 +9,7 @@ Mọi endpoint nghiệp vụ cần `Authorization: Bearer <session_jwt>` (trừ 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
 | POST | `/m/auth/session` | — | `{momo_token}` → `{session_jwt, expires_at, user: User}`. Core kiểm `momo_token` với JWKS của bên định danh (demo: `GET /sim/identity/.well-known/jwks.json`) |
-| GET | `/m/me` | O A S | `User` + `tenant {tenant_id, name}` + `permissions[]` |
+| GET | `/m/me` | O A S | `User` + `tenant {tenant_id, name, tax_id}` + `permissions[]` |
 
 Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 1. Client lấy `action_hash` từ endpoint xem trước tương ứng (approval-preview, batch preview, escrow-preview); **client không tự cài JCS/SHA-256**. Duyệt có xác minh gọi lại: `POST /m/invoices/{id}/approval-preview {verification}`. Mandate, bot, NCC: endpoint xem trước trả `action_hash` sẽ chốt khi các endpoint đó vào `contracts/`.

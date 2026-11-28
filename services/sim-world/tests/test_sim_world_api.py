@@ -991,3 +991,22 @@ def test_transfer_returns_before_webhook_delivery(demo_ids: dict[str, Any]) -> N
     assert c.get("/sim/scenario/state").json()["webhooks"][0]["delivered"] is False
     release.set()
     _wait_until(lambda: c.get("/sim/scenario/state").json()["webhooks"][0]["delivered"] is True)
+
+
+def test_demo_accounts_and_password_login(client: TestClient, schema_validator) -> None:
+    r = client.get("/sim/identity/demo-accounts")
+    assert r.status_code == 200
+    schema_validator("/sim/identity/demo-accounts", "get", 200, r.json())
+    accounts = r.json()["accounts"]
+    assert {a["role"] for a in accounts} == {"owner", "accountant", "store_manager"}
+
+    owner = next(a for a in accounts if a["role"] == "owner")
+    ok = client.post("/sim/identity/merchant-logins", json={"phone": owner["phone"], "password": owner["password"]})
+    assert ok.status_code == 200
+    schema_validator("/sim/identity/merchant-logins", "post", 200, ok.json())
+    claims = jwt.decode(ok.json()["momo_token"], options={"verify_signature": False})
+    assert claims["sub"] == owner["user_id"]
+
+    for body in ({"phone": owner["phone"], "password": "wrong"}, {"phone": "0999999999", "password": owner["password"]}):
+        bad = client.post("/sim/identity/merchant-logins", json=body)
+        assert bad.status_code == 401 and bad.json()["code"] == "UNAUTHENTICATED"

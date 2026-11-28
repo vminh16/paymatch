@@ -109,12 +109,6 @@ const USERS: SandboxState['users'] = [
   { user_id: 'usr_hoa', name: 'Trần Thu Hoa', role: 'accountant', store_ids: [] },
   { user_id: 'usr_q2', name: 'Lê Minh Quân', role: 'store_manager', store_ids: ['st_q2'] },
 ]
-// Sample sign-ins for the simulated MoMo ID; shown on the sign-in page so testers can log in fast.
-const LOGINS: SandboxState['logins'] = [
-  { phone: '0901000001', password: 'demo1234', user_id: 'usr_lan' },
-  { phone: '0901000002', password: 'demo1234', user_id: 'usr_hoa' },
-  { phone: '0901000003', password: 'demo1234', user_id: 'usr_q2' },
-]
 
 // Payments settled earlier this month on the rail; reports and payment history read them, nothing else does.
 const PAID_EARLIER: [at: string, account: string, amount: number][] = [
@@ -141,7 +135,6 @@ function base(): SandboxState {
   return {
     tenant: TENANT,
     users: structuredClone(USERS),
-    logins: structuredClone(LOGINS),
     today: TODAY,
     balance_vnd: OPENING_BALANCE,
     platform: { per_invoice_vnd: 30_000_000, per_day_vnd: 50_000_000 },

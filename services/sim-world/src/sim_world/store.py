@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hmac
 import hashlib
 import json
 import re
@@ -268,6 +269,8 @@ class SimWorldStore:
 
             self._demo_otp = str(identity.get("demo_otp", "123456"))
             self._merchant_users = {u["user_id"]: copy.deepcopy(u) for u in identity["merchant_users"]}
+            self._demo_password = str(identity["demo_password"])
+            self._sample_user_ids = list(identity["sample_user_ids"])
             self._staff_users = {s["staff_id"]: copy.deepcopy(s) for s in identity["staff_users"]}
 
             self._wallets = {w["wallet_id"]: copy.deepcopy(w) for w in wallets_data["wallets"]}
@@ -338,6 +341,25 @@ class SimWorldStore:
             }
 
     # --- Identity ---
+
+    def login_merchant(self, phone: str, password: str) -> str:
+        """Simulated MoMo ID password sign-in; one error for unknown phone and wrong password."""
+        with self._lock:
+            user = next((u for u in self._merchant_users.values() if u["phone"] == phone.replace(" ", "")), None)
+            ok = user is not None and hmac.compare_digest(password, self._demo_password)
+        if not ok:
+            raise ProblemError(
+                status=401, code="UNAUTHENTICATED", title="Sign-in failed", detail="Wrong phone number or password."
+            )
+        return self.issue_merchant_token(user["user_id"])
+
+    def demo_accounts(self) -> list[dict[str, Any]]:
+        with self._lock:
+            users = [self._merchant_users[uid] for uid in self._sample_user_ids]
+            return [
+                {k: u[k] for k in ("user_id", "name", "role", "tenant_name", "phone")} | {"password": self._demo_password}
+                for u in users
+            ]
 
     def issue_merchant_token(self, user_id: str) -> str:
         with self._lock:

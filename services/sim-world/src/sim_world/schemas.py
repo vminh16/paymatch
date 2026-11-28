@@ -37,6 +37,24 @@ class MerchantTokenRequest(BaseModel):
     user_id: str = Field(min_length=1)
 
 
+class MerchantLoginRequest(BaseModel):
+    phone: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
+class DemoAccount(BaseModel):
+    user_id: str
+    name: str
+    role: Literal["owner", "accountant", "store_manager"]
+    tenant_name: str
+    phone: str
+    password: str
+
+
+class DemoAccountList(BaseModel):
+    accounts: list[DemoAccount]
+
+
 class MerchantTokenResponse(BaseModel):
     momo_token: str
 

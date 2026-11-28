@@ -16,7 +16,7 @@ test('sign-in -> workspace cross-fade (0.3 s) and the sliding "kind" pill', asyn
   await page.waitForTimeout(80)
   await shot(page, '16-signin-kind-pill-moving')
   await page.getByText('Store account', { exact: true }).click()
-  await page.getByRole('button', { name: 'Sign in as Nguyễn Ngọc Lan' }).click()
+  await page.getByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }).click()
   await page.waitForTimeout(120)
   await shot(page, '16-workspace-fade-in-120ms')
   await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()

@@ -36,7 +36,7 @@ test('landing: intro, hero, language switch, sections', async ({ page }) => {
 })
 
 test('sign-in: wrong password, console tab, quick sign-in', async ({ page }) => {
-  const err = watchErrors(page)
+  const err = watchErrors(page, [/status of 401/])
   await openSignIn(page)
   await expect(page.getByRole('heading', { name: 'Sign in to PayMatch' })).toBeVisible()
   await shot(page, '02-signin')

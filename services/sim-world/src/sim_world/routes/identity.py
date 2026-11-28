@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Request
 from sim_world.auth import require_caller
 from sim_world.jwt_keys import IdentityKeyStore
 from sim_world.schemas import (
+    DemoAccountList,
+    MerchantLoginRequest,
     JwksResponse,
     MerchantTokenRequest,
     MerchantTokenResponse,
@@ -36,6 +38,18 @@ def get_jwks(request: Request) -> dict:
 def issue_merchant_token(body: MerchantTokenRequest, request: Request) -> dict:
     store: SimWorldStore = request.app.state.store
     return {"momo_token": store.issue_merchant_token(body.user_id)}
+
+
+@router.post("/merchant-logins", response_model=MerchantTokenResponse)
+def login_merchant(body: MerchantLoginRequest, request: Request) -> dict:
+    store: SimWorldStore = request.app.state.store
+    return {"momo_token": store.login_merchant(body.phone, body.password)}
+
+
+@router.get("/demo-accounts", response_model=DemoAccountList)
+def list_demo_accounts(request: Request) -> dict:
+    store: SimWorldStore = request.app.state.store
+    return {"accounts": store.demo_accounts()}
 
 
 @router.post("/staff-tokens", response_model=StaffTokenResponse)

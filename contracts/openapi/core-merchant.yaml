@@ -192,6 +192,7 @@ paths:
                     tenant:
                       tenant_id: ten_01M88D3C06B97Y4G0S9W8BVKNG
                       name: CÔNG TY TNHH CHUỖI CÀ PHÊ & BÁNH LÁ XANH
+                      tax_id: '0999000001'
                     permissions:
                       - invoices:read
                       - invoices:upload
@@ -226,6 +227,7 @@ paths:
                     tenant:
                       tenant_id: ten_01M88D3C06B97Y4G0S9W8BVKNG
                       name: CÔNG TY TNHH CHUỖI CÀ PHÊ & BÁNH LÁ XANH
+                      tax_id: '0999000001'
                     permissions:
                       - invoices:read
                       - invoices:upload
@@ -2676,12 +2678,15 @@ components:
         tenant:
           type: object
           additionalProperties: false
-          required: [tenant_id, name]
+          required: [tenant_id, name, tax_id]
           properties:
             tenant_id:
               type: string
               pattern: '^ten_[0-9A-HJKMNP-TV-Z]{26}$'
             name:
+              type: string
+              description: Tên pháp nhân trên hóa đơn
+            tax_id:
               type: string
         permissions:
           type: array

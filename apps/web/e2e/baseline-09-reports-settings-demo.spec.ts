@@ -113,8 +113,8 @@ test('settings: theme dark/light, accent, avatar kind; persisted per user; sign-
   await signIn(page)
   await menu(page, 'Cài đặt')
   const dialog = page.getByRole('dialog', { name: 'Cài đặt' })
-  await expect(dialog).toContainText('Nguyễn Ngọc Lan')
-  await expect(dialog).toContainText('MST 0319990001')
+  await expect(dialog).toContainText('Nguyễn Thị Lan')
+  await expect(dialog).toContainText('MST 0999000001')
   await shot(page, '14-settings')
 
   await dialog.getByText('Tối', { exact: true }).click()

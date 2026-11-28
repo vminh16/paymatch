@@ -419,7 +419,7 @@ def create_merchant_app(
     def get_me(principal: SessionPrincipal = Depends(require_principal)) -> dict[str, Any]:
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             t = conn.execute(
-                "SELECT tenant_id, name FROM core.tenants WHERE tenant_id = %s",
+                "SELECT tenant_id, name, tax_id FROM core.tenants WHERE tenant_id = %s",
                 (principal.tenant_id,),
             ).fetchone()
         if t is None:
@@ -429,7 +429,7 @@ def create_merchant_app(
             "name": principal.name,
             "role": principal.role,
             "store_ids": list(principal.store_ids),
-            "tenant": {"tenant_id": t["tenant_id"], "name": t["name"]},
+            "tenant": {k: t[k] for k in ("tenant_id", "name", "tax_id")},
             "permissions": list(ROLE_PERMISSIONS.get(principal.role, [])),
         }
 

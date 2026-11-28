@@ -21,7 +21,6 @@ export type SandboxState = {
   tenant: { name: string; tax_id: string; address: string }
   users: User[]
   // Stand-in for MoMo ID: phone + password pairs the simulated identity provider accepts.
-  logins: { phone: string; password: string; user_id: string }[]
   today: string
   balance_vnd: number
   platform: { per_invoice_vnd: number; per_day_vnd: number }

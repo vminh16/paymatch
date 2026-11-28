@@ -202,18 +202,6 @@ describe('reject, bulk, alerts, mandate', () => {
 })
 
 describe('account, reports and expense records', () => {
-  it('a session is issued only for a seeded user', () => {
-    expect(core.createSession('usr_lan').user.role).toBe('owner')
-    expect(() => core.createSession('usr_nobody')).toThrow(expect.objectContaining({ status: 401, code: 'UNAUTHENTICATED' }))
-  })
-
-  it('password sign-in accepts a seeded phone and password, nothing else', () => {
-    const { phone, password } = core.getState().logins[1]
-    expect(core.signInWithPassword(` ${phone} `, password).user.role).toBe('accountant')
-    expect(() => core.signInWithPassword(phone, 'wrong')).toThrow(expect.objectContaining({ status: 401, code: 'UNAUTHENTICATED' }))
-    expect(() => core.signInWithPassword('0000000000', password)).toThrow(expect.objectContaining({ status: 401 }))
-  })
-
   it('spending report for the month adds settled payments by vendor, and what was stopped', () => {
     const r = core.spendingReport('2026-11-01', core.getState().today)
     expect(r.paid_vnd).toBe(204_550_000)

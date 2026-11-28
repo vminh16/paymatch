@@ -6,8 +6,8 @@ import {
   ACCENTS, AVATAR_COLORS, AVATAR_ICONS, PHOTO_MAX_BYTES, resolvedTheme, savePreferences, usePreferences,
   type AccentId, type AvatarIcon, type AvatarKind, type Preferences, type Theme,
 } from '../lib/preferences'
-import type { Session } from '../sandbox/core'
-import { useSandbox } from '../sandbox/view'
+import { useQuery } from '@tanstack/react-query'
+import { getMe, type Session } from '../api/auth'
 
 const ICONS: Record<AvatarIcon, LucideIcon> = { coffee: Coffee, cup: CupSoda, croissant: Croissant, store: Store, leaf: Leaf, sun: Sun, star: Star, heart: Heart }
 const ICON_LABEL: Record<AvatarIcon, string> = { coffee: 'Cà phê', cup: 'Ly nước', croissant: 'Bánh', store: 'Cửa hàng', leaf: 'Lá', sun: 'Mặt trời', star: 'Ngôi sao', heart: 'Trái tim' }
@@ -27,6 +27,9 @@ export function Avatar({ name, prefs, size = 32 }: { name: string; prefs: Prefer
   )
 }
 
+// Prefetched at sign-in (App.tsx), so this is normally already in the cache.
+const useTenant = (session: Session) => useQuery({ queryKey: ['me'], queryFn: () => getMe(session) }).data?.tenant
+
 // ---------- account menu (bottom of the rail) ----------
 type MenuProps = { session: Session; onSettings: () => void; onStats: () => void; onSignOut: () => void }
 
@@ -34,7 +37,7 @@ export function AccountMenu({ session, onSettings, onStats, onSignOut }: MenuPro
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const prefs = usePreferences(session.user.user_id)
-  const s = useSandbox()
+  const tenant = useTenant(session)
 
   useEffect(() => {
     if (!open) return
@@ -68,7 +71,7 @@ export function AccountMenu({ session, onSettings, onStats, onSignOut }: MenuPro
               <Avatar name={session.user.name} prefs={prefs} size={38} />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{session.user.name}</span>
-                <span className="block truncate text-xs text-muted">{ROLE_LABEL[session.user.role]} · {s.tenant.name}</span>
+                <span className="block truncate text-xs text-muted">{ROLE_LABEL[session.user.role]} · {tenant?.name}</span>
               </span>
             </div>
             <MenuItem icon={Settings} onClick={pick(onSettings)}>Cài đặt</MenuItem>
@@ -99,7 +102,7 @@ const PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 export function SettingsDialog({ session, onClose }: { session: Session; onClose: () => void }) {
   const user = session.user
   const prefs = usePreferences(user.user_id)
-  const s = useSandbox()
+  const tenant = useTenant(session)
   const [error, setError] = useState<string | null>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   useEffect(() => closeRef.current?.focus(), [])
@@ -147,8 +150,8 @@ export function SettingsDialog({ session, onClose }: { session: Session; onClose
               <Avatar name={user.name} prefs={prefs} size={48} />
               <div className="min-w-0 text-sm">
                 <p className="font-medium">{user.name}</p>
-                <p className="text-muted">{ROLE_LABEL[user.role]} · {s.tenant.name}</p>
-                <p className="text-muted">MST {s.tenant.tax_id}</p>
+                <p className="text-muted">{ROLE_LABEL[user.role]} · {tenant?.name}</p>
+                <p className="text-muted">MST {tenant?.tax_id}</p>
               </div>
             </div>
             <p className="mt-2 text-xs text-muted">Tên và vai trò lấy từ tài khoản MoMo Doanh Nghiệp, đổi ở MoMo.</p>
