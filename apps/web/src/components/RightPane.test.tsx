@@ -180,6 +180,165 @@ describe('RightPane', () => {
     expect(posts()).toEqual([[`${APPROVAL_API}:reject`, { reason_code: 'PACK_SIZE_CHANGED', note: 'Gửi lại bản đúng quy cách' }]])
   })
 
+  describe.each(['real', 'sandbox'] as const)('%s rejection form wording', (source) => {
+    it.each([
+      ...['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST'].flatMap((fraudCode) => [
+        { fraudCode, reason: 'PRICE_ABOVE_CONTRACT' },
+        { fraudCode, reason: 'OTHER' },
+      ]),
+      { fraudCode: null, reason: 'OTHER' },
+      { fraudCode: null, reason: 'PRICE_ABOVE_CONTRACT' },
+    ])('explains the letter for fraud=$fraudCode, reason=$reason', async ({ fraudCode, reason }) => {
+      const reasonCodes = ['PRICE_ABOVE_CONTRACT', ...(fraudCode ? [fraudCode] : [])]
+      if (source === 'real') {
+        await showDecisionInvoice('inv_cups_0412', {
+          hasAdjustment: !fraudCode,
+          detail: { reason_codes: reasonCodes },
+        })
+      } else {
+        const state = core.getState()
+        core.setState({ ...state, invoices: state.invoices.map((invoice) => invoice.invoice_id === 'inv_cups_0412'
+          ? { ...invoice, reason_codes: reasonCodes } : invoice) })
+        await showInvoice('inv_cups_0412')
+      }
+      fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+      fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: reason } })
+      if (fraudCode || reason === 'OTHER') {
+        const message = fraudCode
+          ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.'
+          : 'Lý do này không cần hóa đơn điều chỉnh.'
+        expect(await screen.findByText(message)).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+        if (fraudCode) expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
+      } else {
+        expect(await screen.findByRole('button', { name: 'Sao chép thư' })).toBeVisible()
+        expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
+        expect(screen.queryByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')).toBeNull()
+      }
+    })
+  })
+
+  it.each([
+    'PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM',
+    'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE', 'OTHER',
+  ])('explains real fraud rejection without requesting a letter for %s', async (reason) => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', {
+      detail: { reason_codes: ['PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', ...(reason === 'OTHER' ? [] : [reason])] },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: reason } })
+    expect(screen.getByLabelText('Lý do từ chối')).toHaveValue(reason)
+    expect(fetch.mock.calls.some(([url]) => url.split('?')[0].endsWith('/adjustment-request'))).toBe(false)
+    expect(screen.getByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
+  })
+
+  it.each([{ codes: ['PRICE_ABOVE_CONTRACT', 'DUPLICATE_INVOICE'] }, { codes: ['DUPLICATE_INVOICE'] }])('previews selected reasons and shows the actual drafted letter for %j', async ({ codes: reasonCodes }) => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { reason_codes: reasonCodes } })
+    let finishPreview!: () => void
+    const ready = new Promise<void>((resolve) => { finishPreview = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/adjustment-request?reason_code=DUPLICATE_INVOICE')) await ready
+      if (url === `${APPROVAL_API}:reject`) {
+        const response = await fetch(url, init)
+        const data = await response.json()
+        return new Response(JSON.stringify({ ...data, adjustment_request: { subject: 'Thư đã soạn', body: 'Nội dung thực tế, có ghi chú.' } }), { status: 200 })
+      }
+      if (url === `${APPROVAL_API}/adjustment-request`) return new Response(JSON.stringify({ subject: 'Thư đã soạn', body: 'Nội dung thực tế, có ghi chú.' }), { status: 200 })
+      return fetch(url, init)
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    if (reasonCodes.length > 1) {
+      expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+      fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: 'DUPLICATE_INVOICE' } })
+    }
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
+    finishPreview()
+    expect(await screen.findByText('Thư xem trước: DUPLICATE_INVOICE')).toBeVisible()
+    expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request?reason_code=DUPLICATE_INVOICE`, expect.objectContaining({ method: 'GET' }))
+    fireEvent.change(screen.getByLabelText('Ghi chú (không bắt buộc)'), { target: { value: 'Ghi chú' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
+    expect(await screen.findByText('Nội dung thực tế, có ghi chú.')).toBeVisible()
+    expect(screen.queryByText('Thư xem trước: DUPLICATE_INVOICE')).toBeNull()
+  })
+
+  it.each([
+    { vendor_id: null, reason_codes: ['PRICE_ABOVE_CONTRACT'] },
+    { vendor_id: 'ven_1', reason_codes: [] },
+  ])('does not request a real preview for vendor=$vendor_id codes=$reason_codes', async (detail) => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail })
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    expect(await screen.findByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeVisible()
+    expect(fetch.mock.calls.some(([url]) => url.includes('/adjustment-request'))).toBe(false)
+  })
+
+  it('makes no letter claim while a real rejection preview is loading', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412')
+    let finishPreview!: () => void
+    const previewReady = new Promise<void>((resolve) => { finishPreview = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.split('?')[0].endsWith('/adjustment-request')) await previewReady
+      return fetch(url, init)
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    expect(screen.getByLabelText('Lý do từ chối')).toHaveValue('PRICE_ABOVE_CONTRACT')
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')).toBeNull()
+    expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
+    finishPreview()
+    expect(await screen.findByRole('button', { name: 'Sao chép thư' })).toBeVisible()
+  })
+
+  it('shows no adjustment letter while rejecting the sandbox fraud invoice', async () => {
+    await showInvoice('inv_syrup_0007')
+    fireEvent.click(await screen.findByRole('button', { name: 'Từ chối hóa đơn' }))
+    await screen.findByText('Lý do từ chối')
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByText(/Bạn tự gửi cho người bán/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
+    expect(await screen.findByText(/Không có khoản chi nào/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+  })
+
+  it('hides a previously stored sandbox letter after fraud is identified', async () => {
+    core.reject('inv_cups_0412', 'PRICE_ABOVE_CONTRACT', null)
+    const state = core.getState()
+    core.setState({ ...state, invoices: state.invoices.map((invoice) => invoice.invoice_id === 'inv_cups_0412'
+      ? { ...invoice, reason_codes: ['PRICE_ABOVE_CONTRACT', 'TAX_RISK_LIST'] } : invoice) })
+    await showInvoice('inv_cups_0412')
+    expect(await screen.findByText(/Không có khoản chi nào/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+  })
+
+  it('rejects with OTHER without showing a letter or promising one', async () => {
+    await showDecisionInvoice('inv_cups_0412', { hasAdjustment: false })
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: 'OTHER' } })
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
+    await waitFor(() => expect(screen.getAllByText('Đã từ chối', { exact: true }).length).toBeGreaterThan(0))
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByText(/Bạn tự gửi cho người bán/)).toBeNull()
+  })
+
+  it('allows rejection with a normal reason on a fraud invoice without a letter or error', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', {
+      hasAdjustment: false,
+      detail: { status: 'blocked', severity: 'red', reason_codes: ['PRICE_ABOVE_CONTRACT', 'OFFICIAL_FRAUD_LIST'] },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Từ chối hóa đơn' }))
+    await screen.findByText('Lý do từ chối')
+    await waitFor(() => expect(screen.getByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')).toBeVisible())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
+    await waitFor(() => expect(screen.getAllByText('Đã từ chối', { exact: true }).length).toBeGreaterThan(0))
+    expect(posts()).toEqual([[`${APPROVAL_API}:reject`, { reason_code: 'PRICE_ABOVE_CONTRACT' }]])
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+  })
+
   it('requests payment today and keeps showing the schedule returned by the API', async () => {
     const { posts } = await showDecisionInvoice('inv_cups_0412', {
       detail: { status: 'scheduled', scheduled_for: '2026-12-02' }, actions: ['pay_now', 'cancel_payment'],
@@ -265,7 +424,7 @@ describe('RightPane', () => {
 
   it('shows the rejection without a letter or an error when the API returns 404', async () => {
     const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' }, hasAdjustment: false })
-    expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible())
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' })))
     expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()

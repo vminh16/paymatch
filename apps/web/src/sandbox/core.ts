@@ -434,9 +434,14 @@ export function reinvestigate(invoice_id: string) {
 }
 
 export type RejectReason = 'PRICE_ABOVE_CONTRACT' | 'PACK_SIZE_CHANGED' | 'QUANTITY_ABOVE_NORM' | 'NO_GOODS_RECEIPT' | 'DUPLICATE_INVOICE' | 'OTHER'
-const FRAUD_SIGNALS = ['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION']
+export const FRAUD_SIGNALS = ['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST']
+
+export function adjustmentApplies(inv: Invoice, reason: string | undefined): boolean {
+  return reason !== 'OTHER' && !inv.reason_codes.some((code) => FRAUD_SIGNALS.includes(code))
+}
 
 export function adjustmentDraft(inv: Invoice, reason: RejectReason): AdjustmentRequest | null {
+  if (!adjustmentApplies(inv, reason)) return null
   if (!['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM', 'NO_GOODS_RECEIPT'].includes(reason)) return null
   const vendor = vendorOf(inv)
   if (!vendor) return null

@@ -18,6 +18,7 @@ from paymatch_contracts import Invoice, Job
 from core.entrypoints.internal_api import create_internal_app
 from core.entrypoints.merchant_api import create_merchant_app
 from core.persistence.db import Database, dsn_for_role
+from core.risk.domain.aggregation import FRAUD_INDICATOR_REASON_CODES
 from core.shared.clock import FixedClock
 from core.shared.config import CoreSettings
 from core.shared.hashing import action_hash, intent_hash_escrow, intent_hash_invoice, payload_hash_approval
@@ -2308,3 +2309,112 @@ def test_escrow_create_surfaces_gate_deny_without_approval(vendor_actions, escro
     response = _create_escrow(vendor_actions, escrow_case)
     assert (response.status_code, response.json()["code"]) == (422, "GATE_DENIED")
     assert _count_escrow_approvals(seeded_db) == 0
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("reason_code,fraud_code", [
+    ("OTHER", None),
+    *[("PRICE_ABOVE_CONTRACT", code) for code in sorted(FRAUD_INDICATOR_REASON_CODES)],
+    ("PRICE_ABOVE_CONTRACT", None),
+])
+def test_adjustment_letter_policy_survives_rejection(invoice_actions, seeded_db, reason_code, fraud_code):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "UPDATE core.invoices SET status = %s, reason_codes = %s WHERE invoice_id = %s",
+            ("blocked" if fraud_code else "pending_approval", ["PRICE_ABOVE_CONTRACT", *([fraud_code] if fraud_code else [])], invoice_id),
+        )
+    path = f"/m/invoices/{invoice_id}"
+    response = client.post(path + ":reject", json={"reason_code": reason_code}, headers={**headers["owner"], "Idempotency-Key": "letter-policy"})
+    assert response.status_code == 200, response.text
+    letter = response.json()["adjustment_request"]
+    fetched = client.get(path + "/adjustment-request", headers=headers["accountant"])
+    if reason_code == "OTHER" or fraud_code:
+        assert letter is None
+        assert fetched.status_code == 404, fetched.text
+        assert fetched.json()["code"] == "NOT_FOUND"
+    else:
+        assert letter["body"]
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json() == letter
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("fraud_code", sorted(FRAUD_INDICATOR_REASON_CODES))
+def test_existing_fraud_adjustment_letter_is_not_served(invoice_actions, seeded_db, fraud_code):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "UPDATE core.invoices SET status = 'pending_approval', reason_codes = %s WHERE invoice_id = %s",
+            (["PRICE_ABOVE_CONTRACT"], invoice_id),
+        )
+    path = f"/m/invoices/{invoice_id}"
+    response = client.post(path + ":reject", json={"reason_code": "PRICE_ABOVE_CONTRACT"}, headers={**headers["owner"], "Idempotency-Key": "legacy-letter"})
+    assert response.status_code == 200, response.text
+    assert response.json()["adjustment_request"]["body"]
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "UPDATE core.invoices SET reason_codes = %s, rejection_reason_code = NULL WHERE invoice_id = %s",
+            (["PRICE_ABOVE_CONTRACT", fraud_code], invoice_id),
+        )
+    fetched = client.get(path + "/adjustment-request", headers=headers["accountant"])
+    assert fetched.status_code == 404, fetched.text
+    assert fetched.json()["code"] == "NOT_FOUND"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize('reason', [
+    'PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM',
+    'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE', 'OTHER',
+])
+@pytest.mark.parametrize('codes', [[], ['DUPLICATE_INVOICE'], ['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED'], *[[code] for code in sorted(FRAUD_INDICATOR_REASON_CODES)]])
+@pytest.mark.parametrize('has_vendor', [False, True])
+def test_adjustment_preview_reject_and_get_agree(invoice_actions, seeded_db, reason, codes, has_vendor):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "UPDATE core.invoices SET status = 'pending_approval', reason_codes = %s, vendor_id = CASE WHEN %s THEN vendor_id ELSE NULL END WHERE invoice_id = %s",
+            (codes, has_vendor, invoice_id),
+        )
+        before = conn.execute('SELECT count(*) AS n FROM core.adjustment_requests WHERE invoice_id = %s', (invoice_id,)).fetchone()['n']
+    path = f'/m/invoices/{invoice_id}'
+    preview = client.get(path + '/adjustment-request', params={'reason_code': reason}, headers=headers['accountant'])
+    with seeded_db.connect() as conn:
+        assert conn.execute('SELECT count(*) AS n FROM core.adjustment_requests WHERE invoice_id = %s', (invoice_id,)).fetchone()['n'] == before
+        invoice = conn.execute('SELECT status, rejection_reason_code FROM core.invoices WHERE invoice_id = %s', (invoice_id,)).fetchone()
+        assert invoice['status'] == 'pending_approval'
+        assert invoice['rejection_reason_code'] is None
+    rejected = client.post(path + ':reject', json={'reason_code': reason}, headers={**headers['owner'], 'Idempotency-Key': 'preview-agreement'})
+    assert rejected.status_code == 200, rejected.text
+    letter = rejected.json()['adjustment_request']
+    if reason == 'OTHER' or not has_vendor or FRAUD_INDICATOR_REASON_CODES.intersection(codes):
+        assert preview.status_code == 404, preview.text
+        assert letter is None
+    else:
+        assert preview.status_code == 200, preview.text
+        for field in ('subject', 'body', 'cited_lines', 'to_vendor_id'):
+            assert preview.json()[field] == letter[field]
+    later = client.get(path + '/adjustment-request', params={'reason_code': 'OTHER' if reason != 'OTHER' else 'DUPLICATE_INVOICE'}, headers=headers['accountant'])
+    assert later.status_code == (200 if letter else 404), later.text
+    if letter:
+        assert later.json() == letter
+
+
+@pytest.mark.db
+@pytest.mark.parametrize('legacy', [False, True])
+def test_stored_letter_is_hidden_without_vendor_or_stored_rejection_reason(invoice_actions, seeded_db, legacy):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'pending_approval', reason_codes = %s WHERE invoice_id = %s", (['PRICE_ABOVE_CONTRACT'], invoice_id))
+    path = f'/m/invoices/{invoice_id}'
+    rejected = client.post(path + ':reject', json={'reason_code': 'PRICE_ABOVE_CONTRACT'}, headers={**headers['owner'], 'Idempotency-Key': 'stored-letter'})
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()['adjustment_request']
+    with seeded_db.connect() as conn:
+        if legacy:
+            conn.execute('UPDATE core.invoices SET rejection_reason_code = NULL WHERE invoice_id = %s', (invoice_id,))
+        else:
+            conn.execute('UPDATE core.invoices SET vendor_id = NULL WHERE invoice_id = %s', (invoice_id,))
+    fetched = client.get(path + '/adjustment-request', params={'reason_code': 'DUPLICATE_INVOICE'}, headers=headers['accountant'])
+    assert fetched.status_code == 404, fetched.text
+    assert fetched.json()['code'] == 'NOT_FOUND'

@@ -40,7 +40,7 @@ test('cancel from step-up and from the approve preview returns to decision butto
 })
 
 test('reject a pending invoice with a reason', async ({ page }) => {
-  const err = watchErrors(page, [/^404 .*\/m\/invoices\/[^/]+\/adjustment-request$/])
+  const err = watchErrors(page)
   await signIn(page)
   const { pane, path } = await openPendingInvoice(page, 'reject')
   await pane.getByRole('button', { name: 'Từ chối', exact: true }).click()

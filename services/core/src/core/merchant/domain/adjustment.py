@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from core.risk.domain.aggregation import REASON_CODE_RULES
+from core.risk.domain.aggregation import FRAUD_INDICATOR_REASON_CODES, REASON_CODE_RULES
+
+
+def adjustment_request_applies(*, vendor_id: str | None, rejection_reason_code: str, reason_codes: Sequence[str]) -> bool:
+    """Whether a vendor adjustment letter applies to this invoice (F39)."""
+    return bool(vendor_id) and rejection_reason_code != "OTHER" and not FRAUD_INDICATOR_REASON_CODES.intersection(reason_codes)
 
 
 def _fmt_vnd(amount: int | None) -> str:

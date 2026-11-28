@@ -20,7 +20,7 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 | Tổ chức | `tenants`, `stores`, `users` | `stores` = chi nhánh/quán; `users.role`: `owner \| accountant \| store_manager` (chỉ `owner` duyệt, D4) |
 | Nhà cung cấp | `vendors`, `vendor_accounts`, `vendor_verifications` | `vendor_accounts.status`: `verified \| escrow_only \| retired` (D7); TK + SĐT lưu sẵn; mọi thay đổi TK qua `vendor_verifications` (ai đề xuất, ai duyệt, đã gọi lại số nào) |
 | Hợp đồng | `vendor_contracts`, `contract_items` | sku, đơn vị cơ sở, quy cách, đơn giá/đơn vị; `status: draft \| active \| ended`, chỉ chủ chuỗi kích hoạt |
-| Hóa đơn | `invoice_documents`, `invoices`, `invoice_lines`, `invoice_messages` | `invoice_documents`: file gốc + sha256 + định dạng; `invoice_messages`: thân email/ghi chú đi kèm (untrusted); khóa chống trùng `(seller_tax_id, symbol, number)` |
+| Hóa đơn | `invoice_documents`, `invoices`, `invoice_lines`, `invoice_messages` | `invoice_documents`: file gốc + sha256 + định dạng; `invoice_messages`: thân email/ghi chú đi kèm (untrusted); khóa chống trùng `(seller_tax_id, symbol, number)`; `invoices.rejection_reason_code` nullable lưu lý do `:reject` để GET thư áp dụng đúng F39 (hóa đơn rejected cũ null trả 404, không fallback mã điều tra) |
 | Chứng từ | `purchase_orders`, `goods_receipts`, `payables`, `expense_records` | phiếu nhập do quản lý quán xác nhận; `expense_records` = khoản chi không hóa đơn (QT-05, chỉ ghi nhận) |
 | Điện nước | `utility_accounts`, `utility_readings` | lịch sử theo quán |
 | Điều tra | `jobs`, `tool_calls`, `findings`, `bot_answers`, `briefs` | `jobs` có `task_type`, lease, attempt; `findings` ghi `bot_version`, `skill_version`, `prompt_hash` |

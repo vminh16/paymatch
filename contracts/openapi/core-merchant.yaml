@@ -2049,10 +2049,21 @@ paths:
         Vai được phép — `owner`, `accountant`.
         Nội dung do **code** điền mẫu từ các con số tool tính (không do LLM viết).
         Chủ chuỗi hoặc kế toán sao chép để tự gửi cho nhà cung cấp (D3).
+        Trước từ chối: xem trước theo reason_code, mặc định mã điều tra đầu tiên (hoặc OTHER).
+        Không lưu; nội dung khớp :reject cùng lý do, trừ ghi chú bổ sung.
+        Đã rejected: bỏ qua query, chỉ dùng rejection_reason_code đã lưu; thiếu lý do trả 404.
+        Không có vendor_id, lý do OTHER hoặc có FRAUD_INDICATOR_REASON_CODES: 404, kể cả thư cũ.
+        DUPLICATE_INVOICE vẫn có thư nếu không có mã gian lận.
       tags: [Invoices]
       parameters:
         - $ref: '#/components/parameters/InvoiceId'
         - $ref: '#/components/parameters/Traceparent'
+        - name: reason_code
+          in: query
+          required: false
+          description: Lý do xem trước; bỏ qua khi hóa đơn đã rejected.
+          schema:
+            $ref: '#/components/schemas/RejectInvoiceRequest/properties/reason_code'
       responses:
         '200':
           description: Mẫu yêu cầu điều chỉnh `AdjustmentRequest`

@@ -1,5 +1,5 @@
 import type { Verification } from '../sandbox/model'
-import { http } from './http'
+import { ApiError, http } from './http'
 import type { ApiInvoiceSummary } from './invoices'
 
 export type ApprovalPreview = {
@@ -46,4 +46,7 @@ export const cancelInvoicePayment = (id: string) =>
 export const rejectInvoice = (id: string, reason_code: RejectReason, note?: string) =>
   http<{ invoice: ApiInvoiceSummary; adjustment_request: AdjustmentLetter | null }>(`${invoicePath(id)}:reject`, { body: { reason_code, note }, headers: actionHeaders() })
 
-export const getAdjustmentRequest = (id: string) => http<AdjustmentLetter>(`${invoicePath(id)}/adjustment-request`)
+export const getAdjustmentRequest = (id: string, reason?: RejectReason) => http<AdjustmentLetter>(`${invoicePath(id)}/adjustment-request${reason ? `?reason_code=${encodeURIComponent(reason)}` : ''}`).catch((error: unknown) => {
+  if (error instanceof ApiError && error.status === 404) return null
+  throw error
+})

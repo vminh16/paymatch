@@ -620,11 +620,13 @@ export function RejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: 
 function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
   const qc = useQueryClient()
   const id = invoice.invoice_id
+  const [reason, setReason] = useState<RejectReason>(REJECT_REASONS.find((r) => invoice.reason_codes.includes(r)) ?? 'OTHER')
   const key = ['adjustment-request', id]
+  const hasFraud = invoice.reason_codes.some((code) => core.FRAUD_SIGNALS.includes(code))
   const adjustment = useQuery({
-    queryKey: key,
-    queryFn: () => getAdjustmentRequest(id),
-    enabled: !!invoice.vendor_id && REJECT_REASONS.some((reason) => reason !== 'DUPLICATE_INVOICE' && invoice.reason_codes.includes(reason)),
+    queryKey: [...key, reason],
+    queryFn: () => getAdjustmentRequest(id, reason),
+    enabled: !hasFraud && !!invoice.vendor_id && reason !== 'OTHER',
     retry: false,
   })
   const reject = useMutation({
@@ -639,28 +641,33 @@ function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () 
     onCancel={onCancel}
     error={reject.error?.message ?? adjustment.error?.message ?? null}
     busy={reject.isPending}
-    draftFor={(reason) => invoice.vendor_id && reason !== 'OTHER' && reason !== 'DUPLICATE_INVOICE' ? adjustment.data : null}
+    selectedReason={reason}
+    onReasonChange={setReason}
+    draftFor={() => !hasFraud && invoice.vendor_id && reason !== 'OTHER' ? adjustment.isFetching ? undefined : adjustment.data : null}
     onReject={(reason, note) => reject.mutate({ reason, note })}
   />
 }
 
-function RejectionForm({ invoice, onCancel, error, busy = false, draftFor, onReject }: {
+function RejectionForm({ invoice, onCancel, error, busy = false, draftFor, onReject, selectedReason, onReasonChange }: {
   invoice: Invoice
   onCancel: () => void
   error: string | null
   busy?: boolean
+  selectedReason?: RejectReason
+  onReasonChange?: (reason: RejectReason) => void
   draftFor: (reason: RejectReason) => AdjustmentLetter | null | undefined
   onReject: (reason: RejectReason, note?: string) => void
 }) {
   const fits = REJECT_REASONS.filter((r) => invoice.reason_codes.includes(r))
-  const [reason, setReason] = useState<RejectReason>(fits[0] ?? 'OTHER')
+  const [localReason, setReason] = useState<RejectReason>(fits[0] ?? 'OTHER')
+  const reason = selectedReason ?? localReason
   const [note, setNote] = useState('')
   const draft = draftFor(reason)
   return (
     <div className="space-y-3">
       <label className="block text-[13px]">
         <span className="text-xs text-muted">Lý do từ chối</span>
-        <select value={reason} onChange={(e) => setReason(e.target.value as RejectReason)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">
+        <select value={reason} onChange={(e) => (onReasonChange ?? setReason)(e.target.value as RejectReason)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">
           {[...fits, 'OTHER' as const].map((r) => <option key={r} value={r}>{r === 'OTHER' ? 'Lý do khác' : reasonLabel(r)}</option>)}
         </select>
       </label>
@@ -668,7 +675,9 @@ function RejectionForm({ invoice, onCancel, error, busy = false, draftFor, onRej
         <span className="text-xs text-muted">Ghi chú (không bắt buộc)</span>
         <input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
       </label>
-      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : draft === null && <p className="text-xs text-muted">{reason === 'OTHER' && invoice.severity === 'red' ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo; dấu hiệu sẽ được gửi ẩn danh cho mạng cảnh báo của MoMo.' : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
+      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : draft === null && <p className="text-xs text-muted">{invoice.reason_codes.some((code) => core.FRAUD_SIGNALS.includes(code))
+        ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.'
+        : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
       <ErrorLine error={error} />
       <div className="flex gap-2">
         <Button variant="primary" className="flex-1" disabled={busy} onClick={() => onReject(reason, note.trim() || undefined)}>Từ chối hóa đơn</Button>
@@ -698,16 +707,13 @@ function SandboxRejected({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
   const adj = s.adjustments.find((a) => a.invoice_id === invoice.invoice_id)
   const flagged = s.trace.some((t) => t.invoice_id === invoice.invoice_id && t.event === 'indicator.flagged')
-  return <Rejected rejection={invoice.rejected} flagged={flagged} adj={adj} />
+  return <Rejected rejection={invoice.rejected} flagged={flagged} adj={core.adjustmentApplies(invoice, invoice.rejected?.reason_code) ? adj : null} />
 }
 
 function RealRejected({ invoiceId }: { invoiceId: string }) {
   const adjustment = useQuery({
     queryKey: ['adjustment-request', invoiceId],
-    queryFn: () => getAdjustmentRequest(invoiceId).catch((error: unknown) => {
-      if (error instanceof ApiError && error.status === 404) return null
-      throw error
-    }),
+    queryFn: () => getAdjustmentRequest(invoiceId),
     retry: false,
   })
   return <Rejected adj={adjustment.data} error={adjustment.error ? actionError(adjustment.error) : null} />

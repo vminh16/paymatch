@@ -155,10 +155,14 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
       cups = { ...cups, status: 'pending_approval', scheduled_for: null, allowed_actions: ['approve', 'reject'] }
       return reply(200, summary({ invoice: cups }))
     }
-    if (url === `${APPROVAL_API}/adjustment-request`) return hasAdjustment ? reply(200, adjustment) : reply(404, { code: 'NOT_FOUND' })
+    if (url.split('?')[0] === `${APPROVAL_API}/adjustment-request`) {
+      const reason = new URL(url, 'http://test').searchParams.get('reason_code')
+      return hasAdjustment ? reply(200, reason && reason !== 'PRICE_ABOVE_CONTRACT'
+        ? { ...adjustment, subject: `Thư xem trước: ${reason}` } : adjustment) : reply(404, { code: 'NOT_FOUND' })
+    }
     if (url === `${APPROVAL_API}:reject`) {
       cups = { ...cups, status: 'rejected', allowed_actions: [] }
-      return reply(200, { invoice: summary({ invoice: cups }), adjustment_request: adjustment })
+      return reply(200, { invoice: summary({ invoice: cups }), adjustment_request: hasAdjustment ? adjustment : null })
     }
     if (url === `${APPROVAL_API}/jobs`) return reply(200, [])
     return fakeFetch(url, init)

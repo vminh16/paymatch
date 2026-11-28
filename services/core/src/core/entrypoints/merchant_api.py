@@ -30,7 +30,7 @@ from core.merchant.application.serializers import (
     serialize_finding,
     serialize_job,
 )
-from core.merchant.domain.adjustment import build_adjustment_request_template
+from core.merchant.domain.adjustment import adjustment_request_applies, build_adjustment_request_template
 from core.merchant.domain.operational_documents import price_purchase_order_lines
 from core.merchant.domain.vendor_verification import (
     account_name_matches_vendor,
@@ -2327,7 +2327,7 @@ def create_merchant_app(
             """,
             (tenant_id, inv["invoice_id"]),
         ).fetchone()
-        if existing and not persist:
+        if existing and not persist and inv["status"] == "rejected":
             return {
                 "adjustment_request_id": existing["adjustment_request_id"],
                 "invoice_id": existing["invoice_id"],
@@ -2446,11 +2446,11 @@ def create_merchant_app(
                 updated_inv = conn.execute(
                     """
                     UPDATE core.invoices
-                    SET status = 'rejected', version = version + 1, updated_at = %s
+                    SET status = 'rejected', version = version + 1, updated_at = %s, rejection_reason_code = %s
                     WHERE tenant_id = %s AND invoice_id = %s AND status = %s
                     RETURNING *
                     """,
-                    (now, principal.tenant_id, invoice_id, inv["status"]),
+                    (now, body.reason_code.value, principal.tenant_id, invoice_id, inv["status"]),
                 ).fetchone()
                 if updated_inv is None:
                     raise ProblemError(409, "INVALID_STATE", "Concurrent state change", "Trạng thái hóa đơn đã đổi.")
@@ -2458,7 +2458,9 @@ def create_merchant_app(
                 _supersede_invoice_approval(conn, inv=inv, now=now, reason="OWNER_CANCELLED")
 
                 adj = None
-                if updated_inv.get("vendor_id"):
+                if adjustment_request_applies(
+                    vendor_id=updated_inv.get("vendor_id"), rejection_reason_code=body.reason_code.value, reason_codes=updated_inv.get("reason_codes") or [],
+                ):
                     adj = _generate_or_load_adjustment_request(
                         conn,
                         tenant_id=principal.tenant_id,
@@ -2640,6 +2642,7 @@ def create_merchant_app(
     @app.get("/m/invoices/{invoice_id}/adjustment-request")
     def get_adjustment_request(
         invoice_id: str,
+        reason_code: merchant_models.ReasonCode1 | None = Query(default=None),
         principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
     ) -> dict[str, Any]:
         now = clk.now()
@@ -2650,7 +2653,14 @@ def create_merchant_app(
             ).fetchone()
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
-            primary_rc = (inv.get("reason_codes") or ["OTHER"])[0]
+            primary_rc = (
+                inv.get("rejection_reason_code") if inv["status"] == "rejected"
+                else reason_code.value if reason_code else (inv.get("reason_codes") or ["OTHER"])[0]
+            )
+            if primary_rc is None or not adjustment_request_applies(
+                vendor_id=inv.get("vendor_id"), rejection_reason_code=primary_rc, reason_codes=inv.get("reason_codes") or [],
+            ):
+                raise ProblemError(404, "NOT_FOUND", "Adjustment request not found", "Không có thư yêu cầu điều chỉnh.")
             adj = _generate_or_load_adjustment_request(
                 conn,
                 tenant_id=principal.tenant_id,
