@@ -30,7 +30,7 @@ Dùng cho hóa đơn hàng hóa (`goods`), phần mềm (`software`), và hóa �
    - `"01"`, `"03"`, `"05"`, `"06"`, `"07"` → `MST_INACTIVE` (`red`).
    - `"04"`, `"09"`, `"10"` (hoặc `"02"` có lệch địa chỉ) → `VAT_DEDUCTION_RISK` (`yellow`).
 4. Đối chiếu `tax_risk_list`: nếu `listed == true` → `TAX_RISK_LIST` (`red`).
-5. Kiểm tra điều kiện khấu trừ VAT (NĐ 181/2025): hóa đơn có `total_vnd >= 5.000.000 đ` nhưng chưa có tài khoản doanh nghiệp `verified` trong `vendor_registry` hoặc bị yêu cầu trả vào tài khoản cá nhân / hóa đơn điều chỉnh âm cần kẹp chứng từ gốc → `VAT_DEDUCTION_RISK` (`yellow`).
+5. Kiểm tra điều kiện khấu trừ VAT (NĐ 181/2025) cho hóa đơn `total_vnd >= 5.000.000 đ`: thanh toán qua PayMatch luôn là chuyển khoản/thẻ/cọc qua ngân hàng nên **đã đủ** điều kiện không dùng tiền mặt. Chỉ gắn `VAT_DEDUCTION_RISK` khi `vendor_registry` không có TK `verified` nào của NCC, hoặc `vendor_registry.invoice_account_match` là `not_in_registry`/`escrow_only`, hoặc là hóa đơn điều chỉnh âm cần kẹp chứng từ. Không gắn vì "chưa có chứng từ thanh toán": khoản này chưa chi.
 
 ## Cách kiểm chứng
 - Không kết luận gian lận (việc của `fraud-control`); chỉ đánh giá tuân thủ thuế, MST, cổng HĐĐT và khấu trừ VAT.

@@ -62,7 +62,7 @@ class OpenAICompatLLM:
         if schema is not None:
             body["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "output", "schema": schema, "strict": False},
+                "json_schema": {"name": "output", "schema": schema, "strict": True},
             }
         try:
             resp = await self._client.post("/chat/completions", json=body)

@@ -351,6 +351,37 @@ def parse_json_object(raw_text: str) -> dict[str, Any]:
     return loaded
 
 
+def bot_output_json_schema(bot_id: str) -> dict[str, Any]:
+    """Strict JSON schema of `BotFindingOutput` for one bot, sent as the LLM response_format.
+
+    Narrows `reason_codes` to the codes this bot owns (+ CUSTOM for tool errors) so the model cannot
+    invent codes; id patterns come from the contract's EvidenceRef.
+    """
+    owned = BOT_OWNED_REASON_CODES.get(bot_id)
+    codes = sorted(c.value for c in (owned | {ReasonCode.CUSTOM} if owned is not None else ReasonCode))
+    ev_props = internal_models.EvidenceRef.model_json_schema()["properties"]
+    evidence = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["kind", "ref_id", "tool_call_id"],
+        "properties": {
+            "kind": {"type": "string", "enum": [k.value for k in internal_models.Kind1]},
+            "ref_id": {"type": "string", "pattern": ev_props["ref_id"]["pattern"]},
+            "tool_call_id": {"type": "string", "pattern": ev_props["tool_call_id"]["pattern"]},
+        },
+    }
+    props: dict[str, Any] = {
+        "severity_reported": {"type": "string", "enum": [s.value for s in Severity]},
+        "reason_codes": {"type": "array", "items": {"type": "string", "enum": codes}},
+        "reason": {"type": "string"},
+        "evidence": {"type": "array", "items": evidence},
+        "provenance": {"type": "string", "enum": ["trusted", "untrusted"]},
+        "proposed_channel": {"type": ["string", "null"], "enum": [*(c.value for c in internal_models.Channel1), None]},
+        "proposed_pay_on": {"type": ["string", "null"], "pattern": r"^\d{4}-\d{2}-\d{2}$"},
+    }
+    return {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+
+
 def parse_bot_finding_output(raw_text: str) -> BotFindingOutput:
     """Strictly parse and validate specialist bot JSON output."""
     obj = parse_json_object(raw_text)

@@ -161,9 +161,12 @@ def compute_finding_severity(
     - Every reason code applies its floor severity (e.g. HIDDEN_INSTRUCTION -> red even if bot said green).
     - If the finding's non-OK reason codes are exclusively CROSS_ALERT_HIT, cap severity at yellow (D6).
     - Unknown reason codes default to yellow floor (fail-safe).
+    - Only `OK` means nothing was found: green, so no invoice turns yellow without a reason code.
     """
     codes = normalize_reason_codes(reason_codes)
     non_ok = [c for c in codes if c != "OK"]
+    if codes and not non_ok:
+        return "green"
 
     floor: Severity = "green"
     for code in non_ok:
@@ -563,6 +566,32 @@ def carry_forward_prior_red_evidence(
     return specs
 
 
+def invoice_account_numbers(untrusted: Mapping[str, Any]) -> list[str]:
+    """Bank account numbers printed on the invoice (untrusted), as stored by ingest."""
+    raw = list(untrusted.get("bank_accounts") or [])
+    if not raw and untrusted.get("seller_bank_account"):
+        raw = [untrusted["seller_bank_account"]]
+    return [ba["number"] for ba in raw if isinstance(ba, dict) and ba.get("number")]
+
+
+def unmatched_invoice_accounts(invoice_numbers: Collection[str], allowed_numbers: Collection[str]) -> list[str]:
+    allowed = {n.strip() for n in allowed_numbers if n and n.strip()}
+    return [n.strip() for n in invoice_numbers if n and n.strip() and n.strip() not in allowed]
+
+
+def invoice_account_match(
+    invoice_numbers: Collection[str], *, verified: Collection[str], escrow_only: Collection[str]
+) -> Literal["matches_verified", "escrow_only", "not_in_registry", "not_on_invoice"]:
+    """Code-computed comparison the fraud/tax bots read instead of comparing masked numbers themselves."""
+    if not invoice_numbers:
+        return "not_on_invoice"
+    if not unmatched_invoice_accounts(invoice_numbers, verified):
+        return "matches_verified"
+    if not unmatched_invoice_accounts(invoice_numbers, [*verified, *escrow_only]):
+        return "escrow_only"
+    return "not_in_registry"
+
+
 def evaluate_system_checks(
     *,
     invoice_bank_account_numbers: Collection[str],
@@ -594,17 +623,9 @@ def evaluate_system_checks(
             )
         )
 
-    allowed_numbers = {
-        n.strip() for n in verified_account_numbers if n and n.strip()
-    } | {
-        n.strip() for n in approved_verification_account_numbers if n and n.strip()
-    }
-    unmatched = [
-        n.strip()
-        for n in invoice_bank_account_numbers
-        if n and n.strip() and n.strip() not in allowed_numbers
-    ]
-    if unmatched:
+    if unmatched_invoice_accounts(
+        invoice_bank_account_numbers, [*verified_account_numbers, *approved_verification_account_numbers]
+    ):
         findings.append(
             SystemFindingSpec(
                 bot_id="system",

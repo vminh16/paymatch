@@ -1055,6 +1055,13 @@ class VendorRegistryInput(BaseModel):
     )
 
 
+class InvoiceAccountMatch(StrEnum):
+    matches_verified = 'matches_verified'
+    escrow_only = 'escrow_only'
+    not_in_registry = 'not_in_registry'
+    not_on_invoice = 'not_on_invoice'
+
+
 class TargetStatus(StrEnum):
     verified = 'verified'
     escrow_only = 'escrow_only'
@@ -2316,6 +2323,12 @@ class VendorRegistryOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    invoice_account_match: Annotated[
+        InvoiceAccountMatch,
+        Field(
+            description='Code so số TK in trên hóa đơn (untrusted) với số TK đầy đủ trong danh bạ (bot chỉ thấy số đã che). matches_verified = mọi số trên HĐ là TK verified; escrow_only = có số chỉ khớp TK escrow_only; not_in_registry = có số không có trong danh bạ; not_on_invoice = HĐ không in số TK.'
+        ),
+    ]
     vendor: Vendor | None
     accounts: list[VendorAccount]
     approved_verifications: list[ApprovedVendorVerificationSummary]

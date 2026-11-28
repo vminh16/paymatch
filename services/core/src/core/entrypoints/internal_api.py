@@ -36,6 +36,7 @@ from core.risk.domain.aggregation import (
     evaluate_system_checks,
     evaluate_tool_call_floors,
     extract_tool_floor_reason_codes,
+    invoice_account_numbers,
     is_tool_call_successful,
     normalize_reason_codes,
 )
@@ -508,11 +509,7 @@ def _complete_investigation_job(
             if hb is not None:
                 has_hard_block = True
 
-    untrusted = inv.get("untrusted") or {}
-    raw_bas = list(untrusted.get("bank_accounts") or [])
-    if not raw_bas and untrusted.get("seller_bank_account"):
-        raw_bas = [untrusted["seller_bank_account"]]
-    inv_acc_nums = [ba["number"] for ba in raw_bas if isinstance(ba, dict) and ba.get("number")]
+    inv_acc_nums = invoice_account_numbers(inv.get("untrusted") or {})
 
     verified_nums: list[str] = []
     approved_verif_nums: list[str] = []

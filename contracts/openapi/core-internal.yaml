@@ -2588,7 +2588,16 @@ components:
       - vendor
       - accounts
       - approved_verifications
+      - invoice_account_match
       properties:
+        invoice_account_match:
+          type: string
+          enum:
+          - matches_verified
+          - escrow_only
+          - not_in_registry
+          - not_on_invoice
+          description: Code so số TK in trên hóa đơn (untrusted) với số TK đầy đủ trong danh bạ (bot chỉ thấy số đã che). matches_verified = mọi số trên HĐ là TK verified; escrow_only = có số chỉ khớp TK escrow_only; not_in_registry = có số không có trong danh bạ; not_on_invoice = HĐ không in số TK.
         vendor:
           anyOf:
           - $ref: ../schemas/vendor.schema.json

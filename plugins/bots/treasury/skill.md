@@ -20,11 +20,12 @@ Bắt buộc cho mọi loại hóa đơn (`goods`, `software`, `utility`) để 
 
 ## Các bước
 1. Kiểm tra `payment_policy_preview`: ghi nhận `amount_vnd`, `channel`, `decision`, và danh sách `reasons` (`GateReason`).
-2. So sánh `amount_vnd` với `account_balance.balance_vnd`: nếu số dư nhỏ hơn số tiền hóa đơn → gắn `LOW_BALANCE`.
-3. Kiểm tra trần hạn mức từ `spending_limits` và `payment_policy_preview.reasons`:
+2. `decision = REQUIRE_APPROVAL` chỉ nghĩa là chủ chuỗi sẽ duyệt theo luồng thường; **không** phải lý do báo vàng. Chỉ báo vàng khi có `LOW_BALANCE` hoặc `OVER_LIMIT`.
+3. So sánh `amount_vnd` với `account_balance.balance_vnd`: nếu số dư nhỏ hơn số tiền hóa đơn → gắn `LOW_BALANCE`.
+4. Kiểm tra trần hạn mức từ `spending_limits` và `payment_policy_preview.reasons`:
    - Nếu `reasons` chứa `ABOVE_PER_INVOICE_LIMIT` hoặc `ABOVE_DAILY_LIMIT`, hoặc `amount_vnd` vượt hạn mức hiệu lực `min(mandate.limits, platform_limits)` → gắn `OVER_LIMIT`.
-4. Nếu cần ngày đến hạn hoặc kiểm tra PO/GRN cho cọc tạm giữ (`escrow`), gọi thêm `payables_ledger` (và `purchase_orders`/`goods_receipts` khi cần).
-5. Đề xuất `proposed_channel` (lấy theo `payment_policy_preview.channel`, ví dụ `virtual_card` cho phần mềm POS, `escrow` nếu NCC mới dùng TK `escrow_only`, `bank_transfer` cho chuyển khoản thường) và `proposed_pay_on` (dạng `YYYY-MM-DD`, không gom nhiều hóa đơn thành một lệnh chi).
+5. Nếu cần ngày đến hạn hoặc kiểm tra PO/GRN cho cọc tạm giữ (`escrow`), gọi thêm `payables_ledger` (và `purchase_orders`/`goods_receipts` khi cần).
+6. Đề xuất `proposed_channel` (lấy theo `payment_policy_preview.channel`, ví dụ `virtual_card` cho phần mềm POS, `escrow` nếu NCC mới dùng TK `escrow_only`, `bank_transfer` cho chuyển khoản thường) và `proposed_pay_on` (dạng `YYYY-MM-DD`, không gom nhiều hóa đơn thành một lệnh chi).
 
 ## Cách kiểm chứng
 - Thủ quỹ **chỉ đề xuất**, tuyệt đối không phát lệnh chi tiền; Payment Gate thực thi sau khi có phê duyệt hoặc mandate hợp lệ.

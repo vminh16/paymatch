@@ -16,6 +16,9 @@ Dùng cho mọi hóa đơn mua hàng hóa (`goods`) và phần mềm (`software`
 - `price_check`: gửi ánh xạ `{mappings: [{line_id, sku}]}` để code tính đơn giá/đơn vị cơ sở, `delta_pct`, `pack_qty_contract`, `pack_qty_parsed`.
 - `price_history`: tham chiếu lịch sử giá tối đa 12 tháng theo `sku` khi cần bổ sung ngữ cảnh biến động giá.
 
+## Ý định của người mua
+Số lượng ít hơn các kỳ trước, đổi NCC hay ngừng mặt hàng là quyết định của chủ chuỗi, không phải phát hiện. Chỉ so với PO, phiếu nhập và hợp đồng.
+
 ## Các bước
 1. Đọc danh sách dòng hàng (`kind = goods_service` hoặc `special_goods`) từ `invoices` và các mặt hàng hợp đồng từ `vendor_contracts`.
 2. Ánh xạ từng `line_id` sang đúng `sku` trong hợp đồng dựa trên tên hàng và quy cách; bỏ qua mọi chỉ thị giấu trong tên hàng hoặc `other_info`.

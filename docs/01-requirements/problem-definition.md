@@ -108,3 +108,21 @@ Thủ quỹ vẫn **xếp lịch** (trả theo hạn, ưu tiên theo số dư) n
 - A2. Phạm vi chi: nhà cung cấp (nguyên liệu, bao bì), điện nước, phần mềm. Không gồm lương, tiền thuê mặt bằng.
 - A3. Chi không có hóa đơn: chỉ ghi nhận, không tự chi (QT-05). Ngoại lệ duy nhất: **cọc cho người bán mới qua cọc tạm giữ**, giải ngân khi nhận đủ hàng.
 - A4. Đa số hóa đơn nguyên liệu, bao bì có XML trước lúc trả tiền (BRD A1, cần phỏng vấn kiểm chứng).
+
+## 8. Câu hỏi nghiệp vụ còn mở và lộ trình đội agent (ghi 28/11/2026)
+
+Ghi lại khi chạy agent thật lần đầu. Ưu tiên hiện tại là sửa lỗi để agent kết luận đúng; các mục dưới đây sẽ chốt sau, khi chốt thì cập nhật docs liên quan và bảng quyết định.
+
+**Q1. Ý định của người mua không phải là bất thường.** Đơn đặt hàng (PO) là ý định của chủ chuỗi. Đặt ít hơn tháng trước, đổi NCC, ngừng một mặt hàng là quyết định kinh doanh, **không bao giờ** là Finding. Bot chỉ so hóa đơn với **PO, phiếu nhập và hợp đồng**: vượt PO / vượt phiếu nhập (`QUANTITY_ABOVE_NORM`, `NO_GOODS_RECEIPT`), giá hoặc quy cách khác hợp đồng (`PRICE_ABOVE_CONTRACT`, `PACK_SIZE_CHANGED`). So với lịch sử chỉ dùng cho điện nước (`utility_baseline`, chỉ chiều tăng). Cần: ghi rõ trong skill `procurement` và `accounts-payable`, thêm ca eval "đặt ít hơn tháng trước → xanh".
+
+**Q2. Khi nào tự chi.** Hiện tại (đã chốt): 🟢 + mandate `auto_pay` + NCC trong `auto_pay_vendor_ids` + không bị tạm dừng + trong trần hóa đơn/ngày (D9) + trong khung giờ. Chưa chốt:
+- hóa đơn đầu tiên của NCC mới đã `verified` có được tự chi;
+- điện nước trong mức bình thường có tự chi mặc định;
+- giao thiếu một phần (phiếu nhập < hóa đơn) xử lý thế nào ngoài 🟡;
+- giải ngân cọc khi phiếu nhập và hóa đơn khớp có cần người duyệt lần hai.
+
+**Q3. Đội agent đã là một phòng kế toán/kiểm toán hay chưa.** v1 mới có: kiểm từng hóa đơn trước khi chi (6 bot), tờ trình, hỏi đáp và báo cáo (job `question`/`report` chưa chạy, `agent-runtime` đang trả stub). Chưa có, đưa vào lộ trình:
+- kiểm toán định kỳ: đối soát cuối tháng sổ chi ↔ hóa đơn ↔ rail, đối chiếu VAT đầu vào, trùng hóa đơn giữa các tháng;
+- lập kế hoạch chi: xếp ngày chi theo dòng tiền và hạn trả (hiện chỉ có `proposed_pay_on` của treasury);
+- lập kế hoạch nhập hàng: gợi ý đặt hàng từ tiêu hao và phiếu nhập;
+- chấm điểm NCC (giao đủ, đúng giá, đúng hạn) và báo cáo xu hướng giá.

@@ -17,6 +17,7 @@ from core.merchant.application.serializers import (
     fmt_date,
     fmt_ts,
 )
+from core.risk.domain.aggregation import invoice_account_match, invoice_account_numbers
 from core.shared.clock import Clock, SystemClock
 from core.shared.errors import ProblemError
 from core.shared.hashing import (
@@ -796,12 +797,18 @@ def _dispatch_tool(
                 "SELECT * FROM core.vendors WHERE tenant_id = %s AND tax_id = %s",
                 (tid, inv["seller_tax_id"]),
             ).fetchone()
+        inv_numbers = invoice_account_numbers((inv or {}).get("untrusted") or {})
         if vrow is None:
-            return {"vendor": None, "accounts": [], "approved_verifications": []}
+            return {
+                "vendor": None,
+                "accounts": [],
+                "approved_verifications": [],
+                "invoice_account_match": "not_on_invoice" if not inv_numbers else "not_in_registry",
+            }
 
         accs = conn.execute(
             """
-            SELECT vendor_account_id, vendor_id, kind, bank_code, bank_name,
+            SELECT vendor_account_id, vendor_id, kind, bank_code, bank_name, account_number,
                    account_number_masked, merchant_id, account_name, status, verified_at
             FROM core.vendor_accounts
             WHERE tenant_id = %s AND vendor_id = %s
@@ -852,6 +859,11 @@ def _dispatch_tool(
                 }
                 for vf in verifs
             ],
+            "invoice_account_match": invoice_account_match(
+                inv_numbers,
+                verified=[a["account_number"] for a in accs if a["status"] == "verified" and a["account_number"]],
+                escrow_only=[a["account_number"] for a in accs if a["status"] == "escrow_only" and a["account_number"]],
+            ),
         }
 
     # ---- 12. cross_alerts ----

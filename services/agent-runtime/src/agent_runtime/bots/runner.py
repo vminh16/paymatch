@@ -26,6 +26,7 @@ from agent_runtime.domain.budgets import BOT_MAX_STEPS, BOT_TIMEOUT_S
 from agent_runtime.domain.models import BotQueryInput, LLMMessage, RecordedToolCall
 from agent_runtime.domain.safety import (
     assemble_bot_system_prompt,
+    bot_output_json_schema,
     build_error_finding_submission,
     build_finding_submission,
     compute_prompt_hash,
@@ -339,7 +340,8 @@ class BotRunner:
                 tool_steps_used["count"] += 1
             return {}
 
-        chat_model = PortChatModel(self._llm)
+        output_schema = bot_output_json_schema(bot.bot_id)
+        chat_model = PortChatModel(self._llm, output_schema=output_schema)
         agent = create_react_agent(
             model=chat_model,
             tools=lc_tools,
@@ -392,6 +394,7 @@ class BotRunner:
                     ),
                 ],
                 tools=None,
+                schema=output_schema,
             )
             retry_text = retry_resp.content or ""
             try:

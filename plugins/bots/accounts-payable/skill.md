@@ -18,6 +18,9 @@ Dùng cho mọi hóa đơn hàng hóa (`goods`) để đối chiếu 3 chứng t
 - `purchase_orders`: tra chi tiết PO khi cần kiểm tra thêm trạng thái đơn đặt hàng hoặc dòng đặt.
 - `goods_receipts`: tra chi tiết phiếu nhập kho khi cần đối chiếu số lượng thực nhận tại quán hoặc bếp trung tâm.
 
+## Ý định của người mua
+Số lượng ít hơn các kỳ trước, đổi NCC hay ngừng mặt hàng là quyết định của chủ chuỗi, không phải phát hiện. Chỉ so với PO, phiếu nhập và hợp đồng.
+
 ## Các bước
 1. Kiểm tra kết quả `three_way_match`: xem cờ `matched`, `missing_goods_receipt`, `quantity_above_norm`, `purchase_order_id`, `goods_receipt_ids`.
 2. Nếu thiếu chi tiết về PO hoặc phiếu nhập kho, gọi thêm `purchase_orders` và `goods_receipts` với `purchase_order_id` hoặc `vendor_id`.
@@ -25,7 +28,7 @@ Dùng cho mọi hóa đơn hàng hóa (`goods`) để đối chiếu 3 chứng t
 4. Trích dẫn bằng chứng (`purchase_order`, `goods_receipt`, `invoice_line`, hoặc `tool_call`) kèm đúng `tool_call_id`.
 
 ## Cách kiểm chứng
-- Nếu `duplicate_of` khác `null` hoặc sổ công nợ `payables_ledger` có bản ghi trùng hóa đơn khác `invoice_id` đã tồn tại/đã thanh toán → gắn `DUPLICATE_INVOICE` (`red`).
+- Trùng hóa đơn chỉ có một nghĩa: **cùng MST người bán, cùng ký hiệu, cùng số hóa đơn** với một hóa đơn khác (`duplicate_of` khác `null`, hoặc `payables_ledger` có bản ghi cùng bộ ba đó) → gắn `DUPLICATE_INVOICE` (`red`). Cùng NCC, cùng số tiền, khác số hóa đơn là đơn hàng định kỳ bình thường, **không** phải trùng.
 - Nếu `three_way_match.missing_goods_receipt == true` → gắn `NO_GOODS_RECEIPT` (`yellow`).
 - Nếu `three_way_match.quantity_above_norm == true` (số lượng hóa đơn vượt số lượng thực nhận trên GRN hoặc PO) → gắn `QUANTITY_ABOVE_NORM` (`yellow`).
 - Nếu `three_way_match.matched == true`, không trùng công nợ, và không có lỗi tool → trả `severity_reported = "green"`, `reason_codes = ["OK"]`.

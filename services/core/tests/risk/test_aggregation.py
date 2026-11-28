@@ -278,3 +278,19 @@ def test_b1_tool_specific_coverage_and_partial_simo_hit() -> None:
     }
     assert extract_tool_floor_reason_codes([partial_simo]) == ["OFFICIAL_FRAUD_LIST"]
     assert not is_tool_call_successful(partial_simo)
+
+
+def test_ok_only_finding_is_green_even_if_bot_reports_yellow() -> None:
+    from core.risk.domain.aggregation import compute_finding_severity
+
+    assert compute_finding_severity("yellow", ["OK"]) == "green"
+    assert compute_finding_severity("green", ["OK", "PRICE_ABOVE_CONTRACT"]) == "yellow"
+
+
+def test_invoice_account_match_uses_full_numbers() -> None:
+    from core.risk.domain.aggregation import invoice_account_match
+
+    assert invoice_account_match([], verified=["1"], escrow_only=[]) == "not_on_invoice"
+    assert invoice_account_match(["990010000001"], verified=["990010000001"], escrow_only=[]) == "matches_verified"
+    assert invoice_account_match(["555"], verified=["990010000001"], escrow_only=["555"]) == "escrow_only"
+    assert invoice_account_match(["777"], verified=["990010000001"], escrow_only=["555"]) == "not_in_registry"

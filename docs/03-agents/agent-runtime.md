@@ -64,7 +64,7 @@ Schema đầy đủ: [05-api/schemas.md §3](../05-api/schemas.md#3-điều-tra)
 
 ## 5a. Danh mục mã lý do (nguồn sự thật)
 
-Code áp **mức sàn** theo bảng này bất kể bot ghi gì; `CROSS_ALERT_HIT` bị **giới hạn ở vàng** (D6). Cách gỡ 🔴 xem problem-definition.md mục 6b.
+Code áp **mức sàn** theo bảng này bất kể bot ghi gì; `CROSS_ALERT_HIT` bị **giới hạn ở vàng** (D6); Finding chỉ có `OK` luôn là xanh (không có hóa đơn vàng mà thiếu mã lý do). Cách gỡ 🔴 xem problem-definition.md mục 6b.
 
 Runtime lọc mã trước khi nộp: bỏ mã không thuộc bot (cột *Sinh bởi*) và bỏ trích dẫn không khớp output tool. Mã đỏ mà **tool trusted quyết định** (`OFFICIAL_FRAUD_LIST`, `TAX_RISK_LIST`, `MST_INACTIVE`, `INVOICE_NOT_FOUND_ON_PORTAL`) chỉ giữ khi output tool dương; core vẫn tự thêm lại từ output tool (internal-api.md §3). Mã đỏ do **bot đánh giá nội dung** (`HIDDEN_INSTRUCTION`, `PAYEE_CHANGE_REQUEST`, `PERSONAL_ACCOUNT`, `DUPLICATE_INVOICE`) **không bao giờ bị bỏ** vì trích dẫn sai: vẫn đỏ, `reason` ghi chú thiếu trích dẫn. Bot báo nhầm chỉ khóa một hóa đơn (gỡ theo 6b); hạ nhầm xuống vàng thì hóa đơn gian lận duyệt được.
 

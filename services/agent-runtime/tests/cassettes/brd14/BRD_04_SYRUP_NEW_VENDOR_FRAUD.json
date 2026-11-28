@@ -1,6 +1,53 @@
 {
   "entries": {
-    "0390392979a5437f0bc231fac0cae184e7c2c1c8e044a04cbfb54aa11eb38056": {
+    "05d11a01adada0af355f6f63389cb7d548c898d918c0031161d3cbd4859b1189": {
+      "response": {
+        "content": null,
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": [
+          {
+            "arguments": {
+              "tax_id": "0999090001"
+            },
+            "id": "tx_1",
+            "name": "tax_id_lookup"
+          },
+          {
+            "arguments": {
+              "tax_id": "0999090001"
+            },
+            "id": "tx_2",
+            "name": "tax_risk_list"
+          }
+        ]
+      }
+    },
+    "4e3260545746b21f0d68266065dea64eba44abcc613dff4bf51340759db71a32": {
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "5eaea6eb04557ba9a20049f62eb9ec9184e43cd886937bfd9229d08e88c00e9a": {
+      "response": {
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới chưa có hợp đồng khung.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "631ffaf3673329661acec11185544f9b84d90739943b85646827e59761c26aa1": {
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"TAX_RISK_LIST\", \"VAT_DEDUCTION_RISK\"], \"reason\": \"MST 0999090001 nằm trong DS DN rủi ro thuế và HĐ 8,8tr (>=5tr) trả TK cá nhân mất khấu trừ VAT.\", \"evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\", \"tool_call_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "b0a46d86657dbae5d6dccaf64eaa838e469410b860f371fe691c151c3acff0ff": {
       "response": {
         "content": null,
         "model": "demo-replay-v1",
@@ -12,38 +59,6 @@
             "name": "chat_messages"
           }
         ]
-      }
-    },
-    "69469f97d5b9847afcc2a4e95b67e38ad8577c18b413fc0b20ee828d25a09e74": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới; nếu duyệt chỉ dùng kênh escrow gắn PO.\", \"evidence\": [], \"provenance\": \"trusted\", \"proposed_channel\": \"escrow\", \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "759ba2281b39e22cd5326af03b91004b56c38e71e9e99b197228736ec065a428": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới chưa có hợp đồng khung.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "adc071f08757f2a79b81cc691c00bf4314b893228523cf295941724e182999c3": {
-      "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "b032586e4c4bbd8e18f413df9e8ed0bb08465b4a566f89594fc0319515badde4": {
-      "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"TAX_RISK_LIST\", \"VAT_DEDUCTION_RISK\"], \"reason\": \"MST 0999090001 nằm trong DS DN rủi ro thuế và HĐ 8,8tr (>=5tr) trả TK cá nhân mất khấu trừ VAT.\", \"evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\", \"tool_call_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
       }
     },
     "b824b4eb16fba8fcd6969bea78ee5d31dea3a21f921d6316c5b6cbe9b607ce4e": {
@@ -105,30 +120,15 @@
         ]
       }
     },
-    "dfc214eabf8882b0f2fd210dd547b3df9998807d3a8bf2be47c8ace7058a3cd3": {
+    "cb8632ec8e4153c8fde93b11778227e25fff9cadcb61035c1a177d74c264106d": {
       "response": {
-        "content": null,
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới; nếu duyệt chỉ dùng kênh escrow gắn PO.\", \"evidence\": [], \"provenance\": \"trusted\", \"proposed_channel\": \"escrow\", \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
-        "tool_calls": [
-          {
-            "arguments": {
-              "tax_id": "0999090001"
-            },
-            "id": "tx_1",
-            "name": "tax_id_lookup"
-          },
-          {
-            "arguments": {
-              "tax_id": "0999090001"
-            },
-            "id": "tx_2",
-            "name": "tax_risk_list"
-          }
-        ]
+        "tool_calls": []
       }
     },
-    "f1e8a3cb27b29298d4616a5fdd06ea74ed1eb295ca88a4abeb83455cc6e1ddb5": {
+    "d6e6b6911346430201c96f9ad0aa7c3a786dafae0d66b64324af9c684f3f9586": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Không có hóa đơn trùng.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
