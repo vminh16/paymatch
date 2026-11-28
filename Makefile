@@ -25,8 +25,8 @@ test:             ## lint + unit + bất biến + contract + agent (fake/replay)
 test-db:          ## chỉ chạy DB tests (testcontainers Postgres 16)
 	uv run --all-packages pytest -m db -q
 
-test-e2e:
-	@echo "TODO: chạy tests/e2e trên docker compose"
+test-e2e:         ## e2e trình duyệt (Playwright + Chrome) cho apps/web; cần `make up` khi UI đã nối backend
+	npm --prefix apps/web run e2e
 
 eval:             ## 36 ca × 3 cấu hình, LLM live (chạy tay)
 	@echo "TODO: chạy eval/"
