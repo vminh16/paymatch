@@ -8,6 +8,7 @@ const REASONS: Record<string, string> = {
   HIDDEN_INSTRUCTION: 'Câu lệnh giấu trong chứng từ',
   URGENCY_PRESSURE: 'Hối thúc trả gấp',
   CROSS_ALERT_HIT: 'Khớp cảnh báo chéo',
+  PAYEE_VERIFICATION_REQUIRED: 'Nghi vấn TK nhận tiền, cần gọi lại',
   OFFICIAL_FRAUD_LIST: 'Trong danh sách lừa đảo',
   TAX_RISK_LIST: 'Doanh nghiệp rủi ro thuế',
   OVER_LIMIT: 'Vượt hạn mức tự chi',

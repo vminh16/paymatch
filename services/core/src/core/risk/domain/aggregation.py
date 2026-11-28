@@ -31,7 +31,7 @@ class ReasonCodeRule:
     label_vi: str
 
 
-# Exact source of truth from docs/03-agents/agent-runtime.md §5a (all 27 codes)
+# Exact source of truth from docs/03-agents/agent-runtime.md §5a (all 28 codes)
 REASON_CODE_RULES: dict[str, ReasonCodeRule] = {
     "OK": ReasonCodeRule("OK", "green", None, False, "Hợp lệ"),
     "PRICE_ABOVE_CONTRACT": ReasonCodeRule(
@@ -63,6 +63,9 @@ REASON_CODE_RULES: dict[str, ReasonCodeRule] = {
     ),
     "CROSS_ALERT_HIT": ReasonCodeRule(
         "CROSS_ALERT_HIT", "yellow", "yellow", True, "Trùng cảnh báo chéo trên mạng lưới MoMo"
+    ),
+    "PAYEE_VERIFICATION_REQUIRED": ReasonCodeRule(
+        "PAYEE_VERIFICATION_REQUIRED", "yellow", None, True, "Nghi vấn tài khoản nhận tiền, cần gọi lại xác minh"
     ),
     "OFFICIAL_FRAUD_LIST": ReasonCodeRule(
         "OFFICIAL_FRAUD_LIST", "red", None, True, "Nằm trong danh sách gian lận chính thức (SIMO)"
@@ -682,6 +685,10 @@ class FindingInput:
     severity_computed: Severity | None = None
 
 
+# Codes whose invoice needs a call-back to the phone on file before approval (D6, problem-definition §6b).
+VERIFICATION_REASON_CODES: frozenset[str] = frozenset({"CROSS_ALERT_HIT", "PAYEE_VERIFICATION_REQUIRED"})
+
+
 @dataclass(frozen=True)
 class AggregationResult:
     final_severity: Severity
@@ -725,7 +732,7 @@ def aggregate_findings(findings: Iterable[FindingInput]) -> AggregationResult:
     return AggregationResult(
         final_severity=final,
         reason_codes=tuple(normalized),
-        verification_required=("CROSS_ALERT_HIT" in normalized),
+        verification_required=any(c in VERIFICATION_REASON_CODES for c in normalized),
         qt03_codes=qt03,
     )
 

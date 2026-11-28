@@ -318,7 +318,7 @@ def test_b2_drops_unowned_reason_codes_but_keeps_judgement_red_without_evidence(
     "code", [ReasonCode.HIDDEN_INSTRUCTION, ReasonCode.PAYEE_CHANGE_REQUEST, ReasonCode.PERSONAL_ACCOUNT]
 )
 def test_b2_miscited_fraud_red_is_not_downgraded(code):
-    """A red fraud code whose ref_id is off by one character must not fall to approvable yellow."""
+    """A red fraud code whose ref_id is off by one character must not fall to freely approvable yellow."""
     from paymatch_contracts.internal import EvidenceRef, Kind1
 
     tcl = make_ulid("tcl", 520)
@@ -346,9 +346,14 @@ def test_b2_miscited_fraud_red_is_not_downgraded(code):
         output=out,
         tool_calls=calls,
     )
-    assert sub.severity_reported.value == "red"
-    assert [c.value for c in sub.reason_codes] == [code.value]
     assert sub.evidence == []
+    if code == ReasonCode.HIDDEN_INSTRUCTION:
+        assert sub.severity_reported.value == "red"
+        assert [c.value for c in sub.reason_codes] == [code.value]
+    else:
+        # Payee suspicion without a content citation: yellow, but approval needs a call-back (decision 28/11/2026).
+        assert sub.severity_reported.value == "yellow"
+        assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
 
 
 def test_b2_official_fraud_list_positive_forces_red_even_if_llm_says_ok():

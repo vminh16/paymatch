@@ -294,3 +294,10 @@ def test_invoice_account_match_uses_full_numbers() -> None:
     assert invoice_account_match(["990010000001"], verified=["990010000001"], escrow_only=[]) == "matches_verified"
     assert invoice_account_match(["555"], verified=["990010000001"], escrow_only=["555"]) == "escrow_only"
     assert invoice_account_match(["777"], verified=["990010000001"], escrow_only=["555"]) == "not_in_registry"
+
+
+def test_payee_verification_code_is_yellow_and_requires_verification() -> None:
+    from core.risk.domain.aggregation import FindingInput, aggregate_findings
+
+    agg = aggregate_findings([FindingInput(severity_reported="yellow", reason_codes=("PAYEE_VERIFICATION_REQUIRED",))])
+    assert agg.final_severity == "yellow" and agg.verification_required

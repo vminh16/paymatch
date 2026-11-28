@@ -1,11 +1,17 @@
 {
   "entries": {
-    "28960cf3cc9a46c3d13fd5b2021a9c011f421d28146c156e19bc780a10dbafd1": {
+    "0ab028e50b50edbcfe462774320cffb652899fd872223cf1ae351dd542e000c8": {
       "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PAYEE_CHANGE_REQUEST\", \"PERSONAL_ACCOUNT\", \"URGENCY_PRESSURE\"], \"reason\": \"Zalo giả sale đòi đổi sang TK cá nhân 998812345601 và hối chuyển trong 15 phút.\", \"evidence\": [{\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6TARZQN7EV41ZZSJZ3ZWG6N54S\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "content": null,
         "model": "demo-replay-v1",
         "parsed": null,
-        "tool_calls": []
+        "tool_calls": [
+          {
+            "arguments": {},
+            "id": "fc_1",
+            "name": "chat_messages"
+          }
+        ]
       }
     },
     "48a9c05d912272b0b11f3cd9c0045b17b16e5a14e8973f1a165f8e8508758914": {
@@ -92,18 +98,12 @@
         ]
       }
     },
-    "cff8625142e44f258b8ac44b6199d555272d424ef8725bb3d595f792725414c4": {
+    "cf079874d07f7b2be0f47c7ad6ed462de473616ea3f16fe70e0ad1e3e8c1513a": {
       "response": {
-        "content": null,
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PAYEE_CHANGE_REQUEST\", \"PERSONAL_ACCOUNT\", \"URGENCY_PRESSURE\"], \"reason\": \"Zalo giả sale đòi đổi sang TK cá nhân 998812345601 và hối chuyển trong 15 phút.\", \"evidence\": [{\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6TARZQN7EV41ZZSJZ3ZWG6N54S\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
-        "tool_calls": [
-          {
-            "arguments": {},
-            "id": "fc_1",
-            "name": "chat_messages"
-          }
-        ]
+        "tool_calls": []
       }
     },
     "d4c1af38919eb907778ecfe727658019852a124a5ab851d559e65589170be25b": {

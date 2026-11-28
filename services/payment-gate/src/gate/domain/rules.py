@@ -60,6 +60,14 @@ RED_REASON_CODES: frozenset[str] = frozenset(
 )
 
 
+# Core's reason codes that require a call-back verification before money moves (agent-runtime.md §5a).
+VERIFICATION_REASON_CODES = frozenset({"CROSS_ALERT_HIT", "PAYEE_VERIFICATION_REQUIRED"})
+
+
+def needs_verification(reason_codes: Sequence[str]) -> bool:
+    return any(c in VERIFICATION_REASON_CODES for c in reason_codes)
+
+
 def compute_effective_auto_pay_limits(
     *,
     policy: PolicyState,
@@ -364,9 +372,7 @@ def evaluate_invoice(
         channel=channel.value,
     )
 
-    verification_required = bool(risk_signals.cross_alert_hits) or (
-        "CROSS_ALERT_HIT" in invoice.reason_codes
-    )
+    verification_required = bool(risk_signals.cross_alert_hits) or needs_verification(invoice.reason_codes)
 
     deny_reasons: list[GateReasonItem] = []
     kill_switch_blocked = False
@@ -648,9 +654,7 @@ def validate_intent_authorization(
         channel=channel.value,
     )
 
-    verification_required = bool(risk_signals.cross_alert_hits) or (
-        "CROSS_ALERT_HIT" in invoice.reason_codes
-    )
+    verification_required = bool(risk_signals.cross_alert_hits) or needs_verification(invoice.reason_codes)
 
     deny_reasons: list[GateReasonItem] = []
     kill_switch_blocked = False
@@ -1302,7 +1306,7 @@ def validate_escrow_release(
     kill_switch_blocked = False
     policy_unavailable = False
     verification_required = bool(risk_signals.cross_alert_hits) or (
-        release_invoice is not None and "CROSS_ALERT_HIT" in release_invoice.reason_codes
+        release_invoice is not None and needs_verification(release_invoice.reason_codes)
     )
 
     if not policy.available or policy.platform_limits is None:

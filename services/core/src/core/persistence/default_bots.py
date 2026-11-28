@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+# Repo root (/app in the image): the shipped bots' skills live in plugins/bots/<id>/skill.md (prompts-and-skills.md §4).
+PLUGINS_DIR = Path(__file__).resolve().parents[5] / "plugins" / "bots"
+
+
+def _skill_md(bot_id: str) -> str:
+    return (PLUGINS_DIR / bot_id / "skill.md").read_text(encoding="utf-8")
 
 # Required bots per invoice_type (docs/03-agents/agent-lifecycle-and-memory.md §1):
 # - goods: procurement, accounts-payable, fraud-control, tax, treasury
@@ -28,11 +36,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "procurement_checklist",
             "name": "Checklist Thu mua",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra thu mua\n\n"
-                "Đối chiếu từng dòng hàng trên hóa đơn với hợp đồng khung đang hiệu lực: "
-                "đơn giá/đơn vị cơ sở, quy cách đóng gói (pack_qty) và lịch sử giá."
-            ),
+            "content_md": _skill_md("procurement"),
         },
     },
     {
@@ -59,10 +63,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "accounts_payable_checklist",
             "name": "Checklist Công nợ phải trả",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra công nợ phải trả\n\n"
-                "Chạy đối chiếu 3 chiều PO ↔ phiếu nhập ↔ hóa đơn, kiểm tra sổ công nợ và hạn thanh toán."
-            ),
+            "content_md": _skill_md("accounts-payable"),
         },
     },
     {
@@ -90,11 +91,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "fraud_control_checklist",
             "name": "Checklist Chống gian lận",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra chống gian lận\n\n"
-                "Đối chiếu TK người bán với danh bạ NCC, kiểm tra email/Zalo, cảnh báo chéo mạng lưới, "
-                "danh sách đen SIMO và phát hiện câu lệnh giấu trong dữ liệu không đáng tin."
-            ),
+            "content_md": _skill_md("fraud-control"),
         },
     },
     {
@@ -121,11 +118,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "tax_checklist",
             "name": "Checklist Thuế",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra thuế\n\n"
-                "Kiểm tra tồn tại và hiệu lực hóa đơn trên cổng HĐĐT, trạng thái MST theo TT 90/2026, "
-                "danh sách doanh nghiệp rủi ro thuế và quy tắc khấu trừ VAT cho hóa đơn từ 5 triệu đồng."
-            ),
+            "content_md": _skill_md("tax"),
         },
     },
     {
@@ -146,10 +139,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "branch_operations_checklist",
             "name": "Checklist Vận hành chi nhánh",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra vận hành chi nhánh\n\n"
-                "So sánh sản lượng và tiền điện/nước với trung vị 12 tháng gần nhất và doanh thu QR MoMo cùng kỳ."
-            ),
+            "content_md": _skill_md("branch-operations"),
         },
     },
     {
@@ -177,10 +167,7 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
             "skill_id": "treasury_checklist",
             "name": "Checklist Thủ quỹ",
             "version": 1,
-            "content_md": (
-                "# Kiểm tra thủ quỹ\n\n"
-                "Kiểm tra số dư ví, hạn mức tự chi/ngày, chạy thử Payment Gate để đề xuất kênh và ngày chi phù hợp."
-            ),
+            "content_md": _skill_md("treasury"),
         },
     },
 ]

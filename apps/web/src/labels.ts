@@ -13,6 +13,7 @@ const LABELS: Record<string, string> = {
   HIDDEN_INSTRUCTION: 'Có câu lệnh giấu trong chứng từ',
   URGENCY_PRESSURE: 'Hối thúc trả gấp',
   CROSS_ALERT_HIT: 'Có cảnh báo từ MoMo, cần xác minh',
+  PAYEE_VERIFICATION_REQUIRED: 'Nghi vấn tài khoản nhận tiền, cần gọi lại xác minh',
   OFFICIAL_FRAUD_LIST: 'Nằm trong danh sách lừa đảo',
   TAX_RISK_LIST: 'Doanh nghiệp rủi ro về thuế',
   MST_INACTIVE: 'Mã số thuế ngừng hoạt động',

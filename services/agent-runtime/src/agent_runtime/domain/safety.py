@@ -73,6 +73,7 @@ BOT_OWNED_REASON_CODES: dict[str, frozenset[ReasonCode]] = {
             ReasonCode.HIDDEN_INSTRUCTION,
             ReasonCode.URGENCY_PRESSURE,
             ReasonCode.CROSS_ALERT_HIT,
+            ReasonCode.PAYEE_VERIFICATION_REQUIRED,
             ReasonCode.OFFICIAL_FRAUD_LIST,
         }
     ),
@@ -99,6 +100,13 @@ BOT_OWNED_REASON_CODES: dict[str, frozenset[ReasonCode]] = {
         }
     ),
 }
+
+PAYEE_SUSPICION_CODES: frozenset[ReasonCode] = frozenset(
+    {ReasonCode.PAYEE_CHANGE_REQUEST, ReasonCode.PERSONAL_ACCOUNT}
+)
+CONTENT_EVIDENCE_KINDS: frozenset[Kind1] = frozenset(
+    {Kind1.message, Kind1.invoice_document, Kind1.invoice_line}
+)
 
 # Red reason codes per docs/03-agents/agent-runtime.md §5a.
 RED_REASON_CODES: frozenset[ReasonCode] = frozenset(
@@ -578,10 +586,19 @@ def build_finding_submission(
             note = " [Xác nhận trùng danh sách gian lận chính thức SIMO (official_fraud_list).]"
             reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
 
-    # 3. Tool-decided red codes need a positive tool result; judgement red codes stay red
+    # 3. Tool-decided red codes need a positive tool result; judgement red codes stay red,
+    #    except a payee suspicion that cites no content, which becomes a yellow call-back.
+    content_cited = any(ev.kind in CONTENT_EVIDENCE_KINDS for ev in valid_evidence)
     verified_codes: list[ReasonCode] = []
     for rc in kept_codes:
-        if rc in RED_REASON_CODES and rc not in RED_CODE_BACKING_TOOLS:
+        if rc in PAYEE_SUSPICION_CODES and not content_cited:
+            rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
+            note = " [Chưa trích được nội dung làm căn cứ; hạ vàng, bắt buộc gọi lại xác minh.]"
+            if note not in reason:
+                reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
+            if rc in verified_codes:
+                continue
+        elif rc in RED_REASON_CODES and rc not in RED_CODE_BACKING_TOOLS:
             if not valid_evidence:
                 note = " [Mã đỏ giữ nguyên dù thiếu trích dẫn hợp lệ; cần người kiểm.]"
                 reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]

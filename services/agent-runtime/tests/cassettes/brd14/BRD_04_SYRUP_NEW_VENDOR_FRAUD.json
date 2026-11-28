@@ -23,14 +23,6 @@
         ]
       }
     },
-    "4e3260545746b21f0d68266065dea64eba44abcc613dff4bf51340759db71a32": {
-      "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
     "5eaea6eb04557ba9a20049f62eb9ec9184e43cd886937bfd9229d08e88c00e9a": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới chưa có hợp đồng khung.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
@@ -47,7 +39,7 @@
         "tool_calls": []
       }
     },
-    "b0a46d86657dbae5d6dccaf64eaa838e469410b860f371fe691c151c3acff0ff": {
+    "89e7760796e4424bdeeda5bdaa7091c1230b1ec931072e4f077a0f1bd94e4856": {
       "response": {
         "content": null,
         "model": "demo-replay-v1",
@@ -59,6 +51,14 @@
             "name": "chat_messages"
           }
         ]
+      }
+    },
+    "8b2843ff677d8b4b0a8a8c0fd70d965716178cdc0a11926608e859cb0a51dee6": {
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
       }
     },
     "b824b4eb16fba8fcd6969bea78ee5d31dea3a21f921d6316c5b6cbe9b607ce4e": {

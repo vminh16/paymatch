@@ -9,6 +9,7 @@ COPY packages/paymatch-hashing /app/packages/paymatch-hashing
 COPY services/core/pyproject.toml /app/services/core/pyproject.toml
 COPY services/core/migrations /app/services/core/migrations
 COPY services/core/src /app/services/core/src
+COPY plugins/bots /app/plugins/bots
 COPY services/sim-world/data/demo/core_seed /app/services/sim-world/data/demo/core_seed
 
 # Editable install: migrations/ are found relative to the source tree.

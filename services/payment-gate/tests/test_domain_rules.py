@@ -1068,3 +1068,11 @@ def test_non_positive_escrow_amount_denied_with_non_positive_amount():
     codes = {r.code for r in res.reasons}
     assert res.decision == GateDecision.DENY
     assert codes == {GateReasonCode.NON_POSITIVE_AMOUNT}
+
+
+def test_payee_verification_code_requires_verification() -> None:
+    from gate.domain.rules import needs_verification
+
+    assert needs_verification(["PAYEE_VERIFICATION_REQUIRED"])
+    assert needs_verification(["CROSS_ALERT_HIT"])
+    assert not needs_verification(["VAT_DEDUCTION_RISK"])

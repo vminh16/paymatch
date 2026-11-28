@@ -1,5 +1,13 @@
 {
   "entries": {
+    "375be934897123db8314e634f316c078220fcc645486e3ce8d1c287c1ff7c535": {
+      "response": {
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Không có dấu hiệu gian lận.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
     "398cf55b3cd3dcabd9d62a801e332efa9b67c6d0c5fb4b1e7f927aa321f395a3": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Đủ số dư; đề xuất bank_transfer sau khi Chủ chuỗi xử lý chênh giá.\", \"evidence\": [], \"provenance\": \"trusted\", \"proposed_channel\": \"bank_transfer\", \"proposed_pay_on\": \"2026-12-03\"}",
@@ -70,14 +78,6 @@
     "75d7a859b21951b6f9dc5bf81a6abd3239eb078b5017adff01051acefc6d2f7c": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Thuế hợp lệ.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "865f5a503247db0b83f764a42c866ea09acd022560dbbd4c9e36c1d4da835466": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Không có dấu hiệu gian lận.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
         "tool_calls": []

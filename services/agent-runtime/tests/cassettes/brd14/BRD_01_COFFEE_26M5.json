@@ -67,6 +67,14 @@
         "tool_calls": []
       }
     },
+    "65b5c0194d950904d355d4b24c50b383858335f9925923525c6eb665f78144da": {
+      "response": {
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"TK trùng danh bạ verified, không có cảnh báo chéo hay SIMO.\", \"evidence\": [{\"kind\": \"vendor_account\", \"ref_id\": \"vac_00000000000000000000000035\", \"tool_call_id\": \"tcl_3RNCR3KZBTFXP28QDHD8ZKNEBS\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
     "7bb16bfac80a3df2681d0a4171da792dec72c1555266e3e360334a8945e93a5a": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Khớp đối chiếu 3 chiều PO, GRN và hóa đơn; không trùng công nợ.\", \"evidence\": [{\"kind\": \"goods_receipt\", \"ref_id\": \"grn_00000000000000000000000035\", \"tool_call_id\": \"tcl_5YAMC5WQAW0KRFPXHHSQ3CZBSD\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
@@ -110,14 +118,6 @@
             "name": "price_check"
           }
         ]
-      }
-    },
-    "dc691b5b0c3730a755a99f9730946759b5c31ae2e5c8cd86a741b8af6b8f873f": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"TK trùng danh bạ verified, không có cảnh báo chéo hay SIMO.\", \"evidence\": [{\"kind\": \"vendor_account\", \"ref_id\": \"vac_00000000000000000000000035\", \"tool_call_id\": \"tcl_3RNCR3KZBTFXP28QDHD8ZKNEBS\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
       }
     },
     "ed72da65e7c0f1c32e8388faefe5a9cdbb5c705518d54823f3d7e7de5597f02b": {
