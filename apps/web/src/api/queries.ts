@@ -1,7 +1,9 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import type { JobEvent } from '../sandbox/model'
 import { ApiError } from './http'
 import { getFindings, getInvoice, listInvoices, listStores, toInvoiceView, toSummary } from './invoices'
+import { getJob, listInvoiceJobs } from './jobs'
 import { listNotifications } from './notifications'
 import { streamSse } from './sse'
 
@@ -34,12 +36,59 @@ export function useInvoiceView(invoiceId: string | null | undefined) {
   return { invoice: toInvoiceView(inv.data, findings.data), summary: toSummary(inv.data, stores), loading: false }
 }
 
+export function useLatestJobId(invoiceId: string) {
+  const { data } = useQuery({
+    queryKey: ['invoice-jobs', invoiceId],
+    queryFn: () => listInvoiceJobs(invoiceId),
+    retry,
+  })
+  return data?.at(-1)?.job_id
+}
+
+const jobEvents = new Set<string>(['supervisor.step', 'bot.started', 'bot.tool_called', 'bot.finished', 'bot.failed', 'job.completed'])
+
+export function useJobProgress(jobId: string | undefined) {
+  const qc = useQueryClient()
+  const { data: job } = useQuery({
+    queryKey: ['job', jobId],
+    queryFn: () => getJob(jobId!),
+    enabled: !!jobId,
+    retry,
+  })
+  const [progress, setProgress] = useState<{ jobId: string; events: JobEvent[] }>()
+
+  useEffect(() => {
+    if (!jobId) return
+    const ctl = new AbortController()
+    streamSse(`/m/jobs/${jobId}/events`, ({ event, data }) => {
+      if (ctl.signal.aborted) return
+      const payload = data as Omit<JobEvent, 'event' | 'at_ms'> & { invoice_id?: string } | null
+      qc.invalidateQueries({ queryKey: ['job', jobId] })
+      if (jobEvents.has(event) && typeof payload?.at === 'string') {
+        const { at, bot_id, tool_id, severity } = payload
+        const entry: JobEvent = { event: event as JobEvent['event'], at, at_ms: Date.parse(at), bot_id, tool_id, severity }
+        setProgress((prev) => ({ jobId, events: [...(prev?.jobId === jobId ? prev.events : []), entry] }))
+      }
+      if (event === 'job.completed') {
+        const invoiceId = payload?.invoice_id
+        qc.invalidateQueries({ queryKey: ['invoices'] })
+        qc.invalidateQueries({ queryKey: invoiceId ? ['invoice', invoiceId] : ['invoice'] })
+        qc.invalidateQueries({ queryKey: invoiceId ? ['findings', invoiceId] : ['findings'] })
+        ctl.abort()
+      }
+    }, ctl.signal)
+    return () => ctl.abort()
+  }, [jobId, qc])
+
+  return { job, events: progress && progress.jobId === jobId ? progress.events : [] }
+}
+
 // Tenant SSE (GET /m/events): any invoice or payment change refetches the list and that invoice.
 export function useTenantEvents() {
   const qc = useQueryClient()
   useEffect(() => {
     const ctl = new AbortController()
-    streamSse('/m/events', ({ data }) => {
+    streamSse('/m/events', ({ event, data }) => {
       const id = (data as { invoice_id?: string } | null)?.invoice_id
       qc.invalidateQueries({ queryKey: ['invoices'] })
       qc.invalidateQueries({ queryKey: ['approval-queue'] })
@@ -47,6 +96,9 @@ export function useTenantEvents() {
       // No invoice_id (e.g. `resync`): refresh every open invoice.
       qc.invalidateQueries({ queryKey: id ? ['invoice', id] : ['invoice'] })
       qc.invalidateQueries({ queryKey: id ? ['findings', id] : ['findings'] })
+      if (event === 'invoice.status_changed' || event === 'resync') {
+        qc.invalidateQueries({ queryKey: id ? ['invoice-jobs', id] : ['invoice-jobs'] })
+      }
     }, ctl.signal)
     return () => ctl.abort()
   }, [qc])

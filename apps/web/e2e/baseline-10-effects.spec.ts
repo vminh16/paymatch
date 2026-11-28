@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openSignIn, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { expectLiveInvestigation, openSignIn, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -84,20 +84,11 @@ test('reduced motion: landing shows no intro overlay and the hero is visible at 
   await shot(page, '19-landing-reduced-motion')
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 4.
-test.fixme('live investigation: bot rows light up one by one, 1.1 s apart on the sandbox clock', async ({ page }) => {
+test('live investigation: bot rows show progress and finish with severity dots', async ({ page }) => {
+  test.skip(!process.env.E2E_LIVE_AGENT, 'needs the live agent (set E2E_LIVE_AGENT=1)')
+  test.setTimeout(600_000)
+  const err = watchErrors(page)
   await signIn(page)
-  await page.getByRole('button', { name: 'Tải hóa đơn XML' }).click()
-  await page.getByRole('button', { name: /HD_CaPheDatDo_0002231\.xml/ }).click()
-  const card = page.getByRole('article', { name: 'Hóa đơn trong cuộc trò chuyện' })
-  const seen: number[] = []
-  const t0 = Date.now()
-  for (const bot of ['Thu mua', 'Công nợ phải trả', 'Chống gian lận', 'Thuế', 'Thủ quỹ']) {
-    await expect(card).toContainText(new RegExp(`${bot}[^|]*…`), { timeout: 8000 })
-    seen.push(Date.now() - t0)
-  }
-  // Each step starts ~1.1 s after the previous one (JOB_STEP_MS); allow generous slack for a loaded machine.
-  for (let i = 1; i < seen.length; i++) expect(seen[i] - seen[i - 1]).toBeGreaterThan(500)
-  console.log('bot step offsets (ms):', seen.join(', '))
-  await shot(page, '20-investigation-last-bot')
+  await expectLiveInvestigation(page)
+  err.expectNone()
 })

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { getJobEvents } from '../api/conversations'
 import type { BotId, JobEvent } from '../api/types'
-import { BOTS } from '../bots'
+import { BOT_IDS, BOTS } from '../bots'
 import { cn } from '../lib/cn'
 import { buildSteps, type Step } from '../lib/job-steps'
 import { BotAvatar } from './BotAvatar'
@@ -13,12 +13,37 @@ const POLL_MS = 250
 const SPOTLIGHT_MS = 1100
 export const TOOL_LABEL: Record<string, string> = {
   invoices: 'đọc hóa đơn',
+  vendor_contracts: 'xem hợp đồng nhà cung cấp',
   price_check: 'so đơn giá với hợp đồng',
+  price_history: 'xem lịch sử giá mua',
+  purchase_orders: 'xem đơn đặt hàng',
+  goods_receipts: 'xem phiếu nhập kho',
+  payables_ledger: 'xem sổ công nợ',
   three_way_match: 'đối chiếu PO, phiếu nhập, hóa đơn',
+  inbox: 'đọc email liên quan',
+  chat_messages: 'đọc tin nhắn liên quan',
   vendor_registry: 'kiểm tài khoản trong danh bạ NCC',
+  cross_alerts: 'kiểm tra cảnh báo chéo',
+  official_fraud_list: 'tra danh sách gian lận chính thức',
   einvoice_portal: 'tra cổng hóa đơn điện tử',
+  tax_id_lookup: 'tra mã số thuế',
+  tax_risk_list: 'tra danh sách rủi ro thuế',
+  utility_bills: 'xem hóa đơn điện nước',
   utility_baseline: 'so điện nước với 12 tháng trước',
+  momo_revenue: 'xem doanh thu MoMo',
   account_balance: 'xem số dư và hạn trả',
+  spending_limits: 'kiểm tra hạn mức chi',
+  payment_policy_preview: 'xem trước kết quả kiểm tra chi tiền',
+  invoice_search: 'tìm hóa đơn',
+  invoice_explain: 'xem giải thích về hóa đơn',
+  spending_summary: 'xem tổng chi',
+  vendor_stats: 'xem thống kê nhà cung cấp',
+  price_trend: 'xem xu hướng giá',
+  queue_status: 'xem hàng chờ duyệt',
+  utility_summary: 'xem tổng hợp tiền điện nước',
+  payment_history: 'xem lịch sử thanh toán',
+  bot_memory: 'xem ghi nhớ của bot',
+  ...Object.fromEntries(BOT_IDS.filter((id) => id !== 'chief-accountant').map((id) => [`ask_${id}`, `hỏi ${BOTS[id].name}`])),
 }
 
 function stepText(step: Step): { who: BotId; running: string; done: string } {
@@ -27,7 +52,8 @@ function stepText(step: Step): { who: BotId; running: string; done: string } {
       ? { who: 'chief-accountant', running: 'Đọc câu hỏi, chọn bot cần hỏi', done: 'Chọn bot cần hỏi' }
       : { who: 'chief-accountant', running: 'Viết câu trả lời, kiểm từng con số', done: 'Viết câu trả lời, số liệu có nguồn' }
   }
-  const task = step.tool_id ? TOOL_LABEL[step.tool_id] ?? 'tra dữ liệu' : 'nhận việc'
+  const tool = step.tool_id
+  const task = tool ? (Object.hasOwn(TOOL_LABEL, tool) ? TOOL_LABEL[tool] : 'tra cứu dữ liệu') : 'nhận việc'
   const name = BOTS[step.bot_id].name
   return { who: step.bot_id, running: `${name} đang ${task}…`, done: `${name} ${task}` }
 }

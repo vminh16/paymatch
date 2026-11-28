@@ -21,7 +21,8 @@ export async function streamSse(path: string, onEvent: (e: SseEvent) => void, si
           const e = parseFrame(buf.slice(0, cut))
           buf = buf.slice(cut + 2)
           if (e) {
-            lastId = e.id ?? lastId
+            // A resync frame says the previous cursor expired. Reconnect without it.
+            lastId = e.event === 'resync' ? null : e.id ?? lastId
             onEvent(e)
           }
         }

@@ -1,46 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { expectLiveInvestigation, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
 
 const card = (page: import('@playwright/test').Page) => page.getByRole('article', { name: 'Hóa đơn trong cuộc trò chuyện' })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 4.
-test.fixme('upload sample XML (Cà phê Đất Đỏ): live investigation timeline, green, auto-paid by mandate', async ({ page }) => {
+test('upload POS sample XML: live investigation and final colour', async ({ page }) => {
+  test.skip(!process.env.E2E_LIVE_AGENT, 'needs the live agent (set E2E_LIVE_AGENT=1)')
+  test.setTimeout(600_000)
   const err = watchErrors(page)
   await signIn(page)
-  await page.getByRole('button', { name: 'Tải hóa đơn XML' }).click()
-  await expect(page.getByRole('dialog', { name: 'Tải hóa đơn' })).toContainText('HD_CaPheDatDo_0002231.xml')
-  await shot(page, '10-upload-menu')
-  await page.getByRole('button', { name: /HD_CaPheDatDo_0002231\.xml/ }).click()
-
-  // New thread titled after the file; the invoice card runs the investigation. Bots take turns about 1.1 s apart.
-  await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
-  await expect(page.getByText('Hóa đơn tải lên: HD_CaPheDatDo_0002231.xml').first()).toBeVisible()
-  await expect(card(page)).toContainText('Đang điều tra')
-  await expect(card(page)).toContainText('Kế toán trưởng giao việc cho 5 bot')
-  // Per-bot rows are transient (1.1 s each); their timing is asserted in baseline-10-effects, not here.
-  await shot(page, '10-upload-investigating')
-
-  // Verdict: green, then auto-pay by mandate: paying, then paid after the rail delay.
-  await expect(card(page).getByText('Xanh', { exact: true })).toBeVisible({ timeout: 10000 })
-  await expect(card(page)).toContainText('Đang chi')
-  await shot(page, '10-upload-green-paying')
-  await expect(card(page)).toContainText('Đã chi 28.620.000đ', { timeout: 10000 })
-  await expect(card(page)).toContainText('Số dư sau153.380.000đ')
-  await expect(page.getByRole('region', { name: 'Biên nhận chi tiền' })).toBeVisible()
-  await shot(page, '10-upload-paid')
-
-  // The thread is listed in the chat panel under its own title.
-  const chats = await railPanel(page, 'Trò chuyện')
-  await expect(chats).toContainText('Hóa đơn tải lên: HD_CaPheDatDo_0002231.xml')
-
-  // Invoice list gets the new invoice on top, paid.
-  const list = await railPanel(page, 'Hóa đơn')
-  await expect(list.getByRole('button').filter({ hasText: 'Cà phê Đất Đỏ' })).toContainText('0002231 · Đã chi')
+  await expectLiveInvestigation(page)
   err.expectNone()
 })
 
@@ -89,7 +62,7 @@ test('upload an unreadable file: inline error, no thread created', async ({ page
   await expect(page.getByText('Hóa đơn tải lên: junk.xml')).toHaveCount(0)
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 4.
+// restore when the trace reads the API (after wiring step 6)
 test.fixme('open the uploaded invoice in the right pane: trace lists ingest, bots, Gate and rail steps', async ({ page }) => {
   await signIn(page)
   await page.getByRole('button', { name: 'Tải hóa đơn XML' }).click()

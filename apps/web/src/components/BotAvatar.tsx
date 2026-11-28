@@ -159,11 +159,13 @@ const BLINK_MS = 130
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 const randomBetween = (min: number, max: number) => min + Math.random() * (max - min)
 
-type Props = { id: BotId; size?: number; className?: string; mood?: 'idle' | 'thinking'; animated?: boolean }
+type Props = { id: string; size?: number; className?: string; mood?: 'idle' | 'thinking'; animated?: boolean }
 
 export function BotAvatar({ id, size = 40, className, mood = 'idle', animated = size >= 24 }: Props) {
-  const face = FACES[id]
-  const { color, accent } = BOTS[id]
+  const known = Object.hasOwn(BOTS, id)
+  const avatarId = known ? id as BotId : 'chief-accountant'
+  const face = FACES[avatarId]
+  const { color, accent, name } = BOTS[avatarId]
   const svgRef = useRef<SVGSVGElement>(null)
   const gazeRef = useRef<SVGGElement>(null)
   const lidRef = useRef<SVGGElement>(null)
@@ -209,7 +211,7 @@ export function BotAvatar({ id, size = 40, className, mood = 'idle', animated = 
     <svg
       ref={svgRef}
       role="img"
-      aria-label={BOTS[id].name}
+      aria-label={known ? name : id}
       width={size}
       height={size}
       viewBox="0 0 48 48"

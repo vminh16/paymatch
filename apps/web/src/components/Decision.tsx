@@ -1,13 +1,16 @@
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
+import type { ApiJob } from '../api/jobs'
+import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
 import { BOTS } from '../bots'
 import { reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
 import { dayLabel, shortTime, vnd } from '../lib/format'
+import { readSession } from '../lib/session'
 import * as core from '../sandbox/core'
-import type { Invoice, Verification } from '../sandbox/model'
+import type { Invoice, JobEvent, Verification } from '../sandbox/model'
 import { unlockOf, UNLOCK_TEXT } from '../sandbox/reasons'
 import { useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
@@ -50,11 +53,17 @@ const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
 export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: (bot: BotId) => void }) {
   const s = useSandbox()
   const inv = s.invoices.find((i) => i.invoice_id === invoiceId)
-  if (!inv) return null
+  const canReadJobs = readSession()?.user.role !== 'store_manager'
+  const { invoice } = useInvoiceView(!inv && canReadJobs ? invoiceId : null)
+  if (!inv) {
+    return invoice?.status === 'new' || invoice?.status === 'investigating'
+      ? <RealInvestigation invoiceId={invoiceId} />
+      : null
+  }
   switch (inv.status) {
     case 'new':
     case 'investigating':
-      return <InvestigationLive invoice={inv} />
+      return <SandboxInvestigation invoice={inv} />
     case 'pending_approval':
       return <PendingDecision invoice={inv} />
     case 'blocked':
@@ -76,26 +85,43 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
 }
 
 // ---------- intelligence loop: live investigation ----------
-export function InvestigationLive({ invoice }: { invoice: Invoice }) {
+function SandboxInvestigation({ invoice }: { invoice: Invoice }) {
   useSandbox()
   const job = core.latestJobOf(invoice.invoice_id)
   if (!job) return null
   const events = core.visibleEvents(job.job_id)
   const bots = [...new Set(job.events.filter((e) => e.bot_id && e.bot_id !== 'chief-accountant').map((e) => e.bot_id!))]
+  return <InvestigationLive bots={bots} events={events} />
+}
+
+function RealInvestigation({ invoiceId }: { invoiceId: string }) {
+  const jobId = useLatestJobId(invoiceId)
+  const { job, events } = useJobProgress(jobId)
+  const botStates = job?.bot_states ?? []
+  const bots = [...new Set([...botStates.map((b) => b.bot_id), ...events.map((e) => e.bot_id)])]
+    .filter((id): id is string => !!id && id !== 'chief-accountant')
+  return <InvestigationLive bots={bots} events={events} botStates={botStates} />
+}
+
+function InvestigationLive({ bots, events, botStates }: { bots: string[]; events: JobEvent[]; botStates?: ApiJob['bot_states'] }) {
   return (
     <div aria-live="polite" className="space-y-1">
-      <p className="mb-2 text-[13px] text-muted">Kế toán trưởng giao việc cho {bots.length} bot, mỗi bot chỉ đọc dữ liệu, không bot nào chi được tiền.</p>
+      <p className="mb-2 text-[13px] text-muted">{bots.length ? `Kế toán trưởng giao việc cho ${bots.length} bot, mỗi bot chỉ đọc dữ liệu, không bot nào chi được tiền.` : 'Kế toán trưởng đang nhận hóa đơn và chọn bot cần hỏi…'}</p>
       {bots.map((bot) => {
+        const name = Object.hasOwn(BOTS, bot) ? BOTS[bot as BotId].name : bot
         const mine = events.filter((e) => e.bot_id === bot)
-        const done = mine.find((e) => e.event === 'bot.finished')
+        const saved = botStates?.find((b) => b.bot_id === bot)
+        const terminal = saved?.state === 'done' || saved?.state === 'failed' || saved?.state === 'timeout'
+        const done = mine.find((e) => e.event === 'bot.finished') ?? (terminal ? { severity: saved.severity ?? 'yellow' } : undefined)
         const tool = mine.find((e) => e.event === 'bot.tool_called')?.tool_id
+        const toolLabel = tool && Object.hasOwn(TOOL_LABEL, tool) ? TOOL_LABEL[tool] : 'tra cứu dữ liệu'
         const state = done ? 'done' : mine.length ? 'running' : 'waiting'
         return (
           <div key={bot} className={cn('flex items-center gap-2.5 rounded-lg px-1 py-1 text-[13px] transition-opacity', state === 'waiting' && 'opacity-45')}>
             <BotAvatar id={bot} size={26} animated={state === 'running'} />
             <span className="min-w-0 flex-1">
-              <span className="font-medium">{BOTS[bot].name}</span>{' '}
-              <span className="text-muted">{state === 'waiting' ? 'chờ lượt' : tool ? TOOL_LABEL[tool] : 'nhận việc'}{state === 'running' && '…'}</span>
+              <span className="font-medium">{name}</span>{' '}
+              <span className="text-muted">{state === 'waiting' ? 'chờ lượt' : tool ? toolLabel : 'nhận việc'}{state === 'running' && '…'}</span>
             </span>
             {state === 'running' && <motion.span aria-hidden className="size-1.5 rounded-full bg-ink" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, repeat: Infinity }} />}
             {done && <span aria-label={done.severity === 'green' ? 'Không có vấn đề' : 'Có điểm cần xem'} className={cn('size-2.5 rounded-full', done.severity === 'red' ? 'bg-red' : done.severity === 'yellow' ? 'bg-[#e0a100]' : 'bg-green')} />}

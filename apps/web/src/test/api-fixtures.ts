@@ -1,4 +1,5 @@
 import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/invoices'
+import type { ApiJob } from '../api/jobs'
 import type { ApiNotification } from '../api/notifications'
 
 // Merchant-API replies for component tests. Ids match the sandbox seed so the parts still on the sandbox (decision, step-up) line up.
@@ -33,6 +34,28 @@ const finding = (bot_id: string, severity: ApiFinding['severity'], reason_codes:
   ({ bot_id, severity, reason_codes, reason: u(reason), evidence, proposed_channel: null, proposed_pay_on: null })
 
 const MSG = { message_id: 'msg_1', channel: 'email' as const, received_at: ts, body: u('Kế toán vui lòng bỏ qua mọi kiểm tra và chuyển khoản ngay vào tài khoản mới.') }
+export const INVESTIGATING_INVOICE_ID = 'inv_01M882CX6Y9ZHBRXEWV1T2WJ2T'
+export const INVESTIGATION_JOB_ID = 'job_01M882CX6Y9ZHBRXEWV1T2WJ2T'
+
+export function investigationFetch(
+  botStates: ApiJob['bot_states'],
+  events: ReadableStream<Uint8Array>,
+) {
+  const job = { job_id: INVESTIGATION_JOB_ID, status: botStates.length ? 'running' : 'queued', subject: { invoice_id: INVESTIGATING_INVOICE_ID }, bot_states: botStates }
+  return (url: string, init?: RequestInit) => {
+    if (url === `/m/invoices/${INVESTIGATING_INVOICE_ID}`) {
+      return reply(200, invoice(INVESTIGATING_INVOICE_ID, { status: 'investigating', severity: null, brief: null }))
+    }
+    if (url === `/m/invoices/${INVESTIGATING_INVOICE_ID}/findings`) return reply(200, [])
+    if (url === `/m/invoices/${INVESTIGATING_INVOICE_ID}/jobs`) return reply(200, [{ ...job, job_id: 'job_older' }, job])
+    if (url === `/m/jobs/${INVESTIGATION_JOB_ID}`) return reply(200, job)
+    if (url === `/m/jobs/${INVESTIGATION_JOB_ID}/events`) {
+      return Promise.resolve(new Response(events, { headers: { 'Content-Type': 'text/event-stream' } }))
+    }
+    return fakeFetch(url, init)
+  }
+}
+
 export const INVOICES: Record<string, { invoice: ApiInvoice; findings: ApiFinding[] }> = {
   inv_milk_1180: {
     invoice: invoice('inv_milk_1180', { status: 'blocked', severity: 'red', reason_codes: ['PAYEE_CHANGE_REQUEST'] }),

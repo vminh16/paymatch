@@ -111,6 +111,7 @@ export const Section = ({ title, children, action }: { title: string; children: 
 export const invoiceTitle = (i: InvoiceSummary) => `Hóa đơn ${i.symbol} · ${i.number}`
 
 const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
+  new: 'Đang điều tra',
   investigating: 'Đang điều tra',
   pending_approval: 'Cần bạn quyết định',
   blocked: 'Bị khóa: cách gỡ',

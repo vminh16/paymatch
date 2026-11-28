@@ -1,3 +1,5 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { expect, type Page } from '@playwright/test'
 
 // Shared helpers for the baseline specs. Screenshots go to the baseline output folder.
@@ -66,6 +68,59 @@ export async function openInvoice(page: Page, vendor: string, number: string) {
 }
 
 export const rightPane = (page: Page, title: string) => page.locator(`aside[aria-label="${title}"]:has(> header)`)
+
+type InvestigationActivity = { bots: string[]; finished: string[]; running: boolean }
+
+export async function expectLiveInvestigation(page: Page) {
+  const number = String(randomInt(10_000_000, 100_000_000))
+  const name = '1C26TSV_00005511.xml'
+  const xml = await readFile(new URL(`../src/demo/samples/${name}`, import.meta.url), 'utf8')
+  expect(xml).toContain('<SHDon>00005511</SHDon>')
+  const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
+  const upload = await page.request.post('/m/invoices:upload', {
+    headers: { Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() },
+    multipart: {
+      file: { name, mimeType: 'application/xml', buffer: Buffer.from(xml.replace('<SHDon>00005511</SHDon>', `<SHDon>${number}</SHDon>`)) },
+    },
+  })
+  expect(upload.status()).toBe(202)
+
+  // Record transient rows before the refreshed invoice replaces the investigation section.
+  const activity = await page.evaluateHandle(() => {
+    const bots = new Set<string>()
+    const finished = new Set<string>()
+    let running = false
+    const observer = new MutationObserver(() => {
+      const avatars = document.querySelectorAll('aside[aria-label="Hóa đơn"]:has(> header) [aria-live="polite"] svg[role="img"]')
+      for (const avatar of avatars) {
+        const name = avatar.getAttribute('aria-label')
+        const row = avatar.parentElement
+        if (!name || !row) continue
+        bots.add(name)
+        if (row.textContent?.endsWith('…')) running = true
+        if (row.querySelector('[aria-label="Không có vấn đề"], [aria-label="Có điểm cần xem"]')) finished.add(name)
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] })
+    return { observer, read: (): InvestigationActivity => ({ bots: [...bots], finished: [...finished], running }) }
+  })
+
+  const panel = await railPanel(page, 'Hóa đơn')
+  await panel.getByRole('button').filter({ hasText: number }).click()
+  const pane = rightPane(page, 'Hóa đơn')
+  await expect(pane.locator('[aria-live="polite"]')).toBeVisible()
+  await shot(page, '20-investigation-running')
+  const invoiceHeader = pane.locator(':scope > header + div > div').first()
+  await expect(invoiceHeader.getByText(/^(Xanh|Vàng|Đỏ)$/)).toBeVisible({ timeout: 600_000 })
+  const observed = await activity.evaluate(({ observer, read }) => {
+    observer.disconnect()
+    return read()
+  })
+  await activity.dispose()
+  expect(observed.bots.length).toBeGreaterThan(0)
+  expect(observed.running).toBe(true)
+  expect(observed.finished.sort()).toEqual(observed.bots.sort())
+}
 
 // Step-up form: the sandbox prints the OTP under the input ("Môi trường thử: mã là 123456").
 export async function stepUp(page: Page, scope = page.locator('body')) {
