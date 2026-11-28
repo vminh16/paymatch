@@ -42,6 +42,8 @@ Biến môi trường chỉ địa chỉ (một biến cho mỗi đích, không 
 | `SIM_URL` | `http://sim-world:8200/sim` | core-*, gate |
 | `DATABASE_URL` | `postgresql://…@postgres:5432/paymatch` | core-*, gate. **agent-worker và sim-world không có biến này** |
 
+Biến của `agent-worker` (khóa dịch vụ, chế độ LLM, khóa API theo bot) liệt kê ở `.env.example` gốc repo; quy ước khóa theo bot ở [agent-runtime.md §7](../03-agents/agent-runtime.md#7-llm-port).
+
 ## 2. Ai gọi ai
 
 ```
@@ -70,7 +72,7 @@ Gate **đọc thẳng** DB schema `core`, `control`, `risk` (chỉ-đọc) để
 | Kiểu đường dẫn | Tài nguyên số nhiều (`/invoices/{invoice_id}`). Hành động không phải CRUD dùng **custom method** `POST …/{id}:verb` (`:approve`, `:execute`). Không dùng `PUT`; sửa một phần dùng `PATCH` (JSON Merge Patch) |
 | ID | Chuỗi có tiền tố + ULID: `ten_`, `sto_`, `usr_`, `grt_` (tool grant), `itm_` (dòng hợp đồng), `wal_` (ví), `adj_` (yêu cầu điều chỉnh), `pvw_` (preview duyệt hàng loạt), `cnv_` (hội thoại), `cmg_` (tin nhắn hội thoại), `rpt_` (báo cáo), `hbk_` (hard block), `msg_`, `urd_` (chỉ số điện nước), `stf_`, `inv_`, `doc_`, `lin_`, `job_`, `fnd_`, `brf_`, `apv_`, `abt_`, `man_`, `ven_`, `vac_`, `vvf_`, `ctr_`, `po_`, `grn_`, `exp_`, `bot_` (bot tenant; bot hệ thống dùng id `kebab-case`), `skl_`, `tcl_`, `pi_`, `esc_`, `ind_`, `alr_`, `cas_`, `cac_`, `cxa_`, `ksw_`, `ksr_`, `ntf_`, `evt_`, `chl_` |
 | Tiền | `integer`, đơn vị **VND** (đồng), tên trường hậu tố `_vnd`. Không dùng số thực cho tiền |
-| Số lượng, đơn giá, tỷ lệ | **chuỗi thập phân** (`"12.500000"`), tối đa 6 chữ số thập phân như XML gốc (QĐ 1271) |
+| Số lượng, đơn giá, tỷ lệ | **chuỗi thập phân** (`"12.500000"`), tối đa 6 chữ số thập phân như XML gốc (QĐ 1233) |
 | Thời gian | RFC 3339 có múi giờ (`2026-11-26T09:15:00+07:00`). Ngày: `YYYY-MM-DD`, hiểu theo giờ Việt Nam |
 | Phân trang | `?limit=` (mặc định 50, tối đa 200) và `?cursor=`. Trả `{items: [...], next_cursor: string \| null}` |
 | Lọc | tham số query trùng tên trường; nhiều giá trị lặp tham số (`?status=blocked&status=pending_approval`) |
@@ -89,9 +91,9 @@ Gate **đọc thẳng** DB schema `core`, `control`, `risk` (chỉ-đọc) để
 | web-console → console-api | JWT nhân viên (SSO; demo: sim `/identity`), claim `staff_roles` | `Authorization: Bearer <staff_jwt>` |
 | CSKH tra bằng chứng | thêm mã ticket | `X-Ticket-Id` |
 | service → service | khóa service theo cặp (v1), mTLS (lộ trình) | `X-Service-Key` |
-| agent-worker → `/internal/tools/*`, `/internal/jobs/{id}/findings` | **capability token** của đúng một bot trong đúng một job | `Authorization: Bearer <capability_token>` |
+| agent-worker → `/internal/tools/*`, `/internal/jobs/{id}/findings`, `/internal/jobs/{id}/bot-answers` | **capability token** của điều phối hoặc đúng một bot trong đúng một attempt của job | `Authorization: Bearer <capability_token>` |
 
-`action_hash` tính theo RFC 8785 + sha256, công thức ở [schemas.md §4](schemas.md#4-duyệt-và-chi); một hàm duy nhất trong `paymatch_contracts` (và bản TypeScript sinh cùng test vector). Với duyệt chi, `payload_hash` phủ `intent_hash` và `verification`, nên một `auth_proof` không dùng lại được cho hóa đơn khác, số tiền khác hay lời khai xác minh khác.
+`action_hash` tính theo RFC 8785 + sha256, công thức ở [schemas.md §4](schemas.md#4-duyệt-và-chi); cài đặt chuẩn dùng chung trong `paymatch_hashing` (`packages/paymatch-hashing`, test vector `contracts/test-vectors/hashing.json`); client không tự băm, luôn lấy `action_hash` từ endpoint xem trước của core. Với duyệt chi, `payload_hash` phủ `intent_hash` và `verification`, nên một `auth_proof` không dùng lại được cho hóa đơn khác, số tiền khác hay lời khai xác minh khác.
 
 ## 5. Lỗi
 
@@ -112,7 +114,7 @@ Mọi lỗi trả `application/problem+json` (RFC 9457) có thêm `code` (enum �
 | 404 | `NOT_FOUND` | Không có, **hoặc thuộc tenant khác** (không tiết lộ tồn tại) |
 | 409 | `INVALID_STATE` | Hành động không hợp lệ ở trạng thái hiện tại (kèm `current_status`) |
 | 409 | `INTENT_HASH_MISMATCH` | Hóa đơn/payee/số tiền/kênh đã đổi sau lúc xem trước |
-| 409 | `DUPLICATE_INVOICE` | Upload trùng `(MST bán, ký hiệu, số)`; kèm `existing_invoice_id` |
+| 409 | `DUPLICATE_INVOICE` | Upload file khác (`sha256` khác) trùng khóa `(MST bán, ký hiệu, int(số))`; không lưu, kèm `existing_invoice_id` (upload đúng cùng `sha256` là no-op trả hóa đơn đã có; qua `email`/`bill_pay` lưu kèm `duplicate_of` + Finding đỏ) |
 | 409 | `IDEMPOTENCY_KEY_REUSED`, `LEASE_LOST`, `MAKER_CHECKER_VIOLATION` | |
 | 412 | `PRECONDITION_FAILED` | `If-Match` sai |
 | 422 | `GATE_DENIED` | Gate từ chối; kèm `gate_reasons[]` |
@@ -156,3 +158,16 @@ Mọi lỗi trả `application/problem+json` (RFC 9457) có thêm `code` (enum �
 | Dữ liệu gốc | `POST /m/vendors` (step-up) · `POST /m/vendors/{id}:change-phone` (step-up) · `POST /m/vendor-contracts` · `POST /m/vendor-contracts/{id}:activate` (step-up) |
 | F12 đổi TK NCC | `POST /m/vendors/{id}/account-changes` · `POST /m/vendor-verifications/{id}:record-callback` · `:approve` · `:reject` → `vendor_account.changed` → hóa đơn bị khóa vì `PAYEE_CHANGE_REQUEST` quay về `investigating` |
 | Demo | `POST /sim/scenario:reset` · `POST /sim/scenario/invoices:send` · `POST /sim/scenario/clock:advance` · `POST /m/demo:reset` (chỉ khi `DEMO_MODE=true`) |
+
+## 8. Chạy mock server cho frontend
+
+Frontend (`apps/merchant`) có thể chạy trực tiếp trên OpenAPI contract mà chưa cần backend:
+
+```bash
+make mock
+```
+
+Lệnh này chạy Prism (`npx @stoplight/prism-cli mock -p 8001 contracts/openapi/core-merchant.yaml`) trên cổng **8001** (prefix `/m`), trả về các `examples` lấy từ bộ dữ liệu demo `services/sim-world/data/demo/` (hàng chờ duyệt, hóa đơn xanh cà phê, hóa đơn vàng cốc nhựa shrinkflation, hóa đơn đỏ si-rô NCC mới…).
+
+- Chọn example cụ thể bằng header Prism: `Prefer: example=<tên_example>` (ví dụ `Prefer: example=yellow_cups_shrinkflation` hoặc `Prefer: example=red_syrup_new_vendor_fraud` trên `GET /m/invoices/{invoice_id}`), hoặc chọn mã lỗi bằng `Prefer: code=409`.
+- **Giới hạn SSE:** hai endpoint `GET /m/jobs/{job_id}/events` và `GET /m/events` được khai báo đầy đủ tên sự kiện và cấu trúc `data` trong `core-merchant.yaml`, nhưng Prism không hỗ trợ giữ kết nối stream `text/event-stream` (chỉ trả một response mẫu tĩnh rồi đóng). Trong lúc phát triển trên mock, frontend nên tạm fallback sang **polling** (`GET /m/jobs/{job_id}` cho tiến trình điều tra, `GET /m/approval-queue` / `GET /m/invoices` / `GET /m/notifications` cho hàng chờ) hoặc dùng một bộ phát sự kiện cục bộ (mock `EventSource`/MSW) bật theo biến môi trường phía client, sau đó nối lại `@microsoft/fetch-event-source` khi chạy cùng `merchant-api` thật.

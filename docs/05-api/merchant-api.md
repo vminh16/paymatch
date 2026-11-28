@@ -2,7 +2,7 @@
 
 Trạng thái: **v0.2 (26/11/2026)**, đã sửa theo review. File OpenAPI: `contracts/openapi/core-merchant.yaml`.
 
-Mọi endpoint cần `Authorization: Bearer <session_jwt>` (trừ `POST /m/auth/session`). Tenant lấy từ token, **không bao giờ** từ đường dẫn hay body. Cột **Vai**: O = owner, A = accountant, S = store_manager. S chỉ thấy hóa đơn, PO, phiếu nhập, sự kiện có `store_id` thuộc quán được gán; hóa đơn chưa gắn quán (`store_id = null`) S không thấy. **Step-up** = body phải có `auth_proof` hợp lệ cho đúng `action_hash` (cách tính ở [schemas.md §4](schemas.md#4-duyệt-và-chi)).
+Mọi endpoint nghiệp vụ cần `Authorization: Bearer <session_jwt>` (trừ `POST /m/auth/session`, cùng hai probe không xác thực `GET /m/healthz`, `GET /m/readyz`). Tenant lấy từ token, **không bao giờ** từ đường dẫn hay body. Cột **Vai**: O = owner, A = accountant, S = store_manager. S chỉ thấy hóa đơn, PO, phiếu nhập, sự kiện có `store_id` thuộc quán được gán; hóa đơn chưa gắn quán (`store_id = null`) S không thấy. **Step-up** = body phải có `auth_proof` hợp lệ cho đúng `action_hash` (cách tính ở [schemas.md §4](schemas.md#4-duyệt-và-chi)).
 
 ## 1. Phiên và xác thực mạnh
 
@@ -12,7 +12,7 @@ Mọi endpoint cần `Authorization: Bearer <session_jwt>` (trừ `POST /m/auth/
 | GET | `/m/me` | O A S | `User` + `tenant {tenant_id, name}` + `permissions[]` |
 
 Luồng step-up (một lần cho mỗi hành động nhạy cảm):
-1. Client lấy `action_hash` từ endpoint xem trước tương ứng (approval-preview, batch preview, escrow-preview), hoặc tự tính bằng hàm dùng chung cho mandate, bot, NCC.
+1. Client lấy `action_hash` từ endpoint xem trước tương ứng (approval-preview, batch preview, escrow-preview); **client không tự cài JCS/SHA-256**. Duyệt có xác minh gọi lại: `POST /m/invoices/{id}/approval-preview {verification}`. Mandate, bot, NCC: endpoint xem trước trả `action_hash` sẽ chốt khi các endpoint đó vào `contracts/`.
 2. Client gọi bên định danh `POST /sim/identity/step-up-challenges {momo_token, action_hash}` rồi `:verify {otp}` → `auth_proof`. Ngoài đời đây là SDK sinh trắc/OTP của MoMo; core không giữ OTP.
 3. Client gửi `auth_proof` trong body. Core kiểm chữ ký, `sub` = người dùng, `action_hash` = hash core tự tính lại, `amr` có yếu tố mạnh, `jti` chưa dùng, còn hạn.
 
@@ -26,11 +26,13 @@ Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 | 🟡 | `pending_approval` | `pending_approval` | `pending_approval` |
 | 🔴 | `blocked` | `blocked` | `blocked` |
 
-`review_only` = PayMatch chỉ đối soát, không phát lệnh chi: `:approve`, `:schedule`, `:pay-now`, duyệt hàng loạt trả `409 INVALID_STATE code=MANDATE_REVIEW_ONLY`; chủ chuỗi tự trả bên ngoài và `:reject`/để nguyên.
+**Hóa đơn tổng ≤ 0** (điều chỉnh giảm `TCHDon 2`, chiết khấu `TCHDon 5`, hóa đơn 0 đ): vẫn điều tra như thường (màu và mã lý do giữ nguyên để lộ hóa đơn giả), nhưng ở `:complete` core đặt `no_payment_due` thay cho 🟢/🟡 ở bảng trên; 🔴 vẫn `blocked`. `no_payment_due` không vào hàng chờ duyệt và `allowed_actions` không có `approve`/`schedule`/`pay_now`/`create_escrow`; Gate DENY `NON_POSITIVE_AMOUNT` là lưới an toàn. v1 **không tự trừ** số điều chỉnh vào hóa đơn khác: UI báo chủ chuỗi tự xử lý ([ux-flows.md](../06-ui/ux-flows.md)); hóa đơn gốc lấy từ `related_invoice`.
+
+`review_only` = PayMatch chỉ đối soát, không phát lệnh chi: `:approve`, `:schedule`, `:pay-now`, duyệt hàng loạt trả `409 INVALID_STATE` (kèm `current_status` và `errors: [{field: "mandate", code: "MANDATE_REVIEW_ONLY"}]`); chủ chuỗi tự trả bên ngoài và `:reject`/để nguyên.
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
-| POST | `/m/invoices:upload` | O A | multipart `file` (XML, PDF, ảnh), `message_text?` → `202 {invoice_id, job_id, status, duplicate_of}`. Ingest tạo hóa đơn (`investigating`) và job (`queued`) trong cùng transaction. Trùng `(MST bán, ký hiệu, số)` → **vẫn lưu**, `duplicate_of` có giá trị, ingest thêm Finding đỏ `DUPLICATE_INVOICE` (giữ tín hiệu gian lận). XML không parse được → `422 XML_UNPARSEABLE`, không lưu. PDF/ảnh → lưu, gắn `NON_XML_SOURCE`, số tiền null cho tới khi nhập tay |
+| POST | `/m/invoices:upload` | O A | multipart `file` (XML, PDF, ảnh), `message_text?` → `202 {invoice_id, job_id, status}`. Trước khi tạo mới, ingest kiểm **idempotency theo `(tenant_id, sha256)`**: nếu đúng cùng file đã nạp rồi → no-op, trả lại hóa đơn đã có (không tạo trùng, không gắn `DUPLICATE_INVOICE`). Nếu **file khác (`sha256` khác)** trùng khóa `(MST bán, ký hiệu, int(số))` → trả **`409 DUPLICATE_INVOICE`** kèm `existing_invoice_id`, **không lưu** (riêng kênh `email`/`bill_pay` mới lưu kèm `duplicate_of` và Finding đỏ `DUPLICATE_INVOICE` để giữ tín hiệu gian lận). XML không parse được → `422 XML_UNPARSEABLE`, không lưu. PDF/ảnh → lưu, gắn `NON_XML_SOURCE`, số tiền null cho tới khi nhập tay. Ngược lại ingest tạo hóa đơn (`investigating`) và job (`queued`) trong cùng transaction |
 | PATCH | `/m/invoices/{invoice_id}/manual-fields` | O A, `If-Match` | `{seller_tax_id, symbol, number, issued_on, total_vnd, vat_total_vnd, lines?}` → `Invoice`. Chỉ cho hóa đơn có `NON_XML_SOURCE`; ghi `manual_fields.entered_by`; tạo job mới (approval cũ nếu có → `superseded`) |
 | GET | `/m/invoices` | O A S | lọc `status`, `severity`, `vendor_id`, `store_id`, `reason_code`, `invoice_type`, `issued_from`, `issued_to`, `q` (ký hiệu/số) → trang `InvoiceSummary` |
 | GET | `/m/invoices/{invoice_id}` | O A S | `Invoice` (có `ETag`) |
@@ -38,6 +40,7 @@ Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 | GET | `/m/invoices/{invoice_id}/findings` | O A | `[Finding]` của job hoàn tất mới nhất; `?job_id=` cho job cũ |
 | GET | `/m/invoices/{invoice_id}/jobs` | O A | `[Job]` (mỗi lần điều tra lại là một job) |
 | GET | `/m/invoices/{invoice_id}/approval-preview` | O | `ApprovalPreview` (kèm `job_id` của lần điều tra đang xem). Core gọi `POST /gate/evaluate`. Gate không trả lời → `503 UPSTREAM_UNAVAILABLE`, UI khóa nút Duyệt |
+| POST | `/m/invoices/{invoice_id}/approval-preview` | O | `{verification: Verification \| null}` → `ApprovalPreview` với `action_hash` phủ `verification` (dùng sau khi gọi lại xác minh). Không tác dụng phụ |
 | POST | `/m/invoices/{invoice_id}:approve` | O, step-up | `{intent_hash, job_id, auth_proof, verification?}` → `200 {approval: Approval, invoice: InvoiceSummary}`. Chỉ khi `pending_approval`, hoặc `escrow_held` (hóa đơn 🔴 đã gỡ bằng cọc; chỉ kênh `escrow`). `job_id` khác job hoàn tất mới nhất → `409 INTENT_HASH_MISMATCH` (đã có kết quả điều tra mới). Hóa đơn gắn PO có escrow `held` → approval có `channel = escrow`, core-worker giải ngân khi đủ phiếu nhập. Lỗi khác: `409 INVALID_STATE`; `422 GATE_DENIED`; `403 STEP_UP_REQUIRED`; thiếu `verification` khi bắt buộc hoặc `result ≠ confirmed` → `400 VALIDATION_FAILED` field `verification`. Muốn trả ngay thì gọi `:pay-now` sau khi duyệt |
 | POST | `/m/invoices/{invoice_id}:reject` | O | `{reason_code: PRICE_ABOVE_CONTRACT \| PACK_SIZE_CHANGED \| QUANTITY_ABOVE_NORM \| NO_GOODS_RECEIPT \| DUPLICATE_INVOICE \| OTHER, note?}` → `{invoice: InvoiceSummary, adjustment_request: AdjustmentRequest \| null}`. Từ `pending_approval`, `blocked`, `approved`, `scheduled` (hai trạng thái sau: hủy intent `authorized` trước) |
 | GET | `/m/invoices/{invoice_id}/adjustment-request` | O A | `AdjustmentRequest`. Nội dung do **code** điền mẫu từ con số tool tính, không do LLM viết. Chủ chuỗi tự gửi (D3) |
@@ -53,7 +56,7 @@ Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 | Method | Path | Vai | Kết quả |
 |---|---|---|---|
 | GET | `/m/jobs/{job_id}` | O A | `Job` |
-| GET | `/m/jobs/{job_id}/events` | O A | **SSE**. Sự kiện: `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `job.completed`. Hỗ trợ `Last-Event-ID`. Đóng luồng sau `job.completed`. Chi tiết ở [events.md §3](events.md#3-sse) |
+| GET | `/m/jobs/{job_id}/events` | O A | **SSE**. Sự kiện: `supervisor.step`, `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `answer.delta` (chỉ hỏi đáp), `job.completed`. Hỗ trợ `Last-Event-ID`. Đóng luồng sau `job.completed`. Chi tiết ở [events.md §3](events.md#3-sse) |
 | GET | `/m/events` | O A S | **SSE** mức tenant: `invoice.status_changed`, `notification.created`, `payment.updated`. Cho hàng chờ tự cập nhật |
 
 ## 3a. Hỏi đáp với trợ lý (v1)
@@ -78,7 +81,7 @@ Câu hỏi người dùng là `trusted` (người trong tenant viết) nhưng c�
 |---|---|---|---|
 | GET | `/m/approval-queue` | O A | `?group_by=vendor \| reason_code` → `{groups: [{key, label, count, total_vnd, bulk_approvable_count, invoices: [InvoiceSummary]}]}`. Chỉ gồm `pending_approval` và `blocked`. `label` là tên NCC từ registry hoặc tên mã lý do, không lấy chữ từ hóa đơn |
 | POST | `/m/approval-batches:preview` | O | `{invoice_ids: [..] }` (≤ 200) → `201 ApprovalBatchPreview` (lưu 5 phút, có `preview_id`, `mandate_version`). Đủ điều kiện = 🟢 ở `ask_first`, hoặc 🟡 mà mọi mã lý do nằm trong `mandate.bulk_approvable` và dưới ngưỡng tiền. 🔴 và hóa đơn cần xác minh luôn bị loại |
-| POST | `/m/approval-batches` | O, step-up | `{preview_id, auth_proof}` → `201 ApprovalBatch`. Danh sách duyệt = các mục `eligible` đã lưu trong preview; `action_hash` phủ `preview_id` + danh sách đó. Lúc ghi, core **kiểm lại** từng hóa đơn (hash, trạng thái, mandate còn cùng version); mandate đã đổi → `409 INVALID_STATE code=MANDATE_CHANGED`, xin preview mới. Mỗi approval ghi `mandate_version`; Gate kiểm lại lần nữa. Hóa đơn nào đổi hash từ lúc preview bị `excluded`, các hóa đơn còn lại vẫn duyệt |
+| POST | `/m/approval-batches` | O, step-up | `{preview_id, auth_proof}` → `201 ApprovalBatch`. Danh sách duyệt = các mục `eligible` đã lưu trong preview; `action_hash` phủ `preview_id` + danh sách đó. Lúc ghi, core **kiểm lại** từng hóa đơn (hash, trạng thái, mandate còn cùng version); mandate đã đổi → `409 INVALID_STATE` (`errors: [{field: "mandate", code: "MANDATE_CHANGED"}]`), xin preview mới. Mỗi approval ghi `mandate_version`; Gate kiểm lại lần nữa. Hóa đơn nào đổi hash từ lúc preview bị `excluded`, các hóa đơn còn lại vẫn duyệt |
 | GET | `/m/approval-batches/{batch_id}` | O A | `ApprovalBatch` |
 | GET | `/m/summaries/daily` | O A | `?date=` → `{date, auto_paid: {count, total_vnd}, bulk_approved, single_approved, pending: {count, total_vnd}, blocked_count, failed_payments: [InvoiceSummary]}` |
 
@@ -101,7 +104,7 @@ Câu hỏi người dùng là `trusted` (người trong tenant viết) nhưng c�
 | POST | `/m/vendors` | O, step-up | `{name, tax_id, phone_on_file, auth_proof}` → `201 Vendor` (chưa có TK). Tên/MST do bot `tax` đối chiếu khi điều tra hóa đơn đầu tiên. A soạn sẵn được ở UI nhưng chỉ O ghi |
 | POST | `/m/vendors/{vendor_id}:change-phone` | O, step-up | `{phone_on_file, source_note, auth_proof}` → `Vendor`. SĐT lưu sẵn là mốc tin cậy của gọi lại xác minh nên chỉ đổi bằng xác thực mạnh; không bao giờ lấy từ hóa đơn/tin nhắn |
 | GET | `/m/vendors/{vendor_id}` | O A | `Vendor` + `accounts: [VendorAccount]` + `contracts: [VendorContract]` |
-| POST | `/m/vendors/{vendor_id}/account-changes` | O A | `{target_status: verified \| escrow_only, proposed_account: {bank_code, account_number, account_name}, origin}` → `201 VendorVerification (pending)`. Core kiểm `account_name` khớp tên tổ chức NCC; TK cá nhân → `422 VALIDATION_FAILED code=PERSONAL_ACCOUNT_NOT_ALLOWED` |
+| POST | `/m/vendors/{vendor_id}/account-changes` | O A | `{target_status: verified \| escrow_only, proposed_account: {bank_code, account_number, account_name}, origin}` → `201 VendorVerification (pending)`. Core kiểm `account_name` khớp tên tổ chức NCC; TK cá nhân → `422 VALIDATION_FAILED` (`errors: [{field: "proposed_account", code: "PERSONAL_ACCOUNT_NOT_ALLOWED"}]`) |
 | GET | `/m/vendor-verifications` | O A | lọc `status`, `vendor_id` |
 | GET | `/m/vendor-verifications/{verification_id}` | O A | `VendorVerification` |
 | POST | `/m/vendor-verifications/{verification_id}:record-callback` | O A | `{result: confirmed \| not_reachable \| denied_by_vendor, note?}` → `VendorVerification`. Số đã gọi luôn là `phone_on_file`; client không gửi số. Bắt buộc với `target_status = verified` |
@@ -169,4 +172,4 @@ Giải ngân: khi NCC gửi hóa đơn giao hàng cho PO, hóa đơn đó đư�
 
 | Method | Path | Điều kiện | Tác dụng |
 |---|---|---|---|
-| POST | `/m/demo:reset` | `DEMO_MODE=true`, vai O | Xóa dữ liệu tenant demo, nạp lại seed, gọi `POST /sim/scenario:reset`. Ngoài demo endpoint này **không được mount** |
+| POST | `/m/demo:reset` | `DEMO_MODE=true`, vai O | `{}` (tùy chọn) → `200 {reset_at: Timestamp, counts: object}` (đồng bộ với `/sim/scenario:reset`). Xóa dữ liệu tenant demo, nạp lại seed, gọi `POST /sim/scenario:reset`. Ngoài demo endpoint này **không được mount** (trả `404`) |

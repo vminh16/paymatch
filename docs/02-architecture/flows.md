@@ -8,6 +8,7 @@ Trạng thái: **Đã chốt (v0.3, 26/11/2026)**. Bám [problem-definition.md](
 new ──► investigating ──► auto_pay_eligible ──────────────┐
                       ├──► pending_approval ──► approved ─┼──► scheduled ──► paying ──► paid
                       └──► blocked (🔴) ──(gỡ nguyên nhân)─┘                       └──► payment_failed ──► pending_approval
+investigating ──(tổng ≤ 0 và 🟢/🟡: HĐ điều chỉnh giảm / chiết khấu / 0 đ)──► no_payment_due   (không chi; 🔴 vẫn blocked)
 pending_approval | blocked ──► rejected
 approved | scheduled | auto_pay_eligible ──(cảnh báo chéo mới, D8)──► pending_approval (approval cũ bị thay)
 approved | scheduled | pending_approval | blocked | payment_failed ──(điều tra lại)──► investigating
@@ -53,6 +54,7 @@ Như F1, ở bước 🟢 core kiểm mandate (chế độ tự chi, NCC trong d
 ```
 Cửa hàng A: Finding 🔴 PERSONAL_ACCOUNT + HIDDEN_INSTRUCTION
   → outbox indicator.flagged {account_hash, tax_id, phone, reason_codes}
+     (phone: phone_on_file của registry VÀ NBan/SDThoai trên XML; số trên XML chỉ được băm làm indicator, không bao giờ là số gọi lại)
 core-worker (risk): tạo alert vào hàng chờ console
 chuyên viên MoMo xác nhận → cross_alert.published (1 người)
 core-worker:

@@ -2,7 +2,7 @@
 
 Trạng thái: **v0.3 (26/11/2026)**: agent điều phối ReAct theo loại việc; đã sửa theo review. File OpenAPI: `contracts/openapi/core-internal.yaml`. Chỉ mạng service. Không dùng header `Idempotency-Key`; khóa nghiệp vụ là `(job_id, attempt, bot_id)`.
 
-Hai loại xác thực, **không bao giờ trộn**:
+Hai loại xác thực cho endpoint nghiệp vụ, **không bao giờ trộn** (riêng probe sống/sẵn sàng `GET /internal/healthz` và `GET /internal/readyz` không yêu cầu xác thực, `security: []`):
 
 | Nhóm | Header | Ai |
 |---|---|---|
@@ -33,24 +33,24 @@ agent-worker                                    internal-api (core)
 
 | Method | Path | Body → Kết quả |
 |---|---|---|
-| POST | `/internal/jobs:claim` | `{worker_id, task_types?: [..]}` → `200 {job_id, task_type, tenant_id, attempt, lease_expires_at, subject: {invoice_id} \| {conversation_id, message_id} \| {report_kind, period}}` hoặc `204`. `SKIP LOCKED`; `question` ưu tiên trước; giới hạn đồng thời theo tenant |
-| POST | `/internal/jobs/{job_id}/session` | `{worker_id, attempt}` → `{budget: {seconds, max_steps}, supervisor: {capability_token, token_exp, tools: [ToolDefinition]}, bots: [{bot_id, bot_version, description, manifest, skills, prefetch, capability_token, token_exp}], required_bot_ids: [..], skipped: [{bot_id, reason: KILL_SWITCH \| DISABLED}], context}`. `bots` = bot active của tenant có `task_types` chứa loại việc này (điều tra: thêm lọc trigger theo loại hóa đơn), trừ kill switch. `context`: điều tra → `{invoice_id, invoice_type}` (không có chữ untrusted); hỏi đáp → `{messages: [{role, text_trusted}]}` (câu hỏi của người dùng, các câu trả lời trước), `user: {role, store_ids}`. Gọi lại trong cùng attempt → cùng nội dung, token mới |
+| POST | `/internal/jobs:claim` | `{worker_id, task_types?: [..]}` → `200 {job_id, task_type, tenant_id, attempt, lease_expires_at, subject: {invoice_id} \| {conversation_id, message_id} \| {report_id}}` hoặc `204`. `SKIP LOCKED`; `question` ưu tiên trước; giới hạn đồng thời theo tenant |
+| POST | `/internal/jobs/{job_id}/session` | `{worker_id, attempt}` → `{budget: {seconds, max_steps}, supervisor: {capability_token, token_exp, tools: [ToolDefinition]}, bots: [{bot_id, bot_version, description, manifest, skills, prefetch, capability_token, token_exp}], required_bot_ids: [..], skipped: [{bot_id, reason: KILL_SWITCH \| DISABLED}], context}`. `bots` = bot active của tenant có `task_types` chứa loại việc này (điều tra: thêm lọc trigger theo loại hóa đơn), trừ kill switch. `context`: điều tra → `{invoice_id, invoice_type}` (không có chữ untrusted); hỏi đáp → `{messages: [{role: "user", text_trusted} \| {role: "assistant", message_id, citations: [{tool_call_id, values}]}], user: {role, store_ids}}` (tin `user` là câu hỏi của người dùng; tin `assistant` chỉ mang cấu trúc `{message_id, citations}`, không bao giờ mang chữ tự do của câu trả lời trước để giữ ranh giới tin cậy điều phối); báo cáo → `{report_id, kind, from, to, user: {role, store_ids}}`. Gọi lại trong cùng attempt → cùng nội dung, token mới |
 | POST | `/internal/jobs/{job_id}/heartbeat` | `{worker_id, attempt}` → `{lease_expires_at, tokens: [{holder: supervisor \| <bot_id>, capability_token, token_exp}]}` |
-| POST | `/internal/jobs/{job_id}/progress` | `{worker_id, attempt, events: [{type: supervisor.step \| bot.started \| bot.tool_called \| bot.finished \| bot.failed \| answer.delta, bot_id?, tool_id?, text_delta?, at}]}` → `204`. `answer.delta` chỉ dùng cho hỏi đáp (luồng chữ của câu trả lời, hiển thị như untrusted) |
-| POST | `/internal/jobs/{job_id}/findings` | token bot (chỉ `investigate_invoice`); body `FindingSubmission` → `201 FindingForSupervisor {finding_id, bot_id, severity, reason_codes, evidence}` (đã áp mức sàn, **đã bỏ `reason`**). Kiểm: `bot_id` = `sub` của token; mọi `evidence[].tool_call_id` thuộc cùng job, attempt, bot; `ref_id` đúng mẫu và có trong output tool_call; đã gọi đủ `prefetch`; `reason` ≤ 1000 ký tự. Một bot được gọi nhiều lần trong job → Finding sau thay Finding trước (giữ lịch sử). Job đã xong → `409 INVALID_STATE` |
-| POST | `/internal/jobs/{job_id}/bot-answers` | token bot (`question`, `report`); body `{bot_id, facts: [{key, value: string \| number, tool_call_id}], reason_codes: [ReasonCode]}` → `201 BotAnswer` (core kiểm mỗi `value` có trong output của `tool_call_id`, gỡ fact không khớp) |
+| POST | `/internal/jobs/{job_id}/progress` | `{worker_id, attempt, events: [{type: supervisor.step \| bot.started \| bot.tool_called \| bot.finished \| bot.failed \| answer.delta, step?, bot_id?, tool_id?, severity?, reason_code?, text_delta?, at}]}` → `204`. `text_delta` chỉ được phép (và bắt buộc dạng chuỗi) khi `type = answer.delta` (chỉ dùng cho hỏi đáp, luồng chữ của câu trả lời hiển thị như untrusted); mọi `type` khác không được mang `text_delta` |
+| POST | `/internal/jobs/{job_id}/findings` | token bot (chỉ `investigate_invoice`); body `FindingSubmission` → `201 FindingForSupervisor {finding_id, bot_id, severity, reason_codes, evidence}` (đã áp mức sàn, **đã bỏ `reason`**). Kiểm: `bot_id` = `sub` của token; mọi `evidence[].tool_call_id` thuộc cùng job, attempt, bot; `ref_id` đúng mẫu và có trong output tool_call; đã gọi đủ `prefetch` (miễn cho Finding lỗi fail-closed: `reason_codes` chỉ gồm `BOT_TIMEOUT`/`BOT_INVALID_OUTPUT`, `evidence` rỗng; core luôn áp sàn vàng cho Finding này, để bot hết giờ trước khi kịp prefetch vẫn ghi nhận được thay vì làm job `:fail`); `reason` ≤ 1000 ký tự. Một bot được gọi nhiều lần trong job → Finding sau thay Finding trước (giữ lịch sử). Job đã xong → `409 INVALID_STATE` |
+| POST | `/internal/jobs/{job_id}/bot-answers` | token bot (`question`, `report`); body `{bot_id, facts: [{key: FactKey, value: string \| number, tool_call_id}], reason_codes: [ReasonCode]}` → `201 BotAnswer`. `facts[].key` bắt buộc thuộc danh mục `FactKey` do registry sở hữu (`schemas.md §3`); với `value` kiểu **số**, core kiểm xuất hiện trong output của `tool_call_id` cùng `(job_id, attempt, bot_id)`; với `value` kiểu **chuỗi**, core chỉ chấp nhận khi trường nguồn trong output của `tool_call_id` có `provenance = trusted` (từ chối/gỡ mọi chuỗi đến từ trường hoặc tool `untrusted`) |
 | POST | `/internal/jobs/{job_id}:complete` | `{worker_id, attempt, result}` → `200 {status, …}`. `result` theo loại việc: **điều tra** `{brief: {lines ≤ 5 × 200 ký tự, cited_evidence, model, prompt_hash}}` → core: thêm vàng `BOT_NOT_RUN` cho bot bắt buộc chưa có Finding, `BOT_DISABLED` cho bot bắt buộc trong `skipped`; chạy kiểm tra hệ thống (§4); gộp màu; ghi trạng thái hóa đơn bằng CAS từ `investigating` ([bảng](merchant-api.md#2-hóa-đơn)); trả `{final_severity, invoice_status}`. **Hỏi đáp / báo cáo** `{answer: {text, citations: [{tool_call_id, values: [string]}], tables?: [{columns, rows, tool_call_id}], proposed_actions: [ProposedAction]}}` → core kiểm trích dẫn (con số không có trong tool_call được trích → gỡ, gắn cờ `unverified`), kiểm `proposed_actions` là loại hợp lệ và thuộc tenant/quán của người hỏi; lưu thành tin nhắn trả lời |
 | POST | `/internal/jobs/{job_id}:fail` | `{worker_id, attempt, error_code, detail}` → `200 {will_retry}`. Tối đa 2 attempt; hết lượt: điều tra → hoàn tất như `:complete` không có brief (bot bắt buộc thiếu thành vàng); hỏi đáp → tin nhắn trả lời "chưa trả lời được" |
 | GET | `/internal/model-configs` | → `[ModelConfig]` |
 
-Token **điều phối** không bao giờ có tool trả chữ `untrusted` (`inbox`, `chat_messages`, `invoices` phần chữ); core từ chối cấp nếu cấu hình sai. Token **bot** chỉ có tool trong manifest của bot ∩ tool cho phép của loại việc.
+Token **điều phối** (`sub = "supervisor"`) bắt buộc `bot_version = null` và không bao giờ có tool trả chữ `untrusted` (`inbox`, `chat_messages`, `invoices`); core từ chối cấp nếu cấu hình sai. Token **bot** (`sub = "<bot_id>"`) bắt buộc `bot_version >= 1` và chỉ có tool trong manifest của bot ∩ tool cho phép của loại việc. Thời hạn tối đa của mọi capability token là **120 s** (`exp - iat <= 120`, gia hạn qua `/heartbeat`).
 
 ## 2. Tool
 
 | Method | Path | Body → Kết quả |
 |---|---|---|
-| GET | `/internal/tools` | token bot → `[ToolDefinition]` của tool trong token |
-| POST | `/internal/tools/{tool_id}:invoke` | token bot; `{input}` → `200 ToolResult`. Kiểm lại kill switch (tenant, bot, tool) ở **mỗi** lần gọi → `423 KILL_SWITCH_ACTIVE`. Input sai schema → `400`. Nguồn dữ liệu lỗi → `200` với `ToolResult.error` (bot ghi vàng) |
+| GET | `/internal/tools` | capability token (điều phối hoặc bot) → `[ToolDefinition]` của tool trong token |
+| POST | `/internal/tools/{tool_id}:invoke` | capability token (điều phối hoặc bot); `{input}` → `200 ToolResult`. Kiểm lại kill switch (tenant, bot, tool) ở **mỗi** lần gọi → `423 KILL_SWITCH_ACTIVE`. Input sai schema → `400`. Nguồn dữ liệu lỗi → `200` với `ToolResult.error` (bot ghi vàng) |
 
 Tool chỉ-đọc, chỉ dữ liệu của `tenant_id` trong token, và với dữ liệu gắn hóa đơn thì chỉ của `invoice_id` trong token hoặc NCC của nó. Mọi lần gọi ghi `tool_calls` (input, output, provenance, attempt).
 
@@ -69,9 +69,9 @@ Tool chỉ-đọc, chỉ dữ liệu của `tenant_id` trong token, và với d�
 | `vendor_registry` | `{}` (NCC của hóa đơn) | DB `core`: TK `verified`/`escrow_only`, SĐT lưu sẵn (che), **các lần xác minh đã duyệt** (để không báo lại yêu cầu đổi TK đã xử lý ở F12) | trusted |
 | `cross_alerts` | `{}` | DB `risk` (indicator của hóa đơn) | trusted |
 | `official_fraud_list` | `{}` | `GET /sim/simo/indicators:check` cho TK, SĐT, MST của hóa đơn | trusted |
-| `einvoice_portal` | `{}` | `GET /sim/einvoice/invoices` | trusted |
-| `tax_id_lookup` | `{tax_id}` | `GET /sim/tax/taxpayers/{tax_id}` | trusted |
-| `tax_risk_list` | `{tax_id}` | `GET /sim/tax/risk-list/{tax_id}` | trusted |
+| `einvoice_portal` | `{}` | `GET /sim/einvoice/invoices` (trả `found`, `invoice_status_code` `1..6` [`tthai`], `processing_status_code` `0..8` [`ttxly`], `illegal_flag` [`bhphap`], `tax_authority_code`, `total_vnd`, `related_invoice`) | trusted |
+| `tax_id_lookup` | `{tax_id}` | `GET /sim/tax/taxpayers/{tax_id}` (trả `status_code` ∈ `{"00","01","02","03","04","05","06","07","09","10"}` theo `TT 90/2026`, không có `"08"`; kèm `status_label`, `status_reason_code`) | trusted |
+| `tax_risk_list` | `{tax_id}` | `GET /sim/tax/risk-list/{tax_id}` (trả `listed`, `list_name`, `listed_on`) | trusted |
 | `utility_bills`, `utility_baseline` | `{store_id?, months ≤ 12}` | DB `core` (code tính trung vị, khoảng bình thường) | trusted |
 | `momo_revenue` | `{store_id, month}` | `GET /sim/revenue` | trusted |
 | `account_balance` | `{}` | `GET /sim/rails/wallets/{wallet_id}` | trusted |
@@ -103,6 +103,11 @@ Khi nhận Finding, core xem các tool_call **trusted** của bot đó trong att
 | `pack_qty_parsed` khác `pack_qty_contract`, hoặc không parse được | `PACK_SIZE_CHANGED` |
 | `three_way_match` báo vượt số lượng / thiếu phiếu nhập | `QUANTITY_ABOVE_NORM` / `NO_GOODS_RECEIPT` |
 | `utility_baseline` ngoài khoảng bình thường | `UTILITY_OUT_OF_RANGE` |
+| `tax_id_lookup.status_code` ∈ `{"01","03","05","06","07"}` | `MST_INACTIVE` |
+| `tax_risk_list.listed == true` hoặc `einvoice_portal.illegal_flag == true` | `TAX_RISK_LIST` |
+| `einvoice_portal.found == false`, hoặc `processing_status_code` ∈ `{2, 4}`, hoặc `invoice_status_code` ∈ `{4, 6}` | `INVOICE_NOT_FOUND_ON_PORTAL` |
+
+Ánh xạ đầy đủ 10 mã MST và mã cổng HĐĐT (`tthai` 1–6, `ttxly` 0–8) sang `ReasonCode` hiện có (và mục *"Đề xuất chưa áp dụng"*) xem [tools.md §4a](../03-agents/tools.md#4a-quy-ước-tra-cứu-thuế-tax_id_lookup-einvoice_portal-tax_risk_list).
 
 Bot không gọi tool nào mà báo `OK` thì vẫn bị chặn bởi luật `prefetch` (§1) và kiểm tra hệ thống (§4).
 
@@ -114,7 +119,7 @@ Core tự kiểm bằng **dữ liệu đã có trong DB**, không gọi ra ngoà
 |---|---|
 | indicator của hóa đơn khớp `risk.cross_alerts` đang `published` (bắt cả cảnh báo chéo phát hành trong lúc job chạy) | `CROSS_ALERT_HIT` (vàng, bắt buộc xác minh) |
 | indicator khớp `risk.hard_blocks` | `OFFICIAL_FRAUD_LIST` (đỏ) |
-| TK trên hóa đơn (`NBan/STKNHang`) có mà không trùng TK `verified` nào của NCC, và không có xác minh đã duyệt cho TK đó | `PAYEE_CHANGE_REQUEST` (đỏ) |
+| Bất kỳ TK người bán nào trích từ hóa đơn (`NBan/STKNHang`, `TTKhac` chứa STK người bán, hoặc `DLQRCode`) mà không trùng TK `verified` nào của NCC, và không có xác minh F12 đã duyệt cho TK đó | `PAYEE_CHANGE_REQUEST` (đỏ) |
 
 Tra SIMO và danh sách rủi ro thuế vẫn do bot `fraud-control` và `tax` làm qua tool (dữ liệu giả lập của sim-world).
 
@@ -122,6 +127,6 @@ Tra SIMO và danh sách rủi ro thuế vẫn do bot `fraud-control` và `tax` l
 
 | Method | Path | Body → Kết quả |
 |---|---|---|
-| POST | `/internal/webhooks/rails` | `{event_id, type: card.authorization_declined \| transfer.settled \| transfer.failed, occurred_at, data}` → `204`. Idempotent theo `event_id`. `card.authorization_declined {card_id, merchant_id, reason: wrong_merchant \| already_used \| over_amount}` → core phát `indicator.flagged` (F8). `transfer.*` chỉ để đối soát; trạng thái chi do Gate quyết |
+| POST | `/internal/webhooks/rails` | Payload phân biệt theo `type` (`oneOf` theo hằng `type`): `card.authorization_declined` mang `data: {card_id, merchant_id, reason: wrong_merchant \| already_used \| over_amount}` → core phát `indicator.flagged` (F8); `transfer.settled` / `transfer.failed` mang `data: {rail_txn_id, idempotency_key, status, failure_code}` (không có trường thẻ) → chỉ để đối soát, trạng thái chi do Gate quyết. Trả `204`, idempotent theo `event_id` |
 
 Hộp thư và hóa đơn điện nước **không dùng webhook**: core-worker hỏi định kỳ (2 s ở demo), như đọc IMAP thật.
