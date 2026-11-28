@@ -56,6 +56,10 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/notifications",
     "/m/notifications/{notification_id}:read",
     "/m/stores",
+    "/m/purchase-orders",
+    "/m/purchase-orders/{purchase_order_id}",
+    "/m/purchase-orders/{purchase_order_id}:cancel",
+    "/m/goods-receipts",
     "/m/vendors",
     "/m/vendors/{vendor_id}",
     "/m/vendors/{vendor_id}/account-changes",
@@ -1403,3 +1407,26 @@ def test_vendor_step_up_preview_contract_accepts_only_implemented_action_and_bod
         StepUpPreviewRequest.model_validate({**data, "action": "create_vendor"})
     with pytest.raises(ValidationError):
         StepUpPreviewRequest.model_validate({**data, "payload": {"callback_result": "confirmed"}})
+
+
+def test_operational_document_create_contracts():
+    from paymatch_contracts.merchant import CreateGoodsReceiptRequest, CreatePurchaseOrderRequest
+
+    store_id = "sto_" + "1" * 26
+    order = {
+        "vendor_id": "ven_" + "2" * 26,
+        "store_id": store_id,
+        "lines": [{"sku": "ICE", "quantity": "2.5"}],
+    }
+    assert CreatePurchaseOrderRequest.model_validate(order).model_dump() == order
+    with pytest.raises(ValidationError):
+        CreatePurchaseOrderRequest.model_validate({**order, "lines": [{"sku": "ICE", "quantity": "2.5", "unit_price": "1"}]})
+
+    receipt = {
+        "purchase_order_id": "po_" + "3" * 26,
+        "store_id": store_id,
+        "lines": [{"sku": "ICE", "quantity_received": "2.5"}],
+    }
+    assert CreateGoodsReceiptRequest.model_validate(receipt).model_dump() == receipt
+    with pytest.raises(ValidationError):
+        CreateGoodsReceiptRequest.model_validate({**receipt, "lines": []})

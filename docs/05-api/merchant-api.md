@@ -130,6 +130,12 @@ Câu hỏi người dùng là `trusted` (người trong tenant viết) nhưng c�
 | GET | `/m/expense-records` | O A | lọc `month=YYYY-MM` → trang + `{month_total_vnd}` để lập bảng kê |
 | GET | `/m/wallet` | O A | `{balance_vnd, as_of}` (core đọc `GET /sim/rails/wallets/{wallet_id}`) |
 
+Danh sách PO và phiếu nhập dùng `{items, next_cursor}`. Khi ghi, S chọn quán được gán (quán khác → `403 ROLE_NOT_ALLOWED`). Khi đọc chi tiết PO ngoài phạm vi → `404 NOT_FOUND`.
+
+Tạo PO gửi mỗi dòng `{sku, quantity}` với số lượng dương. Core lấy giá của mỗi SKU từ hợp đồng `active` còn hiệu lực tại ngày tạo theo giờ Việt Nam, ưu tiên `valid_from` mới nhất, rồi tính tổng gồm VAT và làm tròn đến đồng (`ROUND_HALF_UP`). Thiếu giá hợp đồng hoặc dòng không hợp lệ → `400 VALIDATION_FAILED`.
+
+Phiếu nhập ghi số lượng thực nhận dương theo `pack_spec` cho SKU có trong PO và phải cùng quán với PO. Xác nhận phiếu nhập chuyển PO từ `open` sang `received`. Chỉ hủy PO `open` chưa có phiếu nhập. Core lưu `reason` trong nhật ký thao tác `purchase_order.cancelled`.
+
 ## 8. Cọc tạm giữ (F7)
 
 | Method | Path | Vai | Body → Kết quả |

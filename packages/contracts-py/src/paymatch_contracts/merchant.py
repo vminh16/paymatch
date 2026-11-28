@@ -620,6 +620,117 @@ class PaymentIntentStatus(StrEnum):
     denied = 'denied'
 
 
+class CreatePurchaseOrderLine(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    sku: Annotated[str, Field(min_length=1)]
+    quantity: Annotated[
+        Decimal, Field(description='Số lượng dương theo đơn vị pack_spec.')
+    ]
+
+
+type VendorId = Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class CancelPurchaseOrderRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    reason: Annotated[str, Field(min_length=1)]
+
+
+type PurchaseOrderId = Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class GoodsReceiptLine(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    sku: Annotated[str, Field(min_length=1)]
+    quantity_received: Decimal
+
+
+type Lines = Annotated[list[GoodsReceiptLine], Field(min_length=1)]
+
+
+class PurchaseOrderLine(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    sku: Annotated[str, Field(min_length=1)]
+    quantity: Annotated[Decimal, Field(description='Số lượng theo đơn vị `pack_spec`.')]
+    unit_price: Annotated[
+        Decimal, Field(description='Giá hợp đồng một `pack_spec`, CHƯA VAT.')
+    ]
+
+
+type LinesModel = Annotated[list[PurchaseOrderLine], Field(min_length=1)]
+
+
+type TotalVnd = Annotated[
+    MoneyVnd,
+    Field(description='Tổng PO GỒM VAT (so được với `total_vnd` của hóa đơn).'),
+]
+
+
+class StatusModel(StrEnum):
+    open = 'open'
+    received = 'received'
+    closed = 'closed'
+    cancelled = 'cancelled'
+
+
+type CreatedBy = Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type CreatedAt = Timestamp
+
+
+class GoodsReceipt(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    goods_receipt_id: Annotated[str, Field(pattern='^grn_[0-9A-HJKMNP-TV-Z]{26}$')]
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+    store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+    lines: Annotated[list[GoodsReceiptLine], Field(min_length=1)]
+    confirmed_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    confirmed_at: Timestamp
+
+
+class PurchaseOrder(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+    lines: Annotated[list[PurchaseOrderLine], Field(min_length=1)]
+    total_vnd: Annotated[
+        MoneyVnd,
+        Field(description='Tổng PO GỒM VAT (so được với `total_vnd` của hóa đơn).'),
+    ]
+    status: StatusModel
+    created_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    created_at: Timestamp
+
+
+class GoodsReceiptPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[GoodsReceipt]
+    next_cursor: str | None
+
+
 class Vendor(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -879,6 +990,54 @@ type TenantSseEventData = Annotated[
         description='Cấu trúc payload `data` cho các sự kiện SSE trên `GET /m/events` (docs/05-api/events.md §3).'
     ),
 ]
+
+
+class CreatePurchaseOrderRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    vendor_id: VendorId
+    store_id: StoreId
+    lines: Annotated[list[CreatePurchaseOrderLine], Field(min_length=1)]
+
+
+class CreateGoodsReceiptRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: PurchaseOrderId
+    store_id: StoreId
+    lines: Annotated[
+        Lines, Field(description='Số lượng thực nhận dương theo đơn vị pack_spec.')
+    ]
+
+
+class PurchaseOrderDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: PurchaseOrderId
+    vendor_id: VendorId
+    store_id: StoreId
+    lines: LinesModel
+    total_vnd: TotalVnd
+    status: StatusModel
+    created_by: CreatedBy
+    created_at: CreatedAt
+    goods_receipts: list[GoodsReceipt]
+    invoices: list[InvoiceSummary]
+
+
+class PurchaseOrderPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[PurchaseOrder]
+    next_cursor: str | None
 
 
 class VendorPage(BaseModel):

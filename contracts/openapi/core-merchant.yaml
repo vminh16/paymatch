@@ -9,7 +9,7 @@ info:
     (phiên đăng nhập, danh sách/chi tiết hóa đơn, tải lên hóa đơn, kết quả điều tra, xem trước duyệt,
     duyệt/từ chối hóa đơn, mẫu yêu cầu điều chỉnh, tiến trình job & SSE, hàng chờ duyệt, thông báo, reset demo).
     Các nhóm `/m/*` còn lại trong `docs/05-api/merchant-api.md` (hỏi đáp/báo cáo, duyệt hàng loạt,
-    mandate, thao tác ghi khác trên nhà cung cấp, chứng từ PO/GRN/escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
+    mandate, thao tác ghi khác trên nhà cung cấp, cọc escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
     chưa nằm trong bản hợp đồng này.
 
     **Quy ước chung:** JSON `snake_case`, tiền VND là `integer` (`_vnd`), số thập phân dạng chuỗi (`Decimal`),
@@ -41,6 +41,8 @@ tags:
     description: Điều khiển trạng thái demo (chỉ bật khi DEMO_MODE=true)
   - name: Vendors
     description: Danh bạ nhà cung cấp và xác minh tài khoản
+  - name: Operations
+    description: Đơn đặt hàng và phiếu nhập hàng
 
 paths:
   /m/healthz:
@@ -3038,6 +3040,166 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /m/purchase-orders:
+    get:
+      operationId: listPurchaseOrders
+      summary: Danh sách đơn đặt hàng (O A S, S theo quán)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/VendorFilter'
+        - $ref: '#/components/parameters/StoreFilter'
+        - $ref: '#/components/parameters/PurchaseOrderStatusFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách đơn đặt hàng (O A S, S theo quán)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createPurchaseOrder
+      summary: Tạo đơn đặt hàng theo giá hợp đồng gồm VAT (O A S, S theo quán)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePurchaseOrderRequest'
+      responses:
+        '201':
+          description: Tạo đơn đặt hàng theo giá hợp đồng gồm VAT (O A S, S theo quán)
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/purchase-order.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/purchase-orders/{purchase_order_id}:
+    get:
+      operationId: getPurchaseOrder
+      summary: Chi tiết đơn đặt hàng và chứng từ liên quan (O A S, S theo quán)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+      responses:
+        '200':
+          description: Chi tiết đơn đặt hàng và chứng từ liên quan (O A S, S theo quán)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseOrderDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /m/purchase-orders/{purchase_order_id}:cancel:
+    post:
+      operationId: cancelPurchaseOrder
+      summary: Hủy đơn đặt hàng đang mở, chưa có phiếu nhập (O A)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelPurchaseOrderRequest'
+      responses:
+        '200':
+          description: Hủy đơn đặt hàng đang mở, chưa có phiếu nhập (O A)
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/purchase-order.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/goods-receipts:
+    get:
+      operationId: listGoodsReceipts
+      summary: Danh sách phiếu nhập hàng (O A S, S theo quán)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderFilter'
+        - $ref: '#/components/parameters/StoreFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách phiếu nhập hàng (O A S, S theo quán)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoodsReceiptPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createGoodsReceipt
+      summary: Xác nhận nhập hàng cho đơn đang mở (O S, S theo quán)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGoodsReceiptRequest'
+      responses:
+        '201':
+          description: Xác nhận nhập hàng (O S, S theo quán)
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/goods-receipt.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3104,6 +3266,35 @@ components:
       description: Con trỏ phân trang lấy từ `next_cursor` của trang trước.
       schema:
         type: string
+
+    PurchaseOrderId:
+      name: purchase_order_id
+      in: path
+      required: true
+      schema:
+        $ref: '../schemas/purchase-order.schema.json#/properties/purchase_order_id'
+    PurchaseOrderFilter:
+      name: purchase_order_id
+      in: query
+      schema:
+        $ref: '../schemas/purchase-order.schema.json#/properties/purchase_order_id'
+    VendorFilter:
+      name: vendor_id
+      in: query
+      schema:
+        $ref: '../schemas/purchase-order.schema.json#/properties/vendor_id'
+    StoreFilter:
+      name: store_id
+      in: query
+      schema:
+        $ref: '../schemas/purchase-order.schema.json#/properties/store_id'
+    PurchaseOrderStatusFilter:
+      name: status
+      in: query
+      schema:
+        type: array
+        items:
+          $ref: '../schemas/purchase-order.schema.json#/properties/status'
 
   headers:
     X-Request-Id:
@@ -3890,3 +4081,99 @@ components:
             reason:
               type: string
               const: cursor_expired
+
+    CreatePurchaseOrderRequest:
+      type: object
+      additionalProperties: false
+      required: [vendor_id, store_id, lines]
+      properties:
+        vendor_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/vendor_id'
+        store_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/store_id'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            title: CreatePurchaseOrderLine
+            type: object
+            additionalProperties: false
+            required: [sku, quantity]
+            properties:
+              sku:
+                type: string
+                minLength: 1
+              quantity:
+                $ref: '../schemas/decimal.schema.json'
+                description: Số lượng dương theo đơn vị pack_spec.
+    CancelPurchaseOrderRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+    CreateGoodsReceiptRequest:
+      type: object
+      additionalProperties: false
+      required: [purchase_order_id, store_id, lines]
+      properties:
+        purchase_order_id:
+          $ref: '../schemas/goods-receipt.schema.json#/properties/purchase_order_id'
+        store_id:
+          $ref: '../schemas/goods-receipt.schema.json#/properties/store_id'
+        lines:
+          $ref: '../schemas/goods-receipt.schema.json#/properties/lines'
+          description: Số lượng thực nhận dương theo đơn vị pack_spec.
+    PurchaseOrderDetail:
+      type: object
+      additionalProperties: false
+      required: [purchase_order_id, vendor_id, store_id, lines, total_vnd, status, created_by, created_at, goods_receipts, invoices]
+      properties:
+        purchase_order_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/purchase_order_id'
+        vendor_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/vendor_id'
+        store_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/store_id'
+        lines:
+          $ref: '../schemas/purchase-order.schema.json#/properties/lines'
+        total_vnd:
+          $ref: '../schemas/purchase-order.schema.json#/properties/total_vnd'
+        status:
+          $ref: '../schemas/purchase-order.schema.json#/properties/status'
+        created_by:
+          $ref: '../schemas/purchase-order.schema.json#/properties/created_by'
+        created_at:
+          $ref: '../schemas/purchase-order.schema.json#/properties/created_at'
+        goods_receipts:
+          type: array
+          items:
+            $ref: '../schemas/goods-receipt.schema.json'
+        invoices:
+          type: array
+          items:
+            $ref: '../schemas/invoice-summary.schema.json'
+    PurchaseOrderPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '../schemas/purchase-order.schema.json'
+        next_cursor:
+          type: [string, 'null']
+    GoodsReceiptPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '../schemas/goods-receipt.schema.json'
+        next_cursor:
+          type: [string, 'null']

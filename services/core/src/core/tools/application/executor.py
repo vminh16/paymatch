@@ -17,6 +17,7 @@ from core.merchant.application.serializers import (
     fmt_date,
     fmt_ts,
 )
+from core.persistence.contract_items import find_active_contract_item
 from core.risk.domain.aggregation import invoice_account_match, invoice_account_numbers
 from core.shared.clock import Clock, SystemClock
 from core.shared.errors import ProblemError
@@ -348,17 +349,7 @@ def _dispatch_tool(
             ).fetchone()
             if line is None:
                 continue
-            ci = conn.execute(
-                """
-                SELECT ci.item_id, ci.sku, ci.base_unit, ci.pack_qty, ci.unit_price
-                FROM core.contract_items ci
-                JOIN core.vendor_contracts vc
-                  ON vc.tenant_id = ci.tenant_id AND vc.contract_id = ci.contract_id
-                WHERE ci.tenant_id = %s AND vc.vendor_id = %s AND vc.status = 'active' AND ci.sku = %s
-                LIMIT 1
-                """,
-                (tid, vid, m["sku"]),
-            ).fetchone()
+            ci = find_active_contract_item(conn, tenant_id=tid, vendor_id=vid, sku=m["sku"])
             if ci is None:
                 continue
             line_name = line["name"]["text"] if isinstance(line["name"], dict) else str(line["name"])

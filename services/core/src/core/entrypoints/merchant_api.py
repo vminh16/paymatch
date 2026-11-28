@@ -9,6 +9,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Literal
 
 import psycopg
@@ -18,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import field_validator
+from pydantic import ValidationError, field_validator
 
 from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
 from core.merchant.application.serializers import (
@@ -30,10 +31,12 @@ from core.merchant.application.serializers import (
     serialize_job,
 )
 from core.merchant.domain.adjustment import build_adjustment_request_template
+from core.merchant.domain.operational_documents import price_purchase_order_lines
 from core.merchant.domain.vendor_verification import (
     account_name_matches_vendor,
     vendor_verification_approval_payload,
 )
+from core.persistence.contract_items import load_effective_contract_prices
 from core.persistence.db import Database
 from core.persistence.outbox import emit_invoice_status_changed
 from core.persistence.seeder import load_core_seed
@@ -332,13 +335,45 @@ def _consume_step_up_proof(
         )
 
 
-def _vendor_idempotency_args(
+def _post_idempotency_args(
     request: Request, principal: SessionPrincipal, key: str | None, body_json: str,
 ) -> dict[str, Any]:
     return {
         "tenant_id": principal.tenant_id, "method": "POST", "path": request.url.path,
         "key": key, "request_hash": _hash_request(body_json),
     }
+
+
+def _lock_operational_idempotency(
+    conn: psycopg.Connection, request: Request, principal: SessionPrincipal, key: str | None, body_json: str,
+) -> dict[str, Any]:
+    args = _post_idempotency_args(request, principal, key, body_json)
+    if key and len(key) <= 64:
+        lock_key = json.dumps([principal.tenant_id, request.url.path, key])
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,))
+    return args
+
+
+def _document_scope(principal: SessionPrincipal) -> tuple[list[str], list[Any]]:
+    if principal.role == "store_manager":
+        return ["tenant_id = %s", "store_id = ANY(%s)"], [principal.tenant_id, list(principal.store_ids)]
+    return ["tenant_id = %s"], [principal.tenant_id]
+
+
+def _require_document_store(principal: SessionPrincipal, store_id: str) -> None:
+    if principal.role == "store_manager" and store_id not in principal.store_ids:
+        raise ProblemError(403, "ROLE_NOT_ALLOWED", "Store not allowed", "Tài khoản không được gán cho quán này.")
+
+
+def _document_data(row: dict[str, Any], timestamp: str) -> dict[str, Any]:
+    return {**{key: value for key, value in row.items() if key != "tenant_id"}, timestamp: fmt_ts(row[timestamp])}
+
+
+def _invalid_order_state(status: str) -> ProblemError:
+    return ProblemError(
+        409, "INVALID_STATE", "Invalid purchase order state",
+        "Trạng thái đơn đặt hàng hoặc phiếu nhập hiện có không cho phép thao tác này.", current_status=status,
+    )
 
 
 def _require_pending_verification(row: dict[str, Any]) -> None:
@@ -678,7 +713,7 @@ def create_merchant_app(
         principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
     ) -> JSONResponse:
         tenant_id = principal.tenant_id
-        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        idem = _post_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
         with database.connect(role="merchant", tenant_id=tenant_id) as conn:
             vendor = get_vendor_row(conn, tenant_id, vendor_id, lock=True)
             cached = _check_idempotency(conn, **idem)
@@ -753,7 +788,7 @@ def create_merchant_app(
         principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
     ) -> JSONResponse:
         tenant_id = principal.tenant_id
-        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        idem = _post_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
         with database.connect(role="merchant", tenant_id=tenant_id) as conn:
             row = get_verification_row(conn, tenant_id, verification_id, lock=True)
             cached = _check_idempotency(conn, **idem)
@@ -791,7 +826,7 @@ def create_merchant_app(
         principal: SessionPrincipal = Depends(require_roles("owner")),
     ) -> JSONResponse:
         tenant_id = principal.tenant_id
-        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        idem = _post_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
         with database.connect(role="merchant", tenant_id=tenant_id) as conn:
             row = get_verification_row(conn, tenant_id, verification_id, lock=True)
             cached = _check_idempotency(conn, **idem)
@@ -824,7 +859,7 @@ def create_merchant_app(
         principal: SessionPrincipal = Depends(require_roles("owner")),
     ) -> JSONResponse:
         tenant_id = principal.tenant_id
-        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        idem = _post_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
         with database.connect(role="merchant", tenant_id=tenant_id) as conn:
             row = get_verification_row(conn, tenant_id, verification_id, lock=True)
             cached = _check_idempotency(conn, **idem)
@@ -925,6 +960,259 @@ def create_merchant_app(
             "resource_id": body.resource_id,
             "action_hash": action_hash(body.action.value, body.resource_id, sha256_jcs(payload)),
         }
+
+    # ---- Operational documents (merchant-api.md §7) ----
+
+    def purchase_order_row(
+        conn: psycopg.Connection, tenant_id: str, purchase_order_id: str, *, lock: bool = False,
+    ) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT * FROM core.purchase_orders WHERE tenant_id = %s AND purchase_order_id = %s"
+            + (" FOR UPDATE" if lock else ""),
+            (tenant_id, purchase_order_id),
+        ).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Purchase order not found", "Không tìm thấy đơn đặt hàng.")
+        return row
+
+    @app.get("/m/purchase-orders", response_model=merchant_models.PurchaseOrderPage)
+    def list_purchase_orders(
+        vendor_id: merchant_models.VendorId | None = Query(default=None),
+        store_id: merchant_models.StoreId | None = Query(default=None),
+        status: list[Literal["open", "received", "closed", "cancelled"]] | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant", "store_manager")),
+    ) -> dict[str, Any]:
+        clauses, params = _document_scope(principal)
+        for clause, value in (("vendor_id = %s", vendor_id), ("store_id = %s", store_id), ("status = ANY(%s)", status)):
+            if value:
+                clauses.append(clause)
+                params.append(value)
+        offset = int(cursor) if cursor and cursor.isdigit() else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM core.purchase_orders WHERE {' AND '.join(clauses)}
+                ORDER BY created_at DESC, purchase_order_id DESC LIMIT %s OFFSET %s
+                """,
+                (*params, limit + 1, offset),
+            ).fetchall()
+        return {
+            "items": [_document_data(row, "created_at") for row in rows[:limit]],
+            "next_cursor": str(offset + limit) if len(rows) > limit else None,
+        }
+
+    @app.post("/m/purchase-orders", status_code=201, response_model=merchant_models.PurchaseOrder)
+    def create_purchase_order(
+        body: merchant_models.CreatePurchaseOrderRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant", "store_manager")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        _require_document_store(principal, body.store_id)
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+
+            store = conn.execute(
+                "SELECT 1 FROM core.stores WHERE tenant_id = %s AND store_id = %s", (tenant_id, body.store_id),
+            ).fetchone()
+            if store is None:
+                raise ProblemError(404, "NOT_FOUND", "Store not found", "Không tìm thấy quán.")
+            get_vendor_row(conn, tenant_id, body.vendor_id)
+            prices = load_effective_contract_prices(
+                conn, tenant_id=tenant_id, vendor_id=body.vendor_id,
+                skus=[line.sku for line in body.lines], effective_on=now.astimezone(VN_TZ).date(),
+            )
+            try:
+                lines, total_vnd = price_purchase_order_lines([line.model_dump() for line in body.lines], prices)
+                result = merchant_models.PurchaseOrder.model_validate({
+                    "purchase_order_id": new_id("po"), "vendor_id": body.vendor_id, "store_id": body.store_id,
+                    "lines": lines, "total_vnd": total_vnd, "status": "open",
+                    "created_by": principal.user_id, "created_at": fmt_ts(now),
+                }).model_dump(mode="json")
+            except ValueError as exc:
+                detail = (
+                    "Đơn giá hoặc tổng tiền nằm ngoài định dạng được hỗ trợ."
+                    if isinstance(exc, ValidationError) else str(exc)
+                )
+                raise ProblemError(400, "VALIDATION_FAILED", "Invalid purchase order lines", detail) from exc
+
+            conn.execute(
+                """
+                INSERT INTO core.purchase_orders (
+                    purchase_order_id, tenant_id, vendor_id, store_id, lines, total_vnd, status, created_by, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'open', %s, %s)
+                """,
+                (
+                    result["purchase_order_id"], tenant_id, body.vendor_id, body.store_id,
+                    Jsonb(lines), total_vnd, principal.user_id, now,
+                ),
+            )
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=now)
+        return JSONResponse(status_code=201, content=result)
+
+    @app.get("/m/purchase-orders/{purchase_order_id}", response_model=merchant_models.PurchaseOrderDetail)
+    def get_purchase_order(
+        purchase_order_id: merchant_models.PurchaseOrderId,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant", "store_manager")),
+    ) -> dict[str, Any]:
+        clauses, params = _document_scope(principal)
+        clauses.append("purchase_order_id = %s")
+        params.append(purchase_order_id)
+        where = " AND ".join(clauses)
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            po = conn.execute(f"SELECT * FROM core.purchase_orders WHERE {where}", params).fetchone()
+            if po is None:
+                raise ProblemError(404, "NOT_FOUND", "Purchase order not found", "Không tìm thấy đơn đặt hàng.")
+            receipts = conn.execute(
+                f"SELECT * FROM core.goods_receipts WHERE {where} ORDER BY confirmed_at DESC, goods_receipt_id DESC",
+                params,
+            ).fetchall()
+            invoices = conn.execute(
+                f"""
+                SELECT i.*, (SELECT v.name FROM core.vendors v
+                    WHERE v.tenant_id = i.tenant_id AND v.vendor_id = i.vendor_id) AS vendor_name_reg
+                FROM core.invoices i WHERE {where}
+                ORDER BY updated_at DESC, invoice_id DESC
+                """,
+                params,
+            ).fetchall()
+        return {
+            **_document_data(po, "created_at"),
+            "goods_receipts": [_document_data(row, "confirmed_at") for row in receipts],
+            "invoices": [build_invoice_summary(row, vendor_name=row["vendor_name_reg"]) for row in invoices],
+        }
+
+    @app.post("/m/purchase-orders/{purchase_order_id}:cancel", response_model=merchant_models.PurchaseOrder)
+    def cancel_purchase_order(
+        purchase_order_id: merchant_models.PurchaseOrderId,
+        body: merchant_models.CancelPurchaseOrderRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            po = purchase_order_row(conn, tenant_id, purchase_order_id, lock=True)
+            if po["status"] != "open" or conn.execute(
+                "SELECT 1 FROM core.goods_receipts WHERE tenant_id = %s AND purchase_order_id = %s LIMIT 1",
+                (tenant_id, purchase_order_id),
+            ).fetchone() is not None:
+                raise _invalid_order_state(po["status"])
+
+            conn.execute(
+                "UPDATE core.purchase_orders SET status = 'cancelled' WHERE tenant_id = %s AND purchase_order_id = %s",
+                (tenant_id, purchase_order_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO core.audit_events
+                    (audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at)
+                VALUES (%s, %s, 'user', %s, 'purchase_order.cancelled', 'purchase_order', %s, %s, %s)
+                """,
+                (new_id("aud"), tenant_id, principal.user_id, purchase_order_id, Jsonb(body.model_dump()), now),
+            )
+            # shortcut: T8b wires held escrow refunds through core-worker after PO cancellation.
+            result = _document_data({**po, "status": "cancelled"}, "created_at")
+            _store_idempotency(conn, **idem, status_code=200, response_body=result, now=now)
+        return JSONResponse(content=result)
+
+    @app.get("/m/goods-receipts", response_model=merchant_models.GoodsReceiptPage)
+    def list_goods_receipts(
+        purchase_order_id: merchant_models.PurchaseOrderId | None = Query(default=None),
+        store_id: merchant_models.StoreId | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant", "store_manager")),
+    ) -> dict[str, Any]:
+        clauses, params = _document_scope(principal)
+        for clause, value in (("purchase_order_id = %s", purchase_order_id), ("store_id = %s", store_id)):
+            if value:
+                clauses.append(clause)
+                params.append(value)
+        offset = int(cursor) if cursor and cursor.isdigit() else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM core.goods_receipts WHERE {' AND '.join(clauses)}
+                ORDER BY confirmed_at DESC, goods_receipt_id DESC LIMIT %s OFFSET %s
+                """,
+                (*params, limit + 1, offset),
+            ).fetchall()
+        return {
+            "items": [_document_data(row, "confirmed_at") for row in rows[:limit]],
+            "next_cursor": str(offset + limit) if len(rows) > limit else None,
+        }
+
+    @app.post("/m/goods-receipts", status_code=201, response_model=merchant_models.GoodsReceipt)
+    def create_goods_receipt(
+        body: merchant_models.CreateGoodsReceiptRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "store_manager")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        _require_document_store(principal, body.store_id)
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            po = purchase_order_row(conn, tenant_id, body.purchase_order_id, lock=True)
+            _require_document_store(principal, po["store_id"])
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            if body.store_id != po["store_id"]:
+                raise ProblemError(400, "VALIDATION_FAILED", "Store mismatch", "Phiếu nhập phải cùng quán với đơn đặt hàng.")
+            if po["status"] != "open":
+                raise _invalid_order_state(po["status"])
+            ordered_skus = {line["sku"] for line in po["lines"]}
+            lines = [line.model_dump() for line in body.lines]
+            if any(line.sku not in ordered_skus or Decimal(line.quantity_received) <= 0 for line in body.lines):
+                raise ProblemError(
+                    400, "VALIDATION_FAILED", "Invalid goods receipt lines",
+                    "SKU phải thuộc đơn đặt hàng và số lượng thực nhận phải dương.",
+                )
+
+            receipt_id = new_id("grn")
+            conn.execute(
+                """
+                INSERT INTO core.goods_receipts (
+                    goods_receipt_id, tenant_id, purchase_order_id, store_id, lines, confirmed_by, confirmed_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (receipt_id, tenant_id, body.purchase_order_id, body.store_id, Jsonb(lines), principal.user_id, now),
+            )
+            conn.execute(
+                "UPDATE core.purchase_orders SET status = 'received' WHERE tenant_id = %s AND purchase_order_id = %s",
+                (tenant_id, body.purchase_order_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                VALUES (%s, 'goods_receipt.confirmed', 1, %s, %s, %s, %s)
+                """,
+                (
+                    new_id("evt"), now, tenant_id, _extract_trace_id(traceparent),
+                    Jsonb({"goods_receipt_id": receipt_id, "purchase_order_id": body.purchase_order_id}),
+                ),
+            )
+            result = {
+                "goods_receipt_id": receipt_id, "purchase_order_id": body.purchase_order_id, "store_id": body.store_id,
+                "lines": lines, "confirmed_by": principal.user_id, "confirmed_at": fmt_ts(now),
+            }
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=now)
+        return JSONResponse(status_code=201, content=result)
 
     @app.get("/m/invoices")
     def list_invoices(

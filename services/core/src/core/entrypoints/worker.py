@@ -978,6 +978,26 @@ def _handle_vendor_account_changed(conn: psycopg.Connection, *, event: dict[str,
         )
 
 
+def _handle_goods_receipt_confirmed(conn: psycopg.Connection, *, event: dict[str, Any], now: datetime) -> None:
+    tenant_id = event["tenant_id"]
+    invoices = conn.execute(
+        """
+        UPDATE core.invoices
+        SET status = 'investigating', version = version + 1, updated_at = %s
+        WHERE tenant_id = %s AND purchase_order_id = %s AND status = 'pending_approval'
+            AND 'NO_GOODS_RECEIPT' = ANY(reason_codes)
+        RETURNING tenant_id, invoice_id, store_id, status, severity
+        """,
+        (now, tenant_id, event["data"]["purchase_order_id"]),
+    ).fetchall()
+    for invoice in invoices:
+        queue_invoice_investigation(conn, tenant_id=tenant_id, invoice_id=invoice["invoice_id"], now=now)
+        emit_invoice_status_changed(
+            conn, previous_status="pending_approval", inv=invoice, now=now, trace_id=event.get("trace_id"),
+        )
+    # shortcut: T8b wires Gate release when the PO has held escrow and an active escrow approval.
+
+
 def process_core_outbox_once(
     conn: psycopg.Connection,
     gate_client: GateClientPort,
@@ -1007,6 +1027,8 @@ def process_core_outbox_once(
                     _handle_invoice_status_changed(conn, event=ev, gate_client=gate_client, now=now)
                 elif ev_type == "vendor_account.changed":
                     _handle_vendor_account_changed(conn, event=ev, now=now)
+                elif ev_type == "goods_receipt.confirmed":
+                    _handle_goods_receipt_confirmed(conn, event=ev, now=now)
                 elif ev_type == "indicator.flagged":
                     _handle_indicator_flagged(conn, event=ev, now=now)
                 elif ev_type == "cross_alert.published":

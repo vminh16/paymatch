@@ -1596,7 +1596,7 @@ def vendor_actions(seeded_db, merchant_db, fixed_clock):
             (vendor_id, TENANT_A, fixed_clock.now()),
         )
         manager = conn.execute(
-            "SELECT user_id FROM core.users WHERE tenant_id = %s AND role = 'store_manager' LIMIT 1",
+            "SELECT user_id FROM core.users WHERE tenant_id = %s AND role = 'store_manager' ORDER BY user_id LIMIT 1",
             (TENANT_A,),
         ).fetchone()
 
@@ -1963,3 +1963,205 @@ def test_vendor_approval_rejects_used_proof_jti(vendor_actions):
         response = _vendor_post(vendor_actions, path + ":approve", {"auth_proof": proof})
         assert response.status_code == expected, response.text
     assert response.json()["code"] == "STEP_UP_INVALID"
+
+
+@pytest.fixture
+def purchase_orders(vendor_actions, seeded_db, fixed_clock):
+    vendor_id = vendor_actions[2]
+    today = fixed_clock.now().date()
+    with seeded_db.connect() as conn:
+        manager = conn.execute(
+            "SELECT store_ids FROM core.users WHERE tenant_id = %s AND role = 'store_manager' ORDER BY user_id LIMIT 1",
+            (TENANT_A,),
+        ).fetchone()
+        own_store = manager["store_ids"][0]
+        other_store = conn.execute(
+            "SELECT store_id FROM core.stores WHERE tenant_id = %s AND NOT (store_id = ANY(%s)) LIMIT 1",
+            (TENANT_A, manager["store_ids"]),
+        ).fetchone()["store_id"]
+        for valid_from, valid_to, unit_price in (
+            (today - timedelta(days=20), today - timedelta(days=1), "2100"),
+            (today - timedelta(days=3), today, "2500.25"),
+            (today + timedelta(days=1), None, "2900"),
+        ):
+            contract_id = new_id("ctr")
+            conn.execute(
+                "INSERT INTO core.vendor_contracts (contract_id, vendor_id, tenant_id, status, valid_from, valid_to) "
+                "VALUES (%s, %s, %s, 'active', %s, %s)",
+                (contract_id, vendor_id, TENANT_A, valid_from, valid_to),
+            )
+            conn.execute(
+                "INSERT INTO core.contract_items (item_id, contract_id, tenant_id, sku, name, base_unit, "
+                "pack_spec, pack_qty, unit_price, vat_rate) "
+                "VALUES (%s, %s, %s, 'ICE', 'Đá', 'kg', 'bao', '2', %s, '8%%')",
+                (new_id("itm"), contract_id, TENANT_A, unit_price),
+            )
+    return {"vendor_id": vendor_id, "store_id": own_store, "lines": [{"sku": "ICE", "quantity": "2.5"}]}, other_store
+
+
+@pytest.mark.db
+def test_purchase_order_prices_contract_packs_and_scopes_store_manager(vendor_actions, purchase_orders):
+    from paymatch_contracts.merchant import PurchaseOrder, PurchaseOrderPage
+
+    client, headers, vendor_id, _ = vendor_actions
+    body, other_store = purchase_orders
+    path = "/m/purchase-orders"
+    created = _vendor_post(vendor_actions, path, body, role="store_manager", key="own-po")
+    assert created.status_code == 201, created.text
+    po = PurchaseOrder.model_validate(created.json())
+    assert po.lines[0].unit_price == "2500.25"
+    assert po.total_vnd == 6751
+    assert po.status == "open"
+    assert _vendor_post(vendor_actions, path, body, role="store_manager", key="own-po").json() == created.json()
+
+    other_body = {**body, "store_id": other_store}
+    other = _vendor_post(vendor_actions, path, other_body, role="accountant", key="other-po")
+    assert other.status_code == 201, other.text
+    forbidden = _vendor_post(vendor_actions, path, other_body, role="store_manager", key="other-po")
+    assert forbidden.status_code == 403
+
+    page = client.get(
+        path, params={"vendor_id": vendor_id, "status": "open"}, headers=headers["store_manager"],
+    )
+    assert page.status_code == 200, page.text
+    assert PurchaseOrderPage.model_validate(page.json()).items == [po]
+    assert client.get(path, params={"store_id": other_store}, headers=headers["store_manager"]).json()["items"] == []
+    other_detail = client.get(f"{path}/{other.json()['purchase_order_id']}", headers=headers["store_manager"])
+    assert other_detail.status_code == 404
+
+    missing_sku = {**body, "lines": [{"sku": "UNKNOWN", "quantity": "1"}]}
+    missing_price = _vendor_post(vendor_actions, path, missing_sku)
+    assert missing_price.status_code == 400
+    assert missing_price.json()["code"] == "VALIDATION_FAILED"
+
+
+@pytest.mark.db
+def test_goods_receipt_scopes_store_and_reinvestigates_only_waiting_invoices(
+    vendor_actions, purchase_orders, seeded_db, worker_db, fixed_clock,
+):
+    from core.entrypoints.worker import process_core_outbox_once
+    from paymatch_contracts.merchant import GoodsReceipt, GoodsReceiptPage, PurchaseOrderDetail
+
+    client, headers, vendor_id, _ = vendor_actions
+    body, other_store = purchase_orders
+    created = _vendor_post(vendor_actions, "/m/purchase-orders", body)
+    assert created.status_code == 201, created.text
+    po = created.json()
+    other_created = _vendor_post(vendor_actions, "/m/purchase-orders", {**body, "store_id": other_store})
+    assert other_created.status_code == 201, other_created.text
+    other_po = other_created.json()
+    po_id = po["purchase_order_id"]
+    with seeded_db.connect() as conn:
+        waiting = _insert_vendor_test_invoice(conn, vendor_id, "NO_GOODS_RECEIPT", status="pending_approval")
+        unrelated = _insert_vendor_test_invoice(conn, vendor_id, "NO_GOODS_RECEIPT", status="pending_approval")
+        other_reason = _insert_vendor_test_invoice(conn, vendor_id, "HIDDEN_INSTRUCTION", status="pending_approval")
+        conn.execute(
+            "UPDATE core.invoices SET purchase_order_id = %s, store_id = %s WHERE invoice_id = ANY(%s)",
+            (po_id, po["store_id"], [waiting, other_reason]),
+        )
+        conn.execute(
+            "UPDATE core.invoices SET purchase_order_id = %s, store_id = %s WHERE invoice_id = %s",
+            (other_po["purchase_order_id"], other_store, unrelated),
+        )
+    path = "/m/goods-receipts"
+    receipt = {
+        "purchase_order_id": po_id, "store_id": po["store_id"], "lines": [{"sku": "ICE", "quantity_received": "2.5"}],
+    }
+    other_receipt = {**receipt, "purchase_order_id": other_po["purchase_order_id"], "store_id": other_store}
+    assert _vendor_post(vendor_actions, path, other_receipt, role="store_manager").status_code == 403
+    assert _vendor_post(vendor_actions, path, {**other_receipt, "store_id": po["store_id"]}, role="store_manager").status_code == 403
+    assert _vendor_post(vendor_actions, path, receipt, role="accountant").status_code == 403
+    wrong_sku = {**receipt, "lines": [{"sku": "UNKNOWN", "quantity_received": "1"}]}
+    assert _vendor_post(vendor_actions, path, wrong_sku, role="store_manager").status_code == 400
+
+    confirmed = _vendor_post(vendor_actions, path, receipt, role="store_manager", key="receipt")
+    assert confirmed.status_code == 201, confirmed.text
+    grn = GoodsReceipt.model_validate(confirmed.json())
+    assert _vendor_post(vendor_actions, path, receipt, role="store_manager", key="receipt").json() == confirmed.json()
+    detail_path = f"/m/purchase-orders/{po_id}"
+    detail = client.get(detail_path, headers=headers["store_manager"])
+    assert detail.status_code == 200, detail.text
+    detail = PurchaseOrderDetail.model_validate(detail.json())
+    assert detail.goods_receipts == [grn]
+    assert {invoice.invoice_id for invoice in detail.invoices} == {waiting, other_reason}
+    assert detail.status == "received"
+    page = client.get(path, headers=headers["store_manager"])
+    assert GoodsReceiptPage.model_validate(page.json()).items == [grn]
+    assert client.get(path, params={"store_id": other_store}, headers=headers["store_manager"]).json()["items"] == []
+
+    cancelled = _vendor_post(vendor_actions, detail_path + ":cancel", {"reason": "Đã có phiếu nhập"})
+    assert cancelled.status_code == 409
+    assert cancelled.json()["code"] == "INVALID_STATE"
+
+    with seeded_db.connect() as conn:
+        events = conn.execute(
+            "SELECT data FROM core.outbox WHERE type = 'goods_receipt.confirmed' AND data->>'purchase_order_id' = %s",
+            (po_id,),
+        ).fetchall()
+    assert [event["data"] for event in events] == [
+        {"goods_receipt_id": grn.goods_receipt_id, "purchase_order_id": po_id},
+    ]
+
+    with worker_db.connect() as conn:
+        process_core_outbox_once(conn, StubGate(db=seeded_db), clock=fixed_clock)
+        process_core_outbox_once(conn, StubGate(db=seeded_db), clock=fixed_clock)
+    with seeded_db.connect() as conn:
+        ids = [waiting, unrelated, other_reason]
+        rows = conn.execute("SELECT invoice_id, status FROM core.invoices WHERE invoice_id = ANY(%s)", (ids,)).fetchall()
+        assert {row["invoice_id"]: row["status"] for row in rows} == {
+            waiting: "investigating", unrelated: "pending_approval", other_reason: "pending_approval",
+        }
+        jobs = conn.execute("SELECT invoice_id, status FROM core.jobs WHERE invoice_id = ANY(%s)", (ids,)).fetchall()
+        assert jobs == [{"invoice_id": waiting, "status": "queued"}]
+        events = conn.execute(
+            "SELECT data FROM core.outbox WHERE type = 'invoice.status_changed' AND data->>'invoice_id' = %s",
+            (waiting,),
+        ).fetchall()
+        assert [event["data"] for event in events] == [
+            {"invoice_id": waiting, "from": "pending_approval", "to": "investigating", "severity": "red"},
+        ]
+
+    assert _vendor_post(vendor_actions, path, other_receipt).status_code == 201
+    page = client.get(path, headers=headers["store_manager"])
+    assert {item["purchase_order_id"] for item in page.json()["items"]} == {po_id}
+    page = client.get(path, params={"purchase_order_id": po_id}, headers=headers["owner"])
+    assert GoodsReceiptPage.model_validate(page.json()).items == [grn]
+
+
+def test_purchase_order_pricing_uses_vat_and_rounds_to_whole_vnd():
+    from core.merchant.domain.operational_documents import price_purchase_order_lines
+
+    lines, total = price_purchase_order_lines(
+        [{"sku": "ICE", "quantity": "2.5"}, {"sku": "NO_VAT", "quantity": "1"}],
+        {"ICE": {"unit_price": "2500.25", "vat_rate": "8%"}, "NO_VAT": {"unit_price": "150", "vat_rate": "KCT"}},
+    )
+    assert lines == [
+        {"sku": "ICE", "quantity": "2.5", "unit_price": "2500.25"},
+        {"sku": "NO_VAT", "quantity": "1", "unit_price": "150"},
+    ]
+    assert total == 6901
+
+
+@pytest.mark.db
+def test_purchase_order_cancel_is_owner_or_accountant_and_requires_open_order(vendor_actions, purchase_orders, seeded_db):
+    body, _ = purchase_orders
+    created = _vendor_post(vendor_actions, "/m/purchase-orders", body)
+    assert created.status_code == 201, created.text
+    po_id = created.json()["purchase_order_id"]
+    path = f"/m/purchase-orders/{po_id}:cancel"
+    reason = {"reason": "Đơn đặt nhầm"}
+    assert _vendor_post(vendor_actions, path, reason, role="store_manager").status_code == 403
+    cancelled = _vendor_post(vendor_actions, path, reason, role="accountant", key="cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    assert _vendor_post(vendor_actions, path, reason, role="accountant", key="cancel").json() == cancelled.json()
+    again = _vendor_post(vendor_actions, path, reason)
+    assert again.status_code == 409
+    assert again.json()["code"] == "INVALID_STATE"
+
+    with seeded_db.connect() as conn:
+        audit = conn.execute(
+            "SELECT actor_id, data FROM core.audit_events WHERE action = 'purchase_order.cancelled' AND resource_id = %s",
+            (po_id,),
+        ).fetchall()
+    assert audit == [{"actor_id": ACCOUNTANT_A, "data": reason}]
