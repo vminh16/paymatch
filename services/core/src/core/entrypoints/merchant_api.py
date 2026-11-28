@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -42,6 +43,8 @@ from core.tools.adapters.http_gate import HttpGateAdapter
 from core.tools.adapters.http_sim_world import HttpSimWorldAdapter
 from core.tools.ports import GateClientPort, SimWorldToolPort, UpstreamToolError
 from paymatch_contracts import merchant as merchant_models
+
+logger = logging.getLogger(__name__)
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -684,8 +687,35 @@ def create_merchant_app(
                 "SELECT mode FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
                 (principal.tenant_id,),
             ).fetchone()
+            # As in the worker, Gate timestamps take precedence over local cache order.
+            link = conn.execute(
+                """
+                SELECT payment_intent_id FROM core.payment_intent_links
+                WHERE tenant_id = %s AND invoice_id = %s
+                ORDER BY gate_created_at DESC NULLS LAST, created_at DESC
+                LIMIT 1
+                """,
+                (principal.tenant_id, invoice_id),
+            ).fetchone()
+            payment = None
+            if link is not None:
+                intent_id = link["payment_intent_id"]
+                try:
+                    intent = gate_adapter.get_intent(payment_intent_id=intent_id)
+                except UpstreamToolError as exc:
+                    logger.warning("Gate intent %s unavailable for invoice %s: %s", intent_id, invoice_id, exc.code)
+                else:
+                    if intent is None:
+                        logger.warning("Gate intent %s missing for invoice %s", intent_id, invoice_id)
+                    else:
+                        payment = {
+                            "payment_intent_id": intent["payment_intent_id"],
+                            "status": intent["status"],
+                            "channel": intent["channel"],
+                            "settled_at": intent["settled_at"],
+                        }
             full = build_full_invoice(
-                conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None
+                conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None, payment=payment
             )
         response.headers["ETag"] = full["etag"]
         return full

@@ -106,6 +106,7 @@ def build_full_invoice(
     *,
     role: str = "owner",
     mandate_mode: str | None = None,
+    payment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     tenant_id = inv_row["tenant_id"]
     invoice_id = inv_row["invoice_id"]
@@ -304,7 +305,7 @@ def build_full_invoice(
             if apv_row
             else None
         ),
-        "payment": None,
+        "payment": payment,
         "escrow": None,
         "allowed_actions": compute_allowed_actions(
             status=inv_row["status"],

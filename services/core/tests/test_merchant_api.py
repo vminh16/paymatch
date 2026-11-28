@@ -13,7 +13,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from paymatch_contracts import Job
+from paymatch_contracts import Invoice, Job
 
 from core.entrypoints.internal_api import create_internal_app
 from core.entrypoints.merchant_api import create_merchant_app
@@ -191,6 +191,9 @@ class StubGate:
 
     def create_intent(self, *, invoice_id: str, approval_id: str):
         return {"payment_intent_id": new_id("pi"), "status": "authorized"}
+
+    def get_intent(self, *, payment_intent_id: str) -> dict[str, Any] | None:
+        raise AssertionError(f"Unexpected Gate intent lookup: {payment_intent_id}")
 
     def execute_intent(self, *, payment_intent_id: str):
         return {"payment_intent_id": payment_intent_id, "status": "settled"}
@@ -1324,6 +1327,100 @@ def invoice_actions(seeded_db, merchant_db, fixed_clock, monkeypatch):
     for method in ("create_intent", "execute_intent", "cancel_intent", "list_intents"):
         monkeypatch.setattr(gate, method, forbidden_gate_call)
     return client, invoice_id, headers
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("gate_result", ["settled", "authorized", "unavailable", "missing"])
+def test_invoice_detail_reads_latest_linked_payment(
+    invoice_actions, seeded_db, fixed_clock, monkeypatch, caplog, gate_result,
+):
+    client, invoice_id, headers = invoice_actions
+    intent_id, approval_id = new_id("pi"), new_id("apv")
+    now = fixed_clock.now()
+    settled_at = now.isoformat() if gate_result == "settled" else None
+    with seeded_db.connect() as conn:
+        if settled_at:
+            conn.execute("UPDATE core.invoices SET status = 'paid' WHERE invoice_id = %s", (invoice_id,))
+        approval = conn.execute(
+            """
+            INSERT INTO core.approvals (
+                approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+                channel, intent_hash, method, approver_user_id
+            )
+            SELECT %s, i.tenant_id, i.invoice_id, 'consumed', i.total_vnd, va.vendor_account_id,
+                   'bank_transfer', %s, 'single', %s
+            FROM core.invoices i JOIN core.vendor_accounts va
+              ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+            WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1
+            RETURNING amount_vnd, payee_account_id, intent_hash
+            """,
+            (approval_id, "a" * 64, OWNER_A, invoice_id),
+        ).fetchone()
+        assert approval is not None
+        conn.execute(
+            """
+            INSERT INTO core.payment_intent_links (
+                payment_intent_id, tenant_id, invoice_id, approval_id, created_at, gate_created_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s),
+                   (%s, %s, %s, %s, %s, %s),
+                   (%s, %s, %s, %s, %s, NULL)
+            """,
+            (
+                intent_id, TENANT_A, invoice_id, approval_id, now, now,
+                new_id("pi"), TENANT_A, invoice_id, approval_id, now + timedelta(minutes=1), now - timedelta(minutes=1),
+                new_id("pi"), TENANT_A, invoice_id, approval_id, now + timedelta(minutes=2),
+            ),
+        )
+
+    def get_intent(*, payment_intent_id: str) -> dict[str, Any] | None:
+        assert payment_intent_id == intent_id
+        if gate_result == "unavailable":
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Gate down")
+        if gate_result == "missing":
+            return None
+        return {
+            "payment_intent_id": intent_id,
+            "tenant_id": TENANT_A,
+            "invoice_id": invoice_id,
+            "purchase_order_id": None,
+            "approval_id": approval_id,
+            **approval,
+            "status": gate_result,
+            "channel": "bank_transfer",
+            "gate_reasons": [],
+            "rail": {"rail_txn_id": "rail-test" if settled_at else None, "failure_code": None},
+            "transfer_memo": "Test invoice",
+            "created_at": now.isoformat(),
+            "authorized_at": now.isoformat(),
+            "executed_at": settled_at,
+            "settled_at": settled_at,
+            "expires_at": None,
+        }
+
+    monkeypatch.setattr(client.app.state.gate, "get_intent", get_intent)
+    result = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"])
+    assert result.status_code == 200, result.text
+    body = result.json()
+    Invoice.model_validate(body)
+    if gate_result in {"unavailable", "missing"}:
+        assert body["payment"] is None
+        assert any(record.levelname == "WARNING" and intent_id in record.message for record in caplog.records)
+    else:
+        assert body["payment"] == {
+            "payment_intent_id": intent_id,
+            "status": gate_result,
+            "channel": "bank_transfer",
+            "settled_at": settled_at,
+        }
+
+
+@pytest.mark.db
+def test_invoice_detail_without_payment_link_skips_gate(invoice_actions):
+    client, invoice_id, headers = invoice_actions
+    result = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"])
+    assert result.status_code == 200, result.text
+    assert result.json()["payment"] is None
 
 
 @pytest.mark.db
