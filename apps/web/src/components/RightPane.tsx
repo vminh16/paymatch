@@ -18,6 +18,7 @@ import { EvidenceList } from './Evidence'
 import { BulkView, HistoryView, MandateView, SummaryView } from './Operations'
 import { ExpensesView, StatsView } from './Reports'
 import { Button } from './ui/button'
+import { useInvoiceView } from '../api/queries'
 
 export type Pane =
   | { kind: 'invoice'; invoiceId: string }
@@ -122,11 +123,10 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
 }
 
 function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: ChatTarget) => void }) {
-  const s = useSandbox()
   const [anchor, setAnchor] = useState<Finding['evidence'][number]['anchor'] | null>(null)
-  const invoice = s.invoices.find((i) => i.invoice_id === invoiceId)
-  if (!invoice) return <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
-  const summary = summaryOf(s, invoice)
+  const { invoice, summary, loading } = useInvoiceView(invoiceId)
+  if (loading) return null
+  if (!invoice || !summary) return <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
   const sev = invoice.severity ? SEVERITY[invoice.severity] : null
   const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, bot, f))
 
@@ -229,8 +229,10 @@ const ACTOR: Record<string, string> = { owner: 'Bạn', store_manager: 'Quản l
 
 // Full trace of who did what to this invoice: ingest, bots, approvals, Gate, rail (audit trail).
 function TraceSection({ invoiceId }: { invoiceId: string }) {
-  useSandbox()
+  const s = useSandbox()
   const [open, setOpen] = useState(false)
+  // shortcut: the trace still comes from the sandbox, which only knows its own invoices; read GET /m/invoices/{id}/jobs at wiring step 4.
+  if (!s.invoices.some((i) => i.invoice_id === invoiceId)) return null
   const rows = core.traceOf(invoiceId)
   return (
     <section className="px-5 py-4">

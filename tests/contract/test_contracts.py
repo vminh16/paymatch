@@ -48,6 +48,7 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/events",
     "/m/approval-queue",
     "/m/notifications",
+    "/m/stores",
     "/m/demo:reset",
 }
 

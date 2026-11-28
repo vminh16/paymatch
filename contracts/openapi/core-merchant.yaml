@@ -2261,6 +2261,38 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /m/stores:
+    get:
+      operationId: listStores
+      summary: Danh sách quán và bếp trung tâm của tenant
+      description: |
+        Vai được phép — `owner`, `accountant`, `store_manager` (`store_manager` chỉ thấy quán của mình).
+      tags: [Stores]
+      parameters:
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Danh sách `Store`
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Store'
+              examples:
+                demo_stores:
+                  summary: Một quán của Chuỗi Lá Xanh
+                  value:
+                    - store_id: sto_01M8890N9Y7RRHWTHDZPHWM785
+                      name: Lá Xanh Quán 01 - Đồng Khởi
+                      kind: outlet
+                      address: Số 18 Đường Mẫu Đồng Khởi, Quận 1, TP. Hồ Chí Minh
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /m/notifications:
     get:
       operationId: listNotifications
@@ -2704,6 +2736,22 @@ components:
             $ref: '../schemas/invoice-summary.schema.json'
         next_cursor:
           type: [string, 'null']
+
+    Store:
+      type: object
+      additionalProperties: false
+      required: [store_id, name, kind, address]
+      properties:
+        store_id:
+          type: string
+          pattern: '^sto_[0-9A-HJKMNP-TV-Z]{26}$'
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [outlet, central_kitchen]
+        address:
+          type: string
 
     NotificationPage:
       type: object

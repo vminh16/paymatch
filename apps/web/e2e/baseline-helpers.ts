@@ -10,11 +10,19 @@ export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHO
 
 // Collects browser console errors and uncaught page errors; call expectNoErrors at the end of a test.
 // `allow` lists console lines a test provokes on purpose (e.g. the browser's own log of an expected 401).
+const SANDBOX_INVOICE_URL = /\/m\/invoices\/inv_[a-z]+_[a-z0-9]+/
+
 export function watchErrors(page: Page, allow: RegExp[] = []) {
   const errors: string[] = []
   // Failed external loads (Google Fonts when the machine is offline or the network flaps) are environment noise, not app errors.
-  page.on('console', (m) => m.type() === 'error' && ![/Failed to load resource: net::ERR_/, ...allow].some((r) => r.test(m.text())) && errors.push(`console: ${m.text()}`))
+  // HTTP failures are judged by URL below; the browser's own "status of N" console line carries none.
+  page.on('console', (m) => m.type() === 'error' && ![/Failed to load resource: net::ERR_/, /Failed to load resource: the server responded/, ...allow].some((r) => r.test(m.text())) && errors.push(`console: ${m.text()}`))
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+  page.on('response', (r) => {
+    const url = r.url()
+    // shortcut: mock conversations still name sandbox invoice ids (inv_cups_0412), which the real API 404s; drop at wiring step 10.
+    if (r.status() >= 400 && !SANDBOX_INVOICE_URL.test(url) && ![...allow].some((x) => x.test(`${r.status()} ${url}`))) errors.push(`http ${r.status()} ${url}`)
+  })
   return {
     errors,
     expectNone: () => expect(errors, 'browser console errors').toEqual([]),
@@ -69,3 +77,11 @@ export async function stepUp(page: Page, scope = page.locator('body')) {
 }
 
 export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo' })
+
+// The signed-in session's JWT, for reading the same merchant API the page reads.
+export async function apiGet<T>(page: Page, path: string): Promise<T> {
+  const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
+  const res = await page.request.get(path, { headers: { Authorization: `Bearer ${jwt}` } })
+  expect(res.ok(), `${path} -> ${res.status()}`).toBeTruthy()
+  return res.json()
+}

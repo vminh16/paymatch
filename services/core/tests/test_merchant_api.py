@@ -321,6 +321,8 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
     assert me.json()["role"] == "owner"
     assert "invoices:approve" in me.json()["permissions"]
     assert me.json()["tenant"]["tax_id"]
+    stores = client.get("/m/stores", headers=owner_hdr)
+    assert stores.status_code == 200 and stores.json() and {"store_id", "name", "kind", "address"} == set(stores.json()[0])
 
     # 2. Upload XML (202), replay same sha256 (200 no-op), upload modified same key (409 DUPLICATE_INVOICE)
     cups_xml = (DEMO_DATA_DIR / "inbox/attachments/1C26TNX_00000744.xml").read_bytes()
@@ -1136,6 +1138,8 @@ def test_i2_i6_sse_reverse_commit_store_filter_session_expiry_and_asgi_upload_li
     sm_jwt = client.post(
         "/m/auth/session", json={"momo_token": idp.issue_momo_token(sm["user_id"], TENANT_A, now_ts=sm_ts)}
     ).json()["session_jwt"]
+    sm_stores = client.get("/m/stores", headers={"Authorization": f"Bearer {sm_jwt}"}).json()
+    assert {s["store_id"] for s in sm_stores} == set(sm["store_ids"])
 
     def _expire_sm() -> None:
         time.sleep(0.25)

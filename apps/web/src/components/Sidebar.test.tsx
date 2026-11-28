@@ -1,11 +1,15 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedConversations } from '../api/mock-data'
+import { fakeFetch } from '../test/api-fixtures'
 import { Sidebar } from './Sidebar'
 
 const conversations = seedConversations().map(({ messages: _m, ...c }) => c)
+beforeEach(() => vi.stubGlobal('fetch', vi.fn(fakeFetch)))
+afterEach(() => vi.unstubAllGlobals())
 const setup = (onOpen = vi.fn(), onPane = vi.fn()) => {
-  render(<Sidebar conversations={conversations} activeId={null} activeBot="chief-accountant" onOpen={onOpen} onPane={onPane} />)
+  render(<QueryClientProvider client={new QueryClient()}><Sidebar conversations={conversations} activeId={null} activeBot="chief-accountant" onOpen={onOpen} onPane={onPane} /></QueryClientProvider>)
   return onOpen
 }
 const railButton = (name: string) => screen.getByRole('button', { name })
@@ -47,5 +51,12 @@ describe('Sidebar', () => {
     fireEvent.mouseEnter(railButton('Hàng chờ duyệt'))
     fireEvent.click(screen.getByRole('button', { name: /Bao bì Minh Phát/ }))
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ botId: 'chief-accountant', invoiceId: 'inv_cups_0412' }))
+  })
+
+  it('lists invoices from the merchant API with vendor, amount and status', async () => {
+    setup()
+    fireEvent.mouseEnter(railButton('Hóa đơn'))
+    expect(await screen.findByText('Bao bì Mẫu')).toBeInTheDocument()
+    expect(screen.getByText(/00000412 · Chờ duyệt/)).toBeInTheDocument()
   })
 })

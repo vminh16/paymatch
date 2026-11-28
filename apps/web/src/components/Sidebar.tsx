@@ -15,6 +15,7 @@ import * as core from '../sandbox/core'
 import { mandateOf } from '../sandbox/state'
 import { purchaseOrderViews, summaries, useSandbox } from '../sandbox/view'
 import { invoiceTitle, RECEIPT_LABEL, type Pane } from './RightPane'
+import { useInvoiceSummaries } from '../api/queries'
 
 type Section = 'chat' | 'queue' | 'cashflow' | 'purchasing' | 'invoices' | 'reports' | 'vendors' | 'bots' | 'mandate' | 'notifications'
 
@@ -254,7 +255,7 @@ function QueuePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPan
 function InvoicesPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
   return (
     <ul className="pt-1">
-      {summaries(useSandbox()).map((i) => (
+      {useInvoiceSummaries().map((i) => (
         <Row key={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={`${i.symbol} · ${i.number} · ${STATUS_LABEL[i.status]}`} />
       ))}
     </ul>

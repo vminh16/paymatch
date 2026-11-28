@@ -16,6 +16,7 @@ import { botOf, findThread, type ChatTarget } from './lib/threads'
 import { getMe, type Session } from './api/auth'
 import { ApiError, getState, ingest } from './sandbox/core'
 import { XmlUnparseable } from './sandbox/xml'
+import { useTenantEvents } from './api/queries'
 
 const PENDING_POLL_MS = 500
 const TITLE_MAX = 60
@@ -72,6 +73,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const qc = useQueryClient()
   const user = session.user
   const prefs = usePreferences(user.user_id)
+  useTenantEvents()
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Before paint, so the user's theme never flashes in after the public pages' colours.
   useLayoutEffect(() => applyPreferences(prefs), [prefs])

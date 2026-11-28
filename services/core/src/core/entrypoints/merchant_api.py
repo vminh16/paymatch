@@ -1919,6 +1919,18 @@ def create_merchant_app(
 
     # ---- Notifications ----
 
+    @app.get("/m/stores")
+    def list_stores(principal: SessionPrincipal = Depends(require_principal)) -> list[dict[str, Any]]:
+        clauses, params = ["tenant_id = %s"], [principal.tenant_id]
+        if principal.role == "store_manager":
+            clauses.append("store_id = ANY(%s)")
+            params.append(list(principal.store_ids))
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            return conn.execute(
+                f"SELECT store_id, name, kind, address FROM core.stores WHERE {' AND '.join(clauses)} ORDER BY name",
+                params,
+            ).fetchall()
+
     @app.get("/m/notifications")
     def list_notifications(
         unread: bool | None = Query(default=None),

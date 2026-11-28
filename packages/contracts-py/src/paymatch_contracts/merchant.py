@@ -163,6 +163,22 @@ class ReasonCode(StrEnum):
     CUSTOM = 'CUSTOM'
 
 
+class Kind(StrEnum):
+    outlet = 'outlet'
+    central_kitchen = 'central_kitchen'
+
+
+class Store(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+    name: str
+    kind: Kind
+    address: str
+
+
 type InvoiceId = Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 

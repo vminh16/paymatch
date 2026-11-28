@@ -9,12 +9,12 @@ import { vnd } from '../lib/format'
 import { STATUS_LABEL } from '../labels'
 import * as core from '../sandbox/core'
 import { SAMPLE_FILES } from '../sandbox/seed'
-import { summaryOf, useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
 import { ThinkingTimeline } from './ThinkingTimeline'
 import { Button } from './ui/button'
+import { useInvoiceView } from '../api/queries'
 
 const SEVERITY_STYLE = {
   green: { label: 'Xanh', cls: 'bg-green-soft text-green' },
@@ -38,9 +38,7 @@ type Props = {
 
 export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, paneInvoiceId }: Props) {
   const messages = conversation?.messages ?? []
-  const s = useSandbox()
-  const raw = s.invoices.find((i) => i.invoice_id === (conversation?.context?.invoice_id ?? invoiceId))
-  const invoice = raw && summaryOf(s, raw)
+  const invoice = useInvoiceView(conversation?.context?.invoice_id ?? invoiceId).summary ?? undefined
   const endRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const questions = messages.filter((m) => m.role === 'user')
@@ -118,8 +116,7 @@ function suggestionsFor(bot: BotId, invoice?: InvoiceSummary): string[] {
 
 // What this chat is about: the invoice plus the findings (and evidence) of the bot being asked.
 function ContextCard({ invoice, bot }: { invoice: InvoiceSummary; bot: BotId }) {
-  const s = useSandbox()
-  const findings = (s.invoices.find((i) => i.invoice_id === invoice.invoice_id)?.findings ?? []).filter((f) => (f.bot_id === 'system' || bot === 'chief-accountant' ? f.severity !== 'green' : f.bot_id === bot))
+  const findings = (useInvoiceView(invoice.invoice_id).invoice?.findings ?? []).filter((f) => (f.bot_id === 'system' || bot === 'chief-accountant' ? f.severity !== 'green' : f.bot_id === bot))
   return (
     <section aria-label="Bối cảnh câu hỏi" className="mb-3 rounded-2xl border border-line bg-surface px-4 py-3">
       <p className="text-xs text-muted">Đang hỏi về</p>
@@ -279,9 +276,8 @@ function DataTable({ table }: { table: Message['tables'][number] }) {
 
 // Live card for the invoice this chat is about: investigation, approval with step-up, payment progress, receipt.
 function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; bot: BotId; compact: boolean; onOpen: () => void }) {
-  const s = useSandbox()
-  const inv = s.invoices.find((i) => i.invoice_id === invoiceId)
-  if (!inv) return null
+  const { invoice: inv, summary } = useInvoiceView(invoiceId)
+  if (!inv || !summary) return null
   const sev = inv.severity ? SEVERITY_STYLE[inv.severity] : null
   return (
     <article aria-label="Hóa đơn trong cuộc trò chuyện" className="flex gap-3">
@@ -289,7 +285,7 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
       <section className="min-w-0 flex-1 rounded-2xl border border-line bg-surface">
         <header className="flex items-center gap-2 border-b border-line px-4 py-2.5">
           {sev && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', sev.cls)}>{sev.label}</span>}
-          <span className="min-w-0 truncate text-sm font-medium">{s.vendors.find((v) => v.vendor_id === inv.vendor_id)?.name ?? inv.parsed.untrusted.seller_name}</span>
+          <span className="min-w-0 truncate text-sm font-medium">{summary.vendor_name ?? inv.parsed.untrusted.seller_name}</span>
           <span className="shrink-0 text-xs text-muted">{inv.parsed.number} · {STATUS_LABEL[inv.status]}</span>
           <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums">{vnd(inv.parsed.total_vnd)}</span>
           <Button size="icon" aria-label="Mở chi tiết hóa đơn" title="Mở chi tiết, bằng chứng, hóa đơn gốc" onClick={onOpen} className="size-8 shrink-0 text-muted">
