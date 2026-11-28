@@ -174,7 +174,7 @@ describe('RightPane', () => {
 
   it.each(['scheduled', 'paying', 'auto_pay_eligible'] as const)('shows %s progress without payment actions', async (status) => {
     await showDecisionInvoice('inv_cups_0412', { detail: { status }, actions: [] })
-    expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).toBeVisible())
     expect(screen.queryByRole('button', { name: 'Trả ngay hôm nay' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Hủy lịch trả' })).toBeNull()
   })

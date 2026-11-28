@@ -159,3 +159,61 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
     return fakeFetch(url, init)
   }
 }
+
+export const ACCOUNT_CHANGE_INVOICE_ID = 'inv_account_change_fixture'
+export const VENDOR_API = '/m/vendors/ven_1'
+export const VERIFICATIONS_API = '/m/vendor-verifications?vendor_id=ven_1'
+export const VERIFICATION_API = '/m/vendor-verifications/vvf_fixture'
+export const STEP_UP_PREVIEW_API = '/m/step-up-previews'
+export const PERSONAL_ACCOUNT_DETAIL = 'Tên tài khoản phải trùng tên nhà cung cấp.'
+
+export function accountChangeFetch({ callback, stale = false, acceptAccount = false }: {
+  callback?: 'confirmed' | 'denied_by_vendor' | null
+  stale?: boolean
+  acceptAccount?: boolean
+} = {}) {
+  let hasVerification = callback !== undefined
+  let verification = {
+    verification_id: 'vvf_fixture', vendor_id: 'ven_1', target_status: 'verified', status: 'pending',
+    proposed_account: { bank_code: 'ACB', account_number: '2468135791', account_name: 'Công ty Sữa Mẫu' },
+    callback: callback ? { result: callback } : null,
+  }
+  const fallback = decisionFetch()
+  return (url: string, init?: RequestInit) => {
+    if (url === `/m/invoices/${ACCOUNT_CHANGE_INVOICE_ID}`) {
+      return reply(200, invoice(ACCOUNT_CHANGE_INVOICE_ID, { status: 'blocked', severity: 'red', reason_codes: ['PAYEE_CHANGE_REQUEST'], allowed_actions: ['reject'] }))
+    }
+    if (url === `/m/invoices/${ACCOUNT_CHANGE_INVOICE_ID}/findings`) return reply(200, [])
+    if (url === VENDOR_API) return reply(200, {
+      name: 'Công ty Sữa Mẫu', phone_on_file_masked: '090***432',
+      accounts: [{ kind: 'bank_account', status: 'verified', bank_code: 'VCB', bank_name: 'Vietcombank', account_number_masked: '••••1234' }],
+    })
+    if (url === VERIFICATIONS_API) return reply(200, { items: hasVerification ? [verification] : [], next_cursor: null })
+    if (url === `${VENDOR_API}/account-changes`) {
+      if (acceptAccount) {
+        hasVerification = true
+        verification = { ...verification, proposed_account: JSON.parse(String(init?.body)).proposed_account }
+        return reply(201, verification)
+      }
+      return reply(422, { code: 'VALIDATION_FAILED', detail: PERSONAL_ACCOUNT_DETAIL, errors: [{ code: 'PERSONAL_ACCOUNT_NOT_ALLOWED', field: 'proposed_account' }] })
+    }
+    if (url === `${VERIFICATION_API}:record-callback`) {
+      verification = { ...verification, callback: { result: JSON.parse(String(init?.body)).result } }
+      return reply(200, verification)
+    }
+    if (url === STEP_UP_PREVIEW_API) return reply(200, { action_hash: 'verification_preview_hash' })
+    if (url === `${VERIFICATION_API}:approve`) {
+      if (stale) {
+        verification = { ...verification, callback: null }
+        return reply(403, { code: 'STEP_UP_INVALID', detail: 'Dữ liệu xác minh đã thay đổi.' })
+      }
+      verification = { ...verification, status: 'approved' }
+      return reply(200, { verification })
+    }
+    if (url === `${VERIFICATION_API}:reject`) {
+      verification = { ...verification, status: 'rejected' }
+      return reply(200, verification)
+    }
+    return fallback(url, init)
+  }
+}

@@ -8,6 +8,7 @@ import type { MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
+import { approveVendorVerification, createAccountChange, getLatestAccountChange, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount } from '../api/vendors'
 import { BOTS } from '../bots'
 import { reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
@@ -67,7 +68,12 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
       case 'pending_approval':
         return <RealPendingDecision key={invoiceId} invoice={invoice} />
       case 'blocked':
-        return <Unlock key={invoiceId} invoice={invoice} renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined} />
+        return <Unlock
+          key={invoiceId}
+          invoice={invoice}
+          renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined}
+          accountChange={invoice.vendor_id && <RealAccountChange key={invoice.vendor_id} vendorId={invoice.vendor_id} invoiceId={invoiceId} onAsk={onAsk} />}
+        />
       case 'approved':
       case 'scheduled':
       case 'paying':
@@ -706,7 +712,7 @@ function SandboxUnlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: Bot
   return <Unlock
     invoice={invoice}
     renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
-    accountChange={<AccountChange invoice={invoice} onAsk={onAsk} />}
+    accountChange={<SandboxAccountChange invoice={invoice} onAsk={onAsk} />}
     escrow={<EscrowSetup invoice={invoice} />}
   />
 }
@@ -727,7 +733,7 @@ function Unlock({ invoice, renderReject, accountChange, escrow }: {
   )
 }
 
-function AccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
+function SandboxAccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
   const s = useSandbox()
   const [signing, setSigning] = useState(false)
   const { error, run } = useRun()
@@ -735,21 +741,151 @@ function AccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: Bot
   const v = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'verified' && x.status !== 'approved')
   const current = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && a.status === 'verified' && a.kind === 'bank_account')
   if (!vendor) return null
-  if (!v) return <p className="text-[13px] text-muted">Chưa có yêu cầu đổi tài khoản nào được ghi nhận cho người bán này.</p>
+  return <AccountChange
+    vendorName={vendor.name}
+    phone={vendor.phone_on_file}
+    current={current && `${current.bank_name} ${current.account_number}`}
+    verification={v}
+    error={error}
+    onAsk={onAsk}
+    onRecord={v && ((result) => run(() => core.recordCallback(v.verification_id, result)))}
+    onReject={v && (() => run(() => core.rejectVerification(v.verification_id, DENIED_ACCOUNT_NOTE)))}
+    onApprove={() => setSigning(true)}
+    renderSigning={v && signing ? (summary) => <StepUp
+      actionHash={core.verificationActionHash(v.verification_id)}
+      summary={summary}
+      onCancel={() => setSigning(false)}
+      onProof={(proof) => {
+        if (!run(() => core.approveVerification(v.verification_id, proof))) setSigning(false)
+      }}
+    /> : undefined}
+  />
+}
+
+const DENIED_ACCOUNT_NOTE = 'Người bán xác nhận không yêu cầu đổi'
+
+function RealAccountChange({ vendorId, invoiceId, onAsk }: { vendorId: string; invoiceId: string; onAsk?: (bot: BotId) => void }) {
+  const qc = useQueryClient()
+  const owner = readSession()?.user.role === 'owner'
+  const vendorKey = ['vendor', vendorId]
+  const verificationsKey = ['vendor-verifications', vendorId]
+  const vendor = useQuery({ queryKey: vendorKey, queryFn: () => getVendor(vendorId), retry: false })
+  const verification = useQuery({ queryKey: verificationsKey, queryFn: () => getLatestAccountChange(vendorId), retry: false })
+  const [signing, setSigning] = useState<{ id: string; actionHash: string } | null>(null)
+  const write = useMutation({
+    mutationFn: (execute: () => Promise<unknown>) => execute(),
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: vendorKey }),
+      qc.invalidateQueries({ queryKey: verificationsKey }),
+      invalidateInvoice(qc, invoiceId),
+    ]),
+  })
+  const preview = useMutation({
+    mutationFn: previewVendorVerification,
+    onSuccess: ({ action_hash }, id) => setSigning({ id, actionHash: action_hash }),
+  })
+  const error = write.error ?? preview.error ?? vendor.error ?? verification.error
+  const message = error ? actionError(error) : null
+  if (!vendor.data || verification.data === undefined || vendor.isError || verification.isError) return <ErrorLine error={message} />
+
+  const v = verification.data
+  const current = vendor.data.accounts.find((account) => account.status === 'verified' && account.kind === 'bank_account')
+  return <AccountChange
+    vendorName={vendor.data.name}
+    phone={vendor.data.phone_on_file_masked}
+    current={current && `${current.bank_name ?? current.bank_code ?? ''} ${current.account_number_masked ?? ''}`.trim()}
+    verification={v && { ...v, proposed_account: { ...v.proposed_account, bank_name: v.proposed_account.bank_code } }}
+    error={message}
+    busy={write.isPending || preview.isPending}
+    onAsk={onAsk}
+    onCreate={(account) => write.mutate(() => createAccountChange(vendorId, invoiceId, account))}
+    onRecord={v ? (result) => {
+      preview.reset()
+      write.mutate(() => recordVendorCallback(v.verification_id, result))
+    } : undefined}
+    onReject={v && owner ? () => write.mutate(() => rejectVendorVerification(v.verification_id, DENIED_ACCOUNT_NOTE)) : undefined}
+    onApprove={v && owner ? () => {
+      write.reset()
+      preview.mutate(v.verification_id)
+    } : undefined}
+    renderSigning={owner && v && signing?.id === v.verification_id ? (summary) => <RealStepUp
+      actionHash={signing.actionHash}
+      summary={summary}
+      onCancel={() => setSigning(null)}
+      onProof={async (proof) => {
+        try {
+          await write.mutateAsync(() => approveVendorVerification(signing.id, proof))
+        } finally {
+          setSigning(null)
+        }
+      }}
+    /> : undefined}
+  />
+}
+
+function AccountChange({ vendorName, phone, current, verification: v, error, busy, onAsk, onCreate, onRecord, onReject, onApprove, renderSigning }: {
+  vendorName: string
+  phone: string
+  current?: string
+  verification?: {
+    status: 'pending' | 'approved' | 'rejected'
+    proposed_account: { bank_name: string; account_number: string; account_name: string }
+    callback: { result: CallbackResult } | null
+  } | null
+  error: string | null
+  busy?: boolean
+  onAsk?: (bot: BotId) => void
+  onCreate?: (account: ProposedAccount) => void
+  onRecord?: (result: CallbackResult) => void
+  onReject?: () => void
+  onApprove?: () => void
+  renderSigning?: (summary: string) => ReactNode
+}) {
+  if (!v) return <>
+    <p className="text-[13px] text-muted">Chưa có yêu cầu đổi tài khoản nào được ghi nhận cho người bán này.</p>
+    {onCreate && (
+      <form className="space-y-2" onSubmit={(event) => {
+        event.preventDefault()
+        const fields = new FormData(event.currentTarget)
+        const bank_code = String(fields.get('bank_code')).trim()
+        const account_number = String(fields.get('account_number')).trim()
+        const account_name = String(fields.get('account_name')).trim()
+        if (!busy && bank_code && account_number && account_name) onCreate({ bank_code, account_number, account_name })
+      }}>
+        <label className="block">
+          <span className="text-xs text-muted">Mã ngân hàng</span>
+          <input name="bank_code" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">Số tài khoản</span>
+          <input name="account_number" inputMode="numeric" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+        </label>
+        <label className="block">
+          <span className="text-xs text-muted">Tên chủ tài khoản</span>
+          <input name="account_name" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+        </label>
+        <Button type="submit" variant="primary" className="w-full" disabled={busy}>Ghi nhận yêu cầu đổi tài khoản</Button>
+      </form>
+    )}
+    <ErrorLine error={error} />
+  </>
   if (v.status === 'rejected')
-    return <Notice tone="muted">Bạn đã không chấp nhận tài khoản mới; tài khoản cũ giữ nguyên. Hóa đơn vẫn khóa vì tin nhắn đổi tài khoản: nếu người bán gửi lại hóa đơn sạch thì duyệt hóa đơn đó, hóa đơn này nên từ chối.</Notice>
+    return <>
+      <Notice tone="muted">Bạn đã không chấp nhận tài khoản mới; tài khoản cũ giữ nguyên. Hóa đơn vẫn khóa vì tin nhắn đổi tài khoản: nếu người bán gửi lại hóa đơn sạch thì duyệt hóa đơn đó, hóa đơn này nên từ chối.</Notice>
+      <ErrorLine error={error} />
+    </>
   const result = v.callback?.result
   return (
     <div className="space-y-3 text-[13px]">
       <Rows
         rows={[
-          ['Đang dùng', current ? `${current.bank_name} ${current.account_number}` : 'Chưa có'],
+          ['Đang dùng', current || 'Chưa có'],
           ['Đề nghị đổi', `${v.proposed_account.bank_name} ${v.proposed_account.account_number}, ${v.proposed_account.account_name}`],
         ]}
       />
       <Steps
         steps={[
-          { label: `Gọi số lưu trong hợp đồng: ${vendor.phone_on_file}`, meta: 'Không gọi số trong tin nhắn hay trên hóa đơn', state: result === 'confirmed' ? 'done' : 'running' },
+          { label: `Gọi số lưu trong hợp đồng: ${phone}`, meta: 'Không gọi số trong tin nhắn hay trên hóa đơn', state: result === 'confirmed' ? 'done' : 'running' },
           { label: 'Xác thực để cập nhật danh bạ', meta: 'Tài khoản cũ ngừng dùng, hóa đơn được điều tra lại', state: result === 'confirmed' ? 'running' : 'todo' },
         ]}
       />
@@ -758,28 +894,21 @@ function AccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: Bot
           {result === 'not_reachable' && <Notice tone="amber">Lần gọi trước không liên lạc được. Gọi lại trước khi làm gì tiếp.</Notice>}
           <p className="text-xs text-muted">Kết quả cuộc gọi</p>
           <div className="grid gap-1.5">
-            <Button variant="outline" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'confirmed'))}>Người bán xác nhận có đổi tài khoản</Button>
-            <Button variant="outline" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'denied_by_vendor'))}>Người bán nói không hề yêu cầu đổi</Button>
-            <Button variant="ghost" size="sm" onClick={() => run(() => core.recordCallback(v.verification_id, 'not_reachable'))}>Không liên lạc được</Button>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => onRecord?.('confirmed')}>Người bán xác nhận có đổi tài khoản</Button>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => onRecord?.('denied_by_vendor')}>Người bán nói không hề yêu cầu đổi</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRecord?.('not_reachable')}>Không liên lạc được</Button>
           </div>
         </div>
       ) : result === 'denied_by_vendor' ? (
         <div className="space-y-2">
           <Notice tone="red" icon={<CircleAlert size={15} />}>Người bán không yêu cầu đổi: tin nhắn là giả mạo. Không chuyển vào tài khoản mới.</Notice>
-          <Button variant="outline" className="w-full" onClick={() => run(() => core.rejectVerification(v.verification_id, 'Người bán xác nhận không yêu cầu đổi'))}>Ghi nhận và giữ tài khoản cũ</Button>
+          {onReject && <Button variant="outline" className="w-full" disabled={busy} onClick={onReject}>Ghi nhận và giữ tài khoản cũ</Button>}
           {onAsk && <Button variant="ghost" size="sm" className="w-full" onClick={() => onAsk('fraud-control')}>Hỏi Chống gian lận nên làm gì tiếp</Button>}
         </div>
-      ) : signing ? (
-        <StepUp
-          actionHash={core.verificationActionHash(v.verification_id)}
-          summary={`đổi tài khoản nhận của ${vendor.name} sang ${v.proposed_account.bank_name} ${v.proposed_account.account_number}`}
-          onCancel={() => setSigning(false)}
-          onProof={(proof) => {
-            if (!run(() => core.approveVerification(v.verification_id, proof))) setSigning(false)
-          }}
-        />
+      ) : renderSigning ? (
+        renderSigning(`đổi tài khoản nhận của ${vendorName} sang ${v.proposed_account.bank_name} ${v.proposed_account.account_number}`)
       ) : (
-        <Button variant="primary" className="w-full" onClick={() => setSigning(true)}>Xác thực đổi tài khoản</Button>
+        onApprove && <Button variant="primary" className="w-full" disabled={busy} onClick={onApprove}>Xác thực đổi tài khoản</Button>
       )}
       <ErrorLine error={error} />
     </div>

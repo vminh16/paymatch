@@ -1,5 +1,9 @@
-import { expect, test } from '@playwright/test'
-import { openInvoice, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
+import { readFile } from 'node:fs/promises'
+import { expect, test, type Page } from '@playwright/test'
+import type { ApiFinding, ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
+import type { CallbackResult, ProposedAccount, VendorDetail } from '../src/api/vendors'
+import { unlockOf } from '../src/lib/unlock'
+import { apiGet, openInvoice, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -55,22 +59,116 @@ test.fixme('F12 milk: red -> verified call -> step-up -> re-investigation -> yel
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 7.
-test.fixme('F12 branch: vendor denies the change -> keep old account, invoice stays red, can only be rejected (no letter)', async ({ page }) => {
+const verifiedBankAccounts = (vendor: VendorDetail) =>
+  vendor.accounts.filter((account) => account.kind === 'bank_account' && account.status === 'verified')
+
+async function findBlockedAccountChange(page: Page, messageId?: string) {
+  const query = new URLSearchParams({ status: 'blocked', severity: 'red', reason_code: 'PAYEE_CHANGE_REQUEST', limit: '200' })
+  while (true) {
+    const { items, next_cursor } = await apiGet<{ items: ApiInvoiceSummary[]; next_cursor: string | null }>(page, `/m/invoices?${query}`)
+    for (const { invoice_id, vendor_id, reason_codes } of items) {
+      if (!vendor_id || unlockOf(reason_codes) !== 'account_change') continue
+      const invoice = await apiGet<ApiInvoice>(page, `/m/invoices/${invoice_id}`)
+      if (messageId && !invoice.untrusted.messages.some((message) => message.message_id === messageId)) continue
+      const vendorPath = `/m/vendors/${vendor_id}`
+      const vendor = await apiGet<VendorDetail>(page, vendorPath)
+      if (verifiedBankAccounts(vendor).length) return { invoice, vendor, vendorId: vendor_id, vendorPath }
+    }
+    if (!next_cursor) return null
+    query.set('cursor', next_cursor)
+  }
+}
+
+type Verification = {
+  verification_id: string
+  target_status: 'verified' | 'escrow_only'
+  status: 'pending' | 'approved' | 'rejected'
+  origin: { kind: string; ref_id: string }
+  proposed_account: ProposedAccount
+  callback: { result: CallbackResult } | null
+}
+
+async function latestAccountChange(page: Page, vendorId: string) {
+  const query = new URLSearchParams({ vendor_id: vendorId })
+  query.append('status', 'pending')
+  query.append('status', 'rejected')
+  while (true) {
+    const { items, next_cursor } = await apiGet<{ items: Verification[]; next_cursor: string | null }>(page, `/m/vendor-verifications?${query}`)
+    const verification = items.find((item) => item.target_status === 'verified')
+    if (verification || !next_cursor) return verification
+    query.set('cursor', next_cursor)
+  }
+}
+
+test('F12 live: vendor denies the account change and keeps the verified bank account', async ({ page }) => {
+  test.skip(process.env.E2E_LIVE_AGENT !== '1', 'needs the live agent (set E2E_LIVE_AGENT=1)')
+  test.setTimeout(660_000)
+  const err = watchErrors(page)
   await signIn(page)
-  const pane = await openInvoice(page, 'Sữa Đồng Xanh', '0001180')
-  await pane.getByRole('button', { name: 'Người bán nói không hề yêu cầu đổi' }).click()
-  await expect(pane.getByText('Người bán không yêu cầu đổi: tin nhắn là giả mạo')).toBeVisible()
-  await shot(page, '07-milk-denied-by-vendor')
+
+  let target = await findBlockedAccountChange(page)
+  if (!target) {
+    const sent = await page.request.post('/sim/scenario/invoices:send', { data: { template_id: 'SCAM_BEC_EMAIL_DOMAIN' } })
+    await expect(sent).toBeOK()
+    const { message_id } = await sent.json() as { message_id: string }
+    expect(message_id).toBeTruthy()
+    await expect.poll(async () => {
+      target = await findBlockedAccountChange(page, message_id)
+      return Boolean(target)
+    }, { timeout: 600_000, intervals: [2_000, 5_000, 10_000], message: 'BEC invoice is blocked with PAYEE_CHANGE_REQUEST' }).toBe(true)
+  }
+  if (!target) throw new Error('Blocked F12 invoice not found')
+  const { invoice, vendor, vendorId, vendorPath } = target
+  const previous = await latestAccountChange(page, vendorId)
+  test.skip(previous?.status === 'rejected', 'F12 verification already rejected; reseed with make up')
+
+  // Merchant evidence supplies the requested number. The sim fixture maps it to a bank code.
+  const { external_bank_accounts: bankAccounts } = JSON.parse(await readFile(
+    new URL('../../../services/sim-world/data/demo/wallets.json', import.meta.url), 'utf8',
+  )) as { external_bank_accounts: Pick<ProposedAccount, 'bank_code' | 'account_number'>[] }
+  const findings = await apiGet<ApiFinding[]>(page, `/m/invoices/${invoice.invoice_id}/findings`)
+  const messageRefs = findings.filter((finding) => finding.reason_codes.includes('PAYEE_CHANGE_REQUEST'))
+    .flatMap((finding) => finding.evidence.filter((evidence) => evidence.kind === 'message').map((evidence) => evidence.ref_id))
+  const citedMessages = invoice.untrusted.messages.filter((message) => messageRefs.includes(message.message_id))
+  const messages = citedMessages.length ? citedMessages : invoice.untrusted.messages
+  const messageNumbers = messages.flatMap((message) => message.body.text.match(/\b\d+\b/g) ?? [])
+  const requested = bankAccounts.find((account) => messageNumbers.includes(account.account_number))
+    ?? bankAccounts.find((account) => account.account_number === invoice.untrusted.seller_bank_account?.number)
+  if (!requested) throw new Error(`No requested account in the invoice evidence matches the demo bank fixture for ${invoice.invoice_id}`)
+  const proposed = { bank_code: requested.bank_code, account_number: requested.account_number, account_name: vendor.name }
+
+  const pane = await openInvoice(page, invoice.vendor_name ?? vendor.name, invoice.number)
+  await expect(pane.getByText('Đỏ', { exact: true })).toBeVisible()
+  await expect(pane.getByText('Bị khóa', { exact: true })).toBeVisible()
+  let verification = previous
+  if (verification) {
+    expect(verification.origin).toMatchObject({ kind: 'invoice', ref_id: invoice.invoice_id })
+    expect(verification.proposed_account).toMatchObject(proposed)
+  } else {
+    await pane.getByLabel('Mã ngân hàng').fill(proposed.bank_code)
+    await pane.getByLabel('Số tài khoản').fill(proposed.account_number)
+    await pane.getByLabel('Tên chủ tài khoản').fill(proposed.account_name)
+    const [created] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith(`${vendorPath}/account-changes`) && response.request().method() === 'POST'),
+      pane.getByRole('button', { name: 'Ghi nhận yêu cầu đổi tài khoản' }).click(),
+    ])
+    expect(created.status()).toBe(201)
+    verification = await created.json() as Verification
+  }
+
+  if (verification.callback?.result !== 'denied_by_vendor') {
+    await pane.getByRole('button', { name: 'Người bán nói không hề yêu cầu đổi' }).click()
+  }
+  await expect(pane.getByText(/Người bán không yêu cầu đổi: tin nhắn là giả mạo/)).toBeVisible()
   await pane.getByRole('button', { name: 'Ghi nhận và giữ tài khoản cũ' }).click()
   await expect(pane.getByText(/Bạn đã không chấp nhận tài khoản mới/)).toBeVisible()
-  await expect(pane.locator('div.flex-1 > div').first().getByText('Bị khóa', { exact: true })).toBeVisible()
-  await pane.getByRole('button', { name: 'Từ chối hóa đơn' }).first().click()
-  await expect(pane.getByText(/Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo/)).toBeVisible()
-  await pane.getByRole('button', { name: 'Từ chối hóa đơn' }).last().click()
-  await expect(pane.locator('div.flex-1 > div').first().getByText('Đã từ chối', { exact: true })).toBeVisible()
-  await expect(pane.getByText('Dấu hiệu lừa đảo đã gửi ẩn danh cho mạng cảnh báo chéo của MoMo')).toBeVisible()
-  await shot(page, '07-milk-rejected-fraud')
+  await expect(pane.getByText('Bị khóa', { exact: true })).toBeVisible()
+
+  const rejected = await apiGet<Verification>(page, `/m/vendor-verifications/${verification.verification_id}`)
+  expect(rejected).toMatchObject({ status: 'rejected', callback: { result: 'denied_by_vendor' } })
+  expect(verifiedBankAccounts(await apiGet<VendorDetail>(page, vendorPath))).toEqual(verifiedBankAccounts(vendor))
+  await shot(page, '30-account-change-rejected')
+  err.expectNone()
 })
 
 // shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 7.
