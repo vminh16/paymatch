@@ -202,6 +202,8 @@ function UserMessage({ message }: { message: Message }) {
 function AssistantMessage({ message, bot, onAction }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void }) {
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
+  // shortcut: step 9 will wire bulk approval to merchant data.
+  const actions = message.proposed_actions.filter((a) => a.kind !== 'preview_bulk_approval')
   return (
     <article className="flex gap-3">
       <BotAvatar id={bot} size={40} className="-mt-1" mood={pending ? 'thinking' : 'idle'} />
@@ -224,9 +226,9 @@ function AssistantMessage({ message, bot, onAction }: { message: Message; bot: B
             {message.tables.map((t) => (
               <DataTable key={t.title} table={t} />
             ))}
-            {message.proposed_actions.length > 0 && (
+            {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
-                {message.proposed_actions.map((a, i) => (
+                {actions.map((a, i) => (
                   <Button key={a.kind} variant={i === 0 ? 'primary' : 'outline'} size="sm" onClick={() => onAction(a)}>
                     {a.label}
                   </Button>

@@ -1,5 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { readSession } from '../lib/session'
 import type { JobEvent } from '../sandbox/model'
 import { ApiError } from './http'
 import { getFindings, getInvoice, listInvoices, listStores, toInvoiceView, toSummary } from './invoices'
@@ -25,15 +26,21 @@ export function useNotifications() {
 
 // One invoice in the screen-model shape (sandbox Invoice) plus its list summary; null while loading or when not found.
 export function useInvoiceView(invoiceId: string | null | undefined) {
+  const canReadFindings = readSession()?.user.role !== 'store_manager'
   const stores = useStores().data ?? []
   const [inv, findings] = useQueries({
     queries: [
       { queryKey: ['invoice', invoiceId], queryFn: () => getInvoice(invoiceId!), enabled: !!invoiceId, retry },
-      { queryKey: ['findings', invoiceId], queryFn: () => getFindings(invoiceId!), enabled: !!invoiceId, retry },
+      { queryKey: ['findings', invoiceId], queryFn: () => getFindings(invoiceId!), enabled: !!invoiceId && canReadFindings, retry },
     ],
   })
-  if (!inv.data || !findings.data) return { invoice: null, summary: null, loading: inv.isPending && !!invoiceId }
-  return { invoice: toInvoiceView(inv.data, findings.data), summary: toSummary(inv.data, stores), loading: false }
+  const visibleFindings = canReadFindings ? findings.data : []
+  if (!inv.data || !visibleFindings) {
+    const loading = !!invoiceId && !inv.isError && (!canReadFindings || !findings.isError)
+      && (inv.isPending || (canReadFindings && findings.isPending))
+    return { invoice: null, summary: null, loading }
+  }
+  return { invoice: toInvoiceView(inv.data, visibleFindings), summary: toSummary(inv.data, stores), loading: false }
 }
 
 export function useLatestJobId(invoiceId: string) {

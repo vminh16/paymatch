@@ -127,7 +127,14 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
 function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: ChatTarget) => void }) {
   const [anchor, setAnchor] = useState<Finding['evidence'][number]['anchor'] | null>(null)
   const { invoice, summary, loading } = useInvoiceView(invoiceId)
-  if (loading) return null
+  if (loading) return (
+    <div role="status" className="space-y-3 p-5 motion-safe:animate-pulse">
+      <span className="sr-only">Đang tải hóa đơn</span>
+      <div aria-hidden className="h-5 w-2/3 rounded bg-ground" />
+      <div aria-hidden className="h-4 w-1/2 rounded bg-ground" />
+      <div aria-hidden className="h-28 rounded-xl bg-ground" />
+    </div>
+  )
   if (!invoice || !summary) return <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
   const sev = invoice.severity ? SEVERITY[invoice.severity] : null
   const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, bot, f))
@@ -260,18 +267,11 @@ function TraceSection({ invoiceId }: { invoiceId: string }) {
 }
 
 function QueueView({ onPane }: { onPane: (p: Pane) => void }) {
-  const s = useSandbox()
+  // shortcut: step 9 will supply bulk eligibility from the merchant API.
   const queue = useInvoiceSummaries().filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
-  const bulk = s.invoices.filter((i) => i.status === 'pending_approval' && !i.verification_required && core.approvalPreview(i.invoice_id).allowed_methods.includes('bulk'))
   const groups: [Severity, string][] = [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
   return (
     <>
-      {bulk.length > 0 && (
-        <div className="border-b border-line px-5 py-4">
-          <Button variant="primary" className="w-full" onClick={() => onPane({ kind: 'bulk' })}>Duyệt hàng loạt {bulk.length} khoản nhỏ</Button>
-          <p className="mt-1.5 text-xs text-muted">Chỉ những khoản quy tắc chi tiền cho phép duyệt một lần; khoản đỏ và khoản cần gọi xác minh không bao giờ vào đây.</p>
-        </div>
-      )}
       {queue.length === 0 && <p className="p-5 text-sm text-muted">Không còn hóa đơn nào chờ bạn.</p>}
       {groups.map(([sev, label]) => {
         const list = queue.filter((i) => i.severity === sev)

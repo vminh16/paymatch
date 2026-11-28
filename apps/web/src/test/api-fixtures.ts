@@ -93,6 +93,11 @@ export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Respon
 }
 export const fakeFetch = (url: string, init?: RequestInit) => fakeMerchantApi(url, init) ?? reply(404, { code: 'NOT_FOUND' })
 
+export const storeManagerFetch = (fetchInvoice = fakeFetch) => (url: string, init?: RequestInit) =>
+  url.endsWith('/findings') || url.endsWith('/approval-preview') || url.startsWith('/m/escrows/')
+    ? reply(403, { code: 'FORBIDDEN' })
+    : fetchInvoice(url, init)
+
 export const APPROVAL_API = '/m/invoices/inv_cups_0412'
 export const CHALLENGE_API = '/sim/identity/step-up-challenges'
 export const VERIFY_API = `${CHALLENGE_API}/chl_fixture:verify`

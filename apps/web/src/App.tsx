@@ -109,7 +109,6 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       const blocked = getState().invoices.find((i) => i.vendor_id === a.target_ids[0] && i.status === 'blocked')
       if (blocked) setPane({ kind: 'invoice', invoiceId: blocked.invoice_id })
     }
-    if (a.kind === 'preview_bulk_approval') setPane({ kind: 'bulk' })
   }
 
   const upload = async (file: File | Blob, name: string): Promise<string | null> => {

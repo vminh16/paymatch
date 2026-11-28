@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as core from '../sandbox/core'
-import { APPROVAL_API, CHALLENGE_API, VERIFY_API, decisionFetch, fakeFetch } from '../test/api-fixtures'
+import { saveSession } from '../lib/session'
+import { APPROVAL_API, CHALLENGE_API, VERIFY_API, decisionFetch, fakeFetch, storeManagerFetch } from '../test/api-fixtures'
 import { RightPane, type Pane } from './RightPane'
 
 beforeEach(() => {
@@ -10,6 +11,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
 afterEach(() => {
+  vi.useRealTimers()
   sessionStorage.clear()
   vi.unstubAllGlobals()
 })
@@ -47,6 +49,34 @@ const submitOtp = async (otp: string) => {
 }
 
 describe('RightPane', () => {
+  it('opens an invoice for a store manager without fetching or displaying findings', async () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'store_manager', store_ids: ['sto_q1'] } })
+    const fetch = vi.fn(storeManagerFetch())
+    vi.stubGlobal('fetch', fetch)
+    await showInvoice('inv_cups_0412')
+    expect(screen.getByText('Bao bì Mẫu')).toBeVisible()
+    expect(screen.queryByText(/Kết luận của từng bot/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Duyệt|Từ chối/ })).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/findings'))).toBe(false)
+  })
+
+  it('shows an accessible loading placeholder until the invoice pane is ready', async () => {
+    let finishFindings!: () => void
+    const findingsReady = new Promise<void>((resolve) => { finishFindings = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/findings')) await findingsReady
+      return fakeFetch(url, init)
+    }))
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><RightPane pane={{ kind: 'invoice', invoiceId: 'inv_cups_0412' }} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} /></QueryClientProvider>)
+    expect(screen.getByRole('status')).toHaveTextContent('Đang tải hóa đơn')
+    await waitFor(() => expect(client.getQueryState(['invoice', 'inv_cups_0412'])?.status).toBe('success'))
+    expect(screen.getByRole('status')).toBeInTheDocument()
+    finishFindings()
+    expect(await screen.findByText('Hóa đơn gốc')).toBeVisible()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('a red invoice has no approve button and says the one way to unlock it', async () => {
     await showDecisionInvoice('inv_milk_1180')
     expect(screen.queryByRole('button', { name: /^Duyệt/ })).toBeNull()
@@ -162,6 +192,22 @@ describe('RightPane', () => {
     expect(screen.queryByLabelText('Biên nhận chi tiền')).toBeNull()
   })
 
+  it('keeps a future payment waiting until midnight in Vietnam', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T16:59:59Z'))
+    const ready = showDecisionInvoice('inv_cups_0412', {
+      detail: {
+        status: 'scheduled', scheduled_for: '2026-12-02',
+      },
+      actions: [],
+    })
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    await ready
+    expect(screen.getByText('Hẹn trả T4 02/12')).toHaveClass('text-muted')
+    await act(() => vi.advanceTimersByTimeAsync(900))
+    expect(screen.getByText('Hẹn trả T4 02/12')).not.toHaveClass('text-muted')
+  })
+
   it('cancels a scheduled payment and returns to the approval decision', async () => {
     const { posts } = await showDecisionInvoice('inv_cups_0412', {
       detail: { status: 'scheduled', scheduled_for: '2026-12-02' }, actions: ['cancel_payment'],
@@ -236,6 +282,12 @@ describe('RightPane', () => {
     const onPane = show({ kind: 'queue' })
     fireEvent.click(await screen.findByRole('button', { name: /Bao bì Mẫu/ }))
     expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
+  })
+
+  it('shows the API queue without a bulk action based on sandbox invoices', async () => {
+    show({ kind: 'queue' })
+    expect(await screen.findByRole('button', { name: /Bao bì Mẫu/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Duyệt hàng loạt/ })).toBeNull()
   })
   it('quotes the hidden instruction itself as evidence, marked as not followed', async () => {
     await showInvoice('inv_syrup_0007')

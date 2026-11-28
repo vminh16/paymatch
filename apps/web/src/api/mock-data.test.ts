@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { seedConversations } from './mock-data'
 import { evidenceReply } from '../sandbox/view'
+import { ACCOUNT_CHANGE_INVOICE_ID } from '../test/api-fixtures'
 
 const CODE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/
 
 describe('evidenceReply', () => {
+  it('directs a question about an API-only blocked invoice to the invoice pane', () => {
+    const { text, tables } = evidenceReply(ACCOUNT_CHANGE_INVOICE_ID)
+    expect(text).toMatch(/chưa kết nối với dữ liệu thật/i)
+    expect(text).toMatch(/đọc kết luận.*khung hóa đơn/i)
+    expect(tables).toEqual([])
+  })
+
   it('lists the concrete evidence for a red invoice, quoting seller text', () => {
     const { text, tables } = evidenceReply('inv_syrup_0007')
     expect(text).toContain('Chống gian lận')

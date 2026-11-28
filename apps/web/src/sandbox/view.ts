@@ -46,7 +46,11 @@ const QUOTE_NOTE = 'Phần trong ngoặc kép là nguyên văn người bán vi�
 // Chat answer about one invoice, built from its current findings: every non-green one, with evidence as a table.
 export function evidenceReply(invoiceId: string, botId?: BotId): Pick<Message, 'text' | 'tables'> {
   const inv = core.getState().invoices.find((i) => i.invoice_id === invoiceId)
-  const findings = (inv?.findings ?? []).filter((f) => f.severity !== 'green' && (!botId || botId === 'chief-accountant' || f.bot_id === botId))
+  // shortcut: step 10 will connect chat to real invoice data.
+  if (!inv) return { text: 'Chat chưa kết nối với dữ liệu thật. Bạn có thể đọc kết luận trong khung hóa đơn.', tables: [] }
+  const scoped = inv.findings.filter((f) => !botId || botId === 'chief-accountant' || f.bot_id === botId)
+  if (scoped.length === 0) return { text: 'Chưa có kết luận cho phần việc này. Bạn có thể xem chi tiết trong khung hóa đơn.', tables: [] }
+  const findings = scoped.filter((f) => f.severity !== 'green')
   if (findings.length === 0) return { text: 'Phần việc này không thấy vấn đề: số liệu khớp hợp đồng, phiếu nhập và tài khoản đã xác minh.', tables: [] }
   const evidence = findings.flatMap((f) => f.evidence)
   const red = findings.some((f) => f.severity === 'red')

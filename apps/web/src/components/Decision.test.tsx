@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveSession } from '../lib/session'
-import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch } from '../test/api-fixtures'
+import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch, storeManagerFetch } from '../test/api-fixtures'
 import { DecisionArea } from './Decision'
 
 let closeStream: (() => void) | undefined
@@ -71,6 +71,16 @@ it('shows completed bot states when the stream has no events', async () => {
   expect(screen.getAllByLabelText('Có điểm cần xem')).toHaveLength(2)
   expect(screen.getByRole('img', { name: 'cold-chain' })).toBeVisible()
   expect(screen.queryByText('chờ lượt')).toBeNull()
+})
+
+it('replaces a bot’s previous tool with its latest tool from SSE', async () => {
+  const { emit } = showInvestigation([{ bot_id: 'procurement', state: 'running', severity: null }])
+  expect(await screen.findByRole('img', { name: 'Thu mua' })).toBeVisible()
+  emit('bot.tool_called', { bot_id: 'procurement', tool_id: 'vendor_contracts' })
+  expect(await screen.findByText('xem hợp đồng nhà cung cấp…')).toBeVisible()
+  emit('bot.tool_called', { bot_id: 'procurement', tool_id: 'purchase_orders' })
+  expect(await screen.findByText('xem đơn đặt hàng…')).toBeVisible()
+  expect(screen.queryByText('xem hợp đồng nhà cung cấp…')).toBeNull()
 })
 
 it('says the chief accountant is picking bots for a queued job and invalidates invoice views on completion', async () => {
@@ -271,4 +281,20 @@ it('confirms the goods receipt for the held escrow and enables the release appro
     purchase_order_id: 'po_fixture', store_id: 'sto_q1', lines: [{ sku: 'SUG-LIQ', quantity_received: '120.000000' }],
   }]]))
   await waitFor(() => expect(screen.queryByRole('button', { name: /Xác nhận đã nhận đủ/ })).toBeNull())
+})
+
+it('lets a store manager confirm goods for their store without reading escrow or exposing payment controls', async () => {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'store_manager', store_ids: ['sto_q1'] } })
+  const fetch = vi.fn(storeManagerFetch(escrowFetch({ stage: 'held' })))
+  vi.stubGlobal('fetch', fetch)
+  render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={ESCROW_INVOICE_ID} /></QueryClientProvider>)
+  const name = /Xác nhận đã nhận đủ 120 SUG-LIQ/
+  fireEvent.click(await screen.findByRole('button', { name }))
+  await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull())
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === 'POST')
+  expect(writes.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([['/m/goods-receipts', {
+    purchase_order_id: 'po_fixture', store_id: 'sto_q1', lines: [{ sku: 'SUG-LIQ', quantity_received: '120.000000' }],
+  }]])
+  expect(fetch.mock.calls.some(([url]) => url.startsWith('/m/escrows') || url.endsWith('/approval-preview'))).toBe(false)
+  expect(screen.queryByText(/giải ngân|giữ cọc|8\.424\.000đ|Từ chối/)).toBeNull()
 })
