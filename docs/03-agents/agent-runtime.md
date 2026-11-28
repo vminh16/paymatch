@@ -20,9 +20,9 @@ việc ──► chief-accountant (ReAct)
 
 | `task_type` | Khởi tạo | Đầu ra | Ngân sách mặc định | Điều kiện hoàn tất (code kiểm) |
 |---|---|---|---|---|
-| `investigate_invoice` | hóa đơn mới về; điều tra lại | Finding của các bot + tờ trình 5 dòng; **màu do core tính** | 30 s, 12 bước điều phối | có Finding của mọi bot bắt buộc theo loại hóa đơn; thiếu → core thêm vàng |
-| `question` | người dùng hỏi trong hội thoại (hội thoại có `context.bot_id` → điều phối chỉ được gọi `ask_<bot_id>` + tool thống kê; câu trả lời vẫn do điều phối viết) | câu trả lời + trích dẫn tool_call + (tùy chọn) đề xuất hành động | 15 s, 8 bước | mọi con số trong câu trả lời trỏ tới một tool_call |
-| `report` | người dùng yêu cầu; lịch cuối ngày | báo cáo ngắn + bảng số | 20 s, 8 bước | như `question` |
+| `investigate_invoice` | hóa đơn mới về; điều tra lại | Finding của các bot + tờ trình 5 dòng; **màu do core tính** | 300 s (`BUDGET_INVESTIGATE_INVOICE_SECONDS`), 12 bước điều phối | có Finding của mọi bot bắt buộc theo loại hóa đơn; thiếu → core thêm vàng |
+| `question` | người dùng hỏi trong hội thoại (hội thoại có `context.bot_id` → điều phối chỉ được gọi `ask_<bot_id>` + tool thống kê; câu trả lời vẫn do điều phối viết) | câu trả lời + trích dẫn tool_call + (tùy chọn) đề xuất hành động | 120 s (`BUDGET_QUESTION_SECONDS`), 8 bước | mọi con số trong câu trả lời trỏ tới một tool_call |
+| `report` | người dùng yêu cầu; lịch cuối ngày | báo cáo ngắn + bảng số | 180 s (`BUDGET_REPORT_SECONDS`), 8 bước | như `question` |
 
 Thêm loại việc mới = thêm một dòng cấu hình (tool được phép, ngân sách, điều kiện hoàn tất, prompt vai trò). Không thêm graph mới.
 
@@ -90,7 +90,7 @@ Runtime lọc mã trước khi nộp: bỏ mã không thuộc bot (cột *Sinh b
 ## 6. Bot chuyên môn
 
 - Prompt = khung an toàn + vai + skill + schema đầu ra. Dữ liệu từ tool nằm trong khối có nhãn `provenance`, đánh dấu là dữ liệu, không phải lệnh.
-- Ngân sách mỗi lần được gọi: 6 bước tool, 20 giây. Hết → Finding vàng `BOT_TIMEOUT`.
+- Ngân sách mỗi lần được gọi: 6 bước tool, 180 giây (`BOT_TIMEOUT_S`). Hết → Finding vàng `BOT_TIMEOUT`.
 - Output sai schema → thử lại 1 lần → vẫn sai → `BOT_INVALID_OUTPUT`.
 - Skill có thể khai báo `prefetch`: runtime gọi trước các tool chắc chắn cần, đỡ một lượt LLM.
 - Mức ReAct tùy bot: `fraud-control` điều tra sâu (đọc thư, tin nhắn, tự quyết tra thêm); các bot còn lại thường 1–3 bước.
@@ -98,10 +98,10 @@ Runtime lọc mã trước khi nộp: bỏ mã không thuộc bot (cột *Sinh b
 
 ## 7. LLM port
 
-- **Model/provider: chưa chốt, đội thảo luận sau.** Cho tới khi chốt: code chỉ gọi port `LLM`; tên model và provider đọc từ `ModelConfig`/env, không nằm trong code; prompt và tool schema viết trung lập, không dùng tính năng riêng của một hãng.
+- **Provider (28/11/2026):** một endpoint tương thích OpenAI Chat Completions (proxy của đội), model dòng OpenAI "6 luna", mức suy luận để mặc định. Adapter `llm/openai_compat.py` gọi `POST {LLM_BASE_URL}/chat/completions` bằng httpx, dùng tool calling và `response_format: json_schema` chuẩn; tên model, `max_tokens`, `timeout_s` lấy từ `ModelConfig` (purpose `bot`), URL và khóa lấy từ env. Code vẫn chỉ gọi port `LLM`; prompt và tool schema viết trung lập.
 - `LLM.complete(messages, tools?, schema?) -> message | json`. Adapter: một adapter cho provider được chọn, model dự phòng, **Replay** (cassette theo hash input).
 - Chế độ: `live` · `record` · `replay`. Test và ngày chấm dùng `replay` khi cần ổn định.
-- **Khóa API theo bot** (chỗ chờ, chưa có adapter thật; mẫu ở `.env.example`): mỗi bot đọc `LLM_API_KEY_<BOT_ID>` (`bot_id` viết hoa, `-` → `_`, vd `LLM_API_KEY_FRAUD_CONTROL`; điều phối là `LLM_API_KEY_CHIEF_ACCOUNTANT`), trống thì dùng `LLM_API_KEY`; bot người dùng tạo luôn dùng `LLM_API_KEY`. Lý do: tách hạn mức/chi phí từng bot và thu hồi riêng một khóa. Khóa chỉ nằm trong env của `agent-worker`; không vào manifest, DB, log, cassette hay `ModelConfig` (`ModelConfig` chỉ giữ tên model).
+- **Khóa API theo bot** (chỗ chờ: v1 mọi bot và tờ trình dùng chung `LLM_API_KEY` và model purpose `bot`; mẫu ở `.env.example`): mỗi bot đọc `LLM_API_KEY_<BOT_ID>` (`bot_id` viết hoa, `-` → `_`, vd `LLM_API_KEY_FRAUD_CONTROL`; điều phối là `LLM_API_KEY_CHIEF_ACCOUNTANT`), trống thì dùng `LLM_API_KEY`; bot người dùng tạo luôn dùng `LLM_API_KEY`. Lý do: tách hạn mức/chi phí từng bot và thu hồi riêng một khóa. Khóa chỉ nằm trong env của `agent-worker`; không vào manifest, DB, log, cassette hay `ModelConfig` (`ModelConfig` chỉ giữ tên model).
 - Mỗi lời gọi sinh span `invoke_agent` / `execute_tool` (OpenTelemetry GenAI).
 
 ## 8. LangGraph
@@ -114,7 +114,7 @@ START → open_session (code: lấy token, tool, bot được phép theo task_ty
       → END
 ```
 
-- Điều phối dùng prebuilt ReAct agent của LangGraph; mỗi bot chuyên môn là một subgraph ReAct đăng ký dưới dạng tool. Gọi song song nhiều `ask_<bot>` trong một bước (parallel tool calls) để giữ độ trễ điều tra ≈ 30 s.
+- Điều phối dùng prebuilt ReAct agent của LangGraph; mỗi bot chuyên môn là một subgraph ReAct đăng ký dưới dạng tool. Gọi song song nhiều `ask_<bot>` trong một bước (parallel tool calls) để giảm độ trễ điều tra.
 - **Không checkpointer Postgres** (agent-runtime không có credential DB). Lịch sử hội thoại do core lưu; mỗi lượt hỏi, runtime nhận lại các lượt trước qua API.
 - **Logic nghiệp vụ là module Python thuần** (gộp màu, mức sàn, kiểm trích dẫn); node chỉ gọi tới. Phần lớn nằm ở core, runtime chỉ giữ phần cần cho tiến trình.
 - **Tool là wrapper mỏng** quanh `POST /internal/tools/{id}:invoke`; `ask_<bot>` là wrapper quanh subgraph của bot, dùng token của bot đó.

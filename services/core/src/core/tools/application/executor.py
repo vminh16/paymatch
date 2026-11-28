@@ -956,7 +956,9 @@ def _dispatch_tool(
             if not target_tax_id:
                 raise UpstreamToolError("NOT_FOUND", "Bound invoice has no seller_tax_id.")
         else:
-            target_tax_id = str(inp["tax_id"]).strip()
+            target_tax_id = str(inp.get("tax_id") or "").strip()
+            if not target_tax_id:
+                raise UpstreamToolError("VALIDATION_FAILED", "tax_id is required outside invoice investigations.")
         res = sim_world.lookup_taxpayer(tax_id=target_tax_id)
         if res is None:
             raise UpstreamToolError("NOT_FOUND", f"Taxpayer {target_tax_id} not found.")
@@ -984,7 +986,9 @@ def _dispatch_tool(
             if not target_tax_id:
                 raise UpstreamToolError("NOT_FOUND", "Bound invoice has no seller_tax_id.")
         else:
-            target_tax_id = str(inp["tax_id"]).strip()
+            target_tax_id = str(inp.get("tax_id") or "").strip()
+            if not target_tax_id:
+                raise UpstreamToolError("VALIDATION_FAILED", "tax_id is required outside invoice investigations.")
         res = sim_world.lookup_tax_risk_list(tax_id=target_tax_id)
         if not isinstance(res, dict):
             raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"Malformed tax_risk_list response for {target_tax_id}.")

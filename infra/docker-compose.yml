@@ -140,6 +140,7 @@ services:
       LLM_MODE: ${LLM_MODE:-replay}
       LLM_CASSETTE_PATH: ${LLM_CASSETTE_PATH:-/app/services/agent-runtime/tests/cassettes/brd14/BRD_01_COFFEE_26M5.json}
       LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_API_KEY_CHIEF_ACCOUNTANT: ${LLM_API_KEY_CHIEF_ACCOUNTANT:-}
       LLM_API_KEY_PROCUREMENT: ${LLM_API_KEY_PROCUREMENT:-}

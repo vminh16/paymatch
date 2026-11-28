@@ -59,11 +59,7 @@ from paymatch_contracts import internal as internal_models
 
 VN_TZ = timezone(timedelta(hours=7))
 
-BUDGET_BY_TASK: dict[str, dict[str, int]] = {
-    "investigate_invoice": {"seconds": 30, "max_steps": 12},
-    "question": {"seconds": 15, "max_steps": 8},
-    "report": {"seconds": 20, "max_steps": 8},
-}
+MAX_STEPS_BY_TASK: dict[str, int] = {"investigate_invoice": 12, "question": 8, "report": 8}
 
 _EVIDENCE_REF_RE = re.compile(r"^(lin|doc|msg|itm|po|grn|tcl|vac|urd)_[0-9A-HJKMNP-TV-Z]{26}$")
 
@@ -217,6 +213,7 @@ def _build_session_payload(
     now: datetime,
     sec_now: datetime | None = None,
     ttl_seconds: int = 120,
+    budget_seconds: dict[str, int],
 ) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
     """Compute supervisor & bot capability grants, required_bot_ids, skipped bots, and context."""
     tid = job["tenant_id"]
@@ -383,7 +380,7 @@ def _build_session_payload(
         )
 
     payload = {
-        "budget": BUDGET_BY_TASK[task_type],
+        "budget": {"seconds": budget_seconds[task_type], "max_steps": MAX_STEPS_BY_TASK[task_type]},
         "supervisor": {
             "capability_token": sup_token,
             "token_exp": sup_exp_iso,
@@ -1067,6 +1064,7 @@ def create_internal_app(
                     now=biz_now,
                     sec_now=sec_now,
                     ttl_seconds=min(cfg.job_lease_seconds, 120),
+                    budget_seconds=cfg.task_budget_seconds,
                 )
                 bot_states = [
                     {"bot_id": b["bot_id"], "state": "pending", "severity": None}
@@ -1112,6 +1110,7 @@ def create_internal_app(
                     now=biz_now,
                     sec_now=sec_now,
                     ttl_seconds=min(cfg.job_lease_seconds, 120),
+                    budget_seconds=cfg.task_budget_seconds,
                 )
 
         tokens = [

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 # Specialist bot budget per docs/03-agents/agent-runtime.md §6
 BOT_MAX_STEPS: int = 6
-BOT_TIMEOUT_S: float = 20.0
+BOT_TIMEOUT_S: float = 180.0  # real LLM: 5-20 s per call, up to 6 tool steps (decision 28/11/2026)
 
 # Internal API lease heartbeat & tool call settings (docs/05-api/internal-api.md & README.md §6)
 HEARTBEAT_INTERVAL_S: float = 30.0

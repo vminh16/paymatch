@@ -964,15 +964,16 @@ def test_tool_output_floor_at_complete_and_fail_exhausted_across_all_tool_calls(
         headers={"Authorization": f"Bearer {fraud_tok3}"},
     )
     assert r_simo.status_code == 200
+    # Runtime prefetch sends {}: in an investigation both tax tools bind to the invoice's seller_tax_id.
     r_trl = client3.post(
         "/internal/tools/tax_risk_list:invoke",
-        json={"input": {"tax_id": "0312345678"}},
+        json={"input": {}},
         headers={"Authorization": f"Bearer {tax_tok3}"},
     )
     assert r_trl.status_code == 200
     r_til = client3.post(
         "/internal/tools/tax_id_lookup:invoke",
-        json={"input": {"tax_id": "0312345678"}},
+        json={"input": {}},
         headers={"Authorization": f"Bearer {tax_tok3}"},
     )
     assert r_til.status_code == 200

@@ -1,0 +1,69 @@
+import { expect, type Page } from '@playwright/test'
+
+// Shared helpers for the baseline specs. Screenshots go to the baseline output folder.
+// Screenshots go to e2e/.results/shots (git-ignored); override with E2E_SHOTS_DIR to keep a baseline elsewhere.
+export const SHOTS = process.env.E2E_SHOTS_DIR ?? 'e2e/.results/shots'
+export const ACCOUNTS = { owner: 'Nguyễn Ngọc Lan', accountant: 'Trần Thu Hoa', manager: 'Lê Minh Quân' } as const
+
+export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png` })
+
+// Collects browser console errors and uncaught page errors; call expectNoErrors at the end of a test.
+export function watchErrors(page: Page) {
+  const errors: string[] = []
+  // Failed external loads (Google Fonts when the machine is offline or the network flaps) are environment noise, not app errors.
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource: net::ERR_/.test(m.text()) && errors.push(`console: ${m.text()}`))
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
+  return {
+    errors,
+    expectNone: () => expect(errors, 'browser console errors').toEqual([]),
+  }
+}
+
+// Landing -> sign-in page. Waits for the intro overlay to finish so the header button is stable.
+export async function openSignIn(page: Page) {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(/CHECK EVERY INVOICE/i, { timeout: 10000 })
+  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click()
+}
+
+export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner') {
+  await openSignIn(page)
+  await page.getByRole('button', { name: `Sign in as ${ACCOUNTS[who]}` }).click()
+  await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
+}
+
+// Opens a rail panel on hover (as a mouse user does) and returns its locator.
+// The panel is the aside next to the nav (the right pane is the aside with its own header). Hover is retried because
+// the previous panel may still be fading out when the pointer moves on.
+export async function railPanel(page: Page, name: string) {
+  const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
+  const panel = nav.locator('xpath=..').locator(`aside[aria-label="${name}"]`)
+  await expect(async () => {
+    await nav.getByRole('button', { name, exact: true }).hover()
+    await expect(panel).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 8000 })
+  return panel
+}
+
+// Opens one invoice in the right pane from the Hóa đơn list; `row` is vendor + number text in the list.
+export async function openInvoice(page: Page, vendor: string, number: string) {
+  const panel = await railPanel(page, 'Hóa đơn')
+  await panel.getByRole('button').filter({ hasText: vendor }).filter({ hasText: number }).first().click()
+  const pane = rightPane(page, 'Hóa đơn')
+  await expect(pane.getByText(number).first()).toBeVisible()
+  return pane
+}
+
+export const rightPane = (page: Page, title: string) => page.locator(`aside[aria-label="${title}"]:has(> header)`)
+
+// Step-up form: the sandbox prints the OTP under the input ("Môi trường thử: mã là 123456").
+export async function stepUp(page: Page, scope = page.locator('body')) {
+  const hint = scope.getByText(/Môi trường thử: mã là/)
+  await expect(hint).toBeVisible()
+  const otp = (await hint.innerText()).match(/\d{6}/)![0]
+  await scope.getByLabel('Mã OTP gửi tới số của chủ chuỗi').fill(otp)
+  await scope.getByRole('button', { name: 'Xác nhận' }).click()
+}
+
+export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo' })

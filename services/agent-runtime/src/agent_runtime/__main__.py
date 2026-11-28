@@ -17,6 +17,8 @@ from agent_runtime.domain.budgets import (
     TOOL_INVOKE_TIMEOUT_S,
     RuntimeConfig,
 )
+from agent_runtime.llm.openai_compat import OpenAICompatLLM
+from agent_runtime.llm.port import LLM
 from agent_runtime.llm.replay import ReplayLLM
 from agent_runtime.session.worker import AgentWorker
 
@@ -46,14 +48,10 @@ async def _run_main() -> None:
     internal_url = os.environ["CORE_INTERNAL_URL"]
     service_key = os.environ["AGENT_SERVICE_KEY"]
     llm_mode = os.environ.get("LLM_MODE", "replay")
-    if llm_mode != "replay":
-        raise RuntimeError(
-            f"Unsupported LLM_MODE={llm_mode!r}: real provider adapter is not configured yet; use 'replay'."
-        )
-    cassette_path = os.environ["LLM_CASSETTE_PATH"]
+    if llm_mode not in ("replay", "live", "record"):
+        raise RuntimeError(f"Unsupported LLM_MODE={llm_mode!r}; use replay, live or record.")
 
     config = build_config_from_env()
-    llm = ReplayLLM.from_file(cassette_path)
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -65,8 +63,29 @@ async def _run_main() -> None:
         tool_timeout_s=config.tool_invoke_timeout_s,
         tool_retries_5xx=config.tool_invoke_max_retries_5xx,
     ) as api:
+        llm = await _build_llm(llm_mode, api)
         worker = AgentWorker(api=api, llm=llm, config=config)
         await worker.run_forever(stop_event=stop_event)
+
+
+async def _build_llm(mode: str, api: HttpInternalApiClient) -> LLM:
+    """replay: cassette only; live: provider; record: provider, every answer saved to the cassette."""
+    if mode == "replay":
+        return ReplayLLM.from_file(os.environ["LLM_CASSETTE_PATH"])
+    # shortcut: one model (purpose=bot) and one key for every bot and the brief; per-bot keys and
+    # fallback_model are not wired yet. Upgrade when bots need different models or quotas.
+    configs = {c.purpose.value: c for c in await api.list_model_configs()}
+    cfg = configs.get("bot") or configs["brief"]
+    live = OpenAICompatLLM(
+        base_url=os.environ["LLM_BASE_URL"],
+        api_key=os.environ.get("LLM_API_KEY", ""),
+        model=cfg.primary_model,
+        max_tokens=cfg.max_tokens,
+        timeout_s=float(cfg.timeout_s),
+    )
+    if mode == "record":
+        return ReplayLLM.record_to_file(os.environ["LLM_CASSETTE_PATH"], upstream=live)
+    return live
 
 
 def main() -> None:

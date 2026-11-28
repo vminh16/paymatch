@@ -188,18 +188,18 @@ SYSTEM_BOTS: list[dict[str, Any]] = [
 DEFAULT_MODEL_CONFIGS: list[dict[str, Any]] = [
     {
         "purpose": "bot",
-        "primary_model": "demo-replay-v1",
-        "fallback_model": "demo-replay-fallback-v1",
-        "max_tokens": 2048,
-        "timeout_s": 20,
+        "primary_model": "gpt-6-luna",
+        "fallback_model": "gpt-6-luna",
+        "max_tokens": 8192,
+        "timeout_s": 90,
         "version": 1,
     },
     {
         "purpose": "brief",
-        "primary_model": "demo-replay-v1",
-        "fallback_model": "demo-replay-fallback-v1",
-        "max_tokens": 1024,
-        "timeout_s": 10,
+        "primary_model": "gpt-6-luna",
+        "fallback_model": "gpt-6-luna",
+        "max_tokens": 4096,
+        "timeout_s": 60,
         "version": 1,
     },
 ]

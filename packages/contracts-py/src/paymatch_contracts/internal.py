@@ -1185,7 +1185,13 @@ class TaxIdLookupInput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    tax_id: Annotated[str, Field(min_length=1)]
+    tax_id: Annotated[
+        str | None,
+        Field(
+            description='Bỏ trống khi điều tra hóa đơn (core luôn tra MST người bán của hóa đơn đang điều tra, bỏ qua giá trị gửi lên); bắt buộc ở các loại việc khác.',
+            min_length=1,
+        ),
+    ] = None
 
 
 class StatusCode(StrEnum):
@@ -1219,7 +1225,13 @@ class TaxRiskListInput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    tax_id: Annotated[str, Field(min_length=1)]
+    tax_id: Annotated[
+        str | None,
+        Field(
+            description='Bỏ trống khi điều tra hóa đơn (core luôn tra MST người bán của hóa đơn đang điều tra, bỏ qua giá trị gửi lên); bắt buộc ở các loại việc khác.',
+            min_length=1,
+        ),
+    ] = None
 
 
 class TaxRiskListOutput(BaseModel):

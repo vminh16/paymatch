@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_SEED_DIR = (
@@ -36,6 +36,8 @@ class CoreSettings:
     internal_port: int = 8003
     worker_poll_interval_s: float = 2.0
     job_lease_seconds: int = 120
+    # Wall-clock budget per agent task (seconds); real LLM calls take 5-20 s each (decision 28/11/2026).
+    task_budget_seconds: dict[str, int] = field(default_factory=lambda: {"investigate_invoice": 300, "question": 120, "report": 180})
     max_concurrent_jobs_per_tenant: int = 5
     session_ttl_seconds: int = 43200  # 12h
     sse_replay_window_seconds: int = 600  # 10 min
@@ -79,6 +81,11 @@ class CoreSettings:
             internal_port=int(os.getenv("INTERNAL_PORT", "8003")),
             worker_poll_interval_s=float(os.getenv("WORKER_POLL_INTERVAL_S", "2.0")),
             job_lease_seconds=int(os.getenv("JOB_LEASE_SECONDS", "120")),
+            task_budget_seconds={
+                "investigate_invoice": int(os.getenv("BUDGET_INVESTIGATE_INVOICE_SECONDS", "300")),
+                "question": int(os.getenv("BUDGET_QUESTION_SECONDS", "120")),
+                "report": int(os.getenv("BUDGET_REPORT_SECONDS", "180")),
+            },
             max_concurrent_jobs_per_tenant=int(os.getenv("MAX_CONCURRENT_JOBS_PER_TENANT", "5")),
             session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "43200")),
             sse_replay_window_seconds=int(os.getenv("SSE_REPLAY_WINDOW_SECONDS", "600")),

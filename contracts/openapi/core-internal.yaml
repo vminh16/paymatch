@@ -2777,12 +2777,11 @@ components:
       title: TaxIdLookupInput
       type: object
       additionalProperties: false
-      required:
-      - tax_id
       properties:
         tax_id:
           type: string
           minLength: 1
+          description: Bỏ trống khi điều tra hóa đơn (core luôn tra MST người bán của hóa đơn đang điều tra, bỏ qua giá trị gửi lên); bắt buộc ở các loại việc khác.
     TaxIdLookupOutput:
       title: TaxIdLookupOutput
       description: Kết quả tra cứu 10 mã trạng thái MST theo Phụ lục I TT 90/2026/TT-BTC (không có mã
@@ -2826,12 +2825,11 @@ components:
       title: TaxRiskListInput
       type: object
       additionalProperties: false
-      required:
-      - tax_id
       properties:
         tax_id:
           type: string
           minLength: 1
+          description: Bỏ trống khi điều tra hóa đơn (core luôn tra MST người bán của hóa đơn đang điều tra, bỏ qua giá trị gửi lên); bắt buộc ở các loại việc khác.
     TaxRiskListOutput:
       title: TaxRiskListOutput
       type: object
