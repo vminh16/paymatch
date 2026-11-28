@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { BarChart3, Bell, Bot, Building2, Inbox, MessageSquare, PackageCheck, PanelLeft, Plus, ReceiptText, Search, SlidersHorizontal, Wallet, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { BotId, Conversation, InvoiceSummary, Severity } from '../api/types'
 import { BOT_IDS, BOTS } from '../bots'
 import { GRADIENT } from '../landing/motion'
@@ -15,7 +16,8 @@ import * as core from '../sandbox/core'
 import { mandateOf } from '../sandbox/state'
 import { purchaseOrderViews, summaries, useSandbox } from '../sandbox/view'
 import { invoiceTitle, RECEIPT_LABEL, type Pane } from './RightPane'
-import { useInvoiceSummaries } from '../api/queries'
+import { markNotificationRead } from '../api/notifications'
+import { useInvoiceSummaries, useNotifications } from '../api/queries'
 
 type Section = 'chat' | 'queue' | 'cashflow' | 'purchasing' | 'invoices' | 'reports' | 'vendors' | 'bots' | 'mandate' | 'notifications'
 
@@ -48,8 +50,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
   const [pinned, setPinned] = useState<Section | null>(null)
   const closeTimer = useRef<number | undefined>(undefined)
   const shown = hovered ?? pinned
-  const s = useSandbox()
-  const badge: Partial<Record<Section, number>> = { queue: useInvoiceSummaries().filter(inQueue).length, notifications: s.notifications.filter((n) => !n.read_at).length }
+  const badge: Partial<Record<Section, number>> = { queue: useInvoiceSummaries().filter(inQueue).length, notifications: useNotifications().filter((n) => n.read_at === null).length }
 
   const hover = (id: Section) => {
     window.clearTimeout(closeTimer.current)
@@ -337,13 +338,30 @@ function MandatePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onP
 }
 
 function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPane: (p: Pane) => void }) {
-  const s = useSandbox()
+  const notifications = useNotifications()
+  const qc = useQueryClient()
+  const mounted = useRef(false)
+  const markUnread = useEffectEvent(() => {
+    const unread = notifications.filter((n) => n.read_at === null)
+    if (unread.length === 0) return
+    void Promise.allSettled(unread.map((n) => markNotificationRead(n.notification_id)))
+      .then(() => qc.invalidateQueries({ queryKey: ['notifications'] }))
+  })
   // Opening the list marks everything in it as read, like a mail client.
-  useEffect(() => () => core.markNotificationsRead(), [])
-  if (s.notifications.length === 0) return <p className="px-2.5 pt-2 text-sm text-muted">Chưa có thông báo.</p>
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      // Strict Mode can replay the effect while the panel is still open.
+      queueMicrotask(() => {
+        if (!mounted.current) markUnread()
+      })
+    }
+  }, [])
+  if (notifications.length === 0) return <p className="px-2.5 pt-2 text-sm text-muted">Chưa có thông báo.</p>
   return (
     <ul className="pt-1">
-      {s.notifications.map((n) => (
+      {notifications.map((n) => (
         <Row
           key={n.notification_id}
           onClick={() => (n.kind === 'daily_summary' ? onPane({ kind: 'summary' }) : n.invoice_ids[0] ? onOpen({ botId: NOTIFICATION_BOT[n.kind] ?? CHIEF, invoiceId: n.invoice_ids[0], title: n.title }) : onOpen({ botId: NOTIFICATION_BOT[n.kind] ?? CHIEF, title: n.title, fresh: true }))}

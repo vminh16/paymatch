@@ -2357,6 +2357,32 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /m/notifications/{notification_id}:read:
+    post:
+      operationId: markNotificationRead
+      summary: Đánh dấu thông báo đã đọc
+      description: |
+        Vai được phép — `owner`, `accountant`, `store_manager`.
+      tags: [Notifications]
+      parameters:
+        - name: notification_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^ntf_[0-9A-HJKMNP-TV-Z]{26}$'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '204':
+          description: Đã đánh dấu thông báo đã đọc
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /m/demo:reset:
     post:
       operationId: resetDemo

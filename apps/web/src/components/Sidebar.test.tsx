@@ -2,14 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedConversations } from '../api/mock-data'
-import { fakeFetch } from '../test/api-fixtures'
+import { fakeFetch, NOTIFICATIONS } from '../test/api-fixtures'
 import { Sidebar } from './Sidebar'
 
 const conversations = seedConversations().map(({ messages: _m, ...c }) => c)
 beforeEach(() => vi.stubGlobal('fetch', vi.fn(fakeFetch)))
 afterEach(() => vi.unstubAllGlobals())
 const setup = (onOpen = vi.fn(), onPane = vi.fn()) => {
-  render(<QueryClientProvider client={new QueryClient()}><Sidebar conversations={conversations} activeId={null} activeBot="chief-accountant" onOpen={onOpen} onPane={onPane} /></QueryClientProvider>)
+  render(<QueryClientProvider client={new QueryClient()}><Sidebar conversations={conversations} activeId={null} activeBot="chief-accountant" onOpen={onOpen} onPane={onPane} /></QueryClientProvider>, { reactStrictMode: true })
   return onOpen
 }
 const railButton = (name: string) => screen.getByRole('button', { name })
@@ -70,5 +70,24 @@ describe('Sidebar', () => {
     fireEvent.mouseEnter(railButton('Hóa đơn'))
     expect(await screen.findByText('Bao bì Mẫu')).toBeInTheDocument()
     expect(screen.getByText(/00000412 · Chờ duyệt/)).toBeInTheDocument()
+  })
+
+  it('shows merchant notifications and marks only the unread notification when the panel closes', async () => {
+    setup()
+    const button = railButton('Thông báo')
+    await waitFor(() => expect(button).toHaveTextContent(/^1$/))
+    fireEvent.mouseEnter(button)
+    const notifications = within(screen.getByRole('complementary', { name: 'Thông báo' }))
+    for (const notification of NOTIFICATIONS) {
+      expect(await notifications.findByText(notification.title)).toBeInTheDocument()
+    }
+    const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts()).toHaveLength(0)
+
+    fireEvent.mouseLeave(screen.getByRole('navigation').parentElement!)
+    await waitFor(() => expect(panel('Thông báo')).toBeNull())
+    expect(posts()).toEqual([
+      [`/m/notifications/${NOTIFICATIONS[0].notification_id}:read`, expect.objectContaining({ method: 'POST' })],
+    ])
   })
 })

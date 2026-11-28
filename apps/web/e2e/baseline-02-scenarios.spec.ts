@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { ApiNotification } from '../src/api/notifications'
 import { STATUS_LABEL } from '../src/labels'
 import { apiGet, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
@@ -60,14 +61,27 @@ test('the sidebar queue badge and groups show invoices from the merchant API', a
   err.expectNone()
 })
 
-// shortcut: notifications still read the sandbox until wiring step 3 part 2, and cash flow until step 11.
-test.fixme('notifications, cash flow, vendors and purchasing reflect the seeded week', async ({ page }) => {
+test('the sidebar badge and panel show notifications from the merchant API', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
+  const { items: unread } = await apiGet<{ items: ApiNotification[] }>(page, '/m/notifications?unread=true&limit=200')
+  const count = unread.filter((n) => n.read_at === null).length
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
-  // 1 unread notification (milk account change).
-  await expect(nav.getByRole('button', { name: 'Thông báo' })).toContainText('1')
+  await expect(nav.getByRole('button', { name: 'Thông báo' })).toHaveText(count ? String(count) : '')
 
+  const { items } = await apiGet<{ items: ApiNotification[] }>(page, '/m/notifications?limit=200')
+  const notifications = await railPanel(page, 'Thông báo')
+  for (const { title } of items) {
+    await expect(notifications.getByText(title, { exact: true }).first()).toBeVisible()
+  }
+  await shot(page, '04-rail-notifications')
+  err.expectNone()
+})
+
+// shortcut: cash flow, vendors and purchasing read the sandbox until wiring steps 11, 7 and 8, respectively.
+test.fixme('cash flow, vendors and purchasing reflect the seeded week', async ({ page }) => {
+  const err = watchErrors(page)
+  await signIn(page)
   const cash = await railPanel(page, 'Dòng tiền')
   await expect(cash).toContainText('182.000.000đ')
   await expect(cash).toContainText('90,6 tr')
@@ -81,9 +95,6 @@ test.fixme('notifications, cash flow, vendors and purchasing reflect the seeded 
   const vendors = await railPanel(page, 'Nhà cung cấp')
   await expect(vendors).toContainText('Si-rô Hương Việt')
   await expect(vendors).toContainText('Chưa có TK')
-  const notif = await railPanel(page, 'Thông báo')
-  await expect(notif).toContainText('Cần xác minh đổi tài khoản')
-  await shot(page, '04-rail-notifications')
   const po = await railPanel(page, 'Nhập hàng')
   await expect(po).toContainText('Chờ nhận hàng')
   await expect(po).toContainText('Đã nhận đủ')

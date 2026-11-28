@@ -2,6 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { ApiError } from './http'
 import { getFindings, getInvoice, listInvoices, listStores, toInvoiceView, toSummary } from './invoices'
+import { listNotifications } from './notifications'
 import { streamSse } from './sse'
 
 // A 4xx (unknown id, no access) will not change on retry.
@@ -13,6 +14,11 @@ export function useInvoiceSummaries() {
   const stores = useStores().data ?? []
   const { data = [] } = useQuery({ queryKey: ['invoices'], queryFn: listInvoices })
   return data.map((i) => toSummary(i, stores))
+}
+
+export function useNotifications() {
+  const { data = [] } = useQuery({ queryKey: ['notifications'], queryFn: listNotifications })
+  return data
 }
 
 // One invoice in the screen-model shape (sandbox Invoice) plus its list summary; null while loading or when not found.
@@ -37,6 +43,7 @@ export function useTenantEvents() {
       const id = (data as { invoice_id?: string } | null)?.invoice_id
       qc.invalidateQueries({ queryKey: ['invoices'] })
       qc.invalidateQueries({ queryKey: ['approval-queue'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
       // No invoice_id (e.g. `resync`): refresh every open invoice.
       qc.invalidateQueries({ queryKey: id ? ['invoice', id] : ['invoice'] })
       qc.invalidateQueries({ queryKey: id ? ['findings', id] : ['findings'] })

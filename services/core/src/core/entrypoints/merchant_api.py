@@ -1978,6 +1978,32 @@ def create_merchant_app(
             "next_cursor": str(offset + limit) if has_more else None,
         }
 
+    @app.post("/m/notifications/{notification_id}:read", status_code=204)
+    def mark_notification_read(
+        notification_id: str,
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> Response:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            row = conn.execute(
+                """
+                SELECT read_at FROM core.notifications
+                WHERE notification_id = %s AND tenant_id = %s
+                  AND (array_length(user_ids, 1) IS NULL OR %s = ANY(user_ids))
+                FOR UPDATE
+                """,
+                (notification_id, principal.tenant_id, principal.user_id),
+            ).fetchone()
+            if row is None:
+                raise ProblemError(
+                    404, "NOT_FOUND", "Notification not found", "Không tìm thấy thông báo."
+                )
+            if row["read_at"] is None:
+                conn.execute(
+                    "UPDATE core.notifications SET read_at = %s WHERE notification_id = %s",
+                    (clk.now(), notification_id),
+                )
+        return Response(status_code=204)
+
     # ---- Demo Reset (mounted ONLY when DEMO_MODE=true) ----
 
     if cfg.demo_mode:

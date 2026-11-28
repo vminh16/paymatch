@@ -1,9 +1,20 @@
 import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/invoices'
+import type { ApiNotification } from '../api/notifications'
 
 // Merchant-API replies for component tests. Ids match the sandbox seed so the parts still on the sandbox (decision, step-up) line up.
 const STORE: Store = { store_id: 'sto_q1', name: 'Lá Xanh Quán 01 - Đồng Khởi', kind: 'outlet', address: '' }
 const u = (text: string) => ({ text, provenance: 'untrusted', source: 'invoice_xml' })
 const ts = '2026-11-28T08:00:00Z'
+export const NOTIFICATIONS: ApiNotification[] = [
+  {
+    notification_id: 'ntf_01M882CX6Y9ZHBRXEWV1T2WJ2T', kind: 'verification_needed', invoice_ids: ['inv_milk_1180'],
+    title: 'Xác minh tài khoản nhận tiền từ API', body: 'Kiểm tra tài khoản trên hóa đơn sữa.', read_at: null, created_at: ts,
+  },
+  {
+    notification_id: 'ntf_01M8861QRWW305914VM100M02H', kind: 'daily_summary', invoice_ids: [],
+    title: 'Tóm tắt trong ngày từ API', body: 'Đã gửi tóm tắt chi tiền.', read_at: ts, created_at: ts,
+  },
+]
 
 function invoice(id: string, over: Partial<ApiInvoice>): ApiInvoice {
   return {
@@ -43,12 +54,18 @@ const summary = ({ invoice: i }: { invoice: ApiInvoice }): ApiInvoiceSummary => 
 }
 const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }))
 
-// fetch stub for the invoice read path; anything else is 404 so a test notices an unexpected call.
-export function fakeMerchantApi(url: string): Promise<Response> | null {
+// Unexpected calls return 404 so a test can notice them.
+export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Response> | null {
   if (url === '/m/stores') return reply(200, [STORE])
   if (url.startsWith('/m/invoices?')) return reply(200, { items: Object.values(INVOICES).map(summary), next_cursor: null })
+  if (url.startsWith('/m/notifications?') && (init?.method ?? 'GET') === 'GET') {
+    return reply(200, { items: NOTIFICATIONS, next_cursor: null })
+  }
+  if (init?.method === 'POST' && NOTIFICATIONS.some((n) => url === `/m/notifications/${n.notification_id}:read`)) {
+    return Promise.resolve(new Response(null, { status: 204 }))
+  }
   const m = url.match(/^\/m\/invoices\/([^/?]+)(\/findings)?$/)
   if (m && INVOICES[m[1]]) return reply(200, m[2] ? INVOICES[m[1]].findings : INVOICES[m[1]].invoice)
   return null
 }
-export const fakeFetch = (url: string) => fakeMerchantApi(url) ?? reply(404, { code: 'NOT_FOUND' })
+export const fakeFetch = (url: string, init?: RequestInit) => fakeMerchantApi(url, init) ?? reply(404, { code: 'NOT_FOUND' })

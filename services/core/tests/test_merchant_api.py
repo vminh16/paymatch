@@ -461,6 +461,70 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
 
 
 @pytest.mark.db
+def test_mark_notification_read(
+    seeded_db: Database, merchant_db: Database, fixed_clock: FixedClock
+) -> None:
+    idp = FakeIdentityProvider()
+    client = TestClient(
+        create_merchant_app(
+            CoreSettings(database_url=merchant_db.dsn),
+            db=merchant_db,
+            sim_world=StubSim(),
+            gate_client=StubGate(db=seeded_db),
+            jwks_verifier=StaticJwksVerifier(idp.jwks()),
+            clock=fixed_clock,
+        )
+    )
+    session = client.post(
+        "/m/auth/session", json={"momo_token": idp.issue_momo_token(OWNER_A, TENANT_A)}
+    )
+    assert session.status_code == 200
+    headers = {"Authorization": f"Bearer {session.json()['session_jwt']}"}
+
+    visible_id, private_id = new_id("ntf"), new_id("ntf")
+    with seeded_db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO core.notifications (notification_id, tenant_id, user_ids, kind, title, body)
+            VALUES (%s, %s, '{}', 'daily_summary', 'Summary', 'Summary body'),
+                   (%s, %s, %s, 'daily_summary', 'Private summary', 'Private body')
+            """,
+            (visible_id, TENANT_A, private_id, TENANT_A, [ACCOUNTANT_A]),
+        )
+
+    unread_path = "/m/notifications?unread=true"
+    unread_before = client.get(unread_path, headers=headers)
+    assert unread_before.status_code == 200
+    assert visible_id in {n["notification_id"] for n in unread_before.json()["items"]}
+
+    read_path = f"/m/notifications/{visible_id}:read"
+    read_at = fixed_clock.now()
+    marked = client.post(read_path, headers=headers)
+    assert marked.status_code == 204
+    assert marked.content == b""
+    unread_after = client.get(unread_path, headers=headers)
+    assert unread_after.status_code == 200
+    assert visible_id not in {n["notification_id"] for n in unread_after.json()["items"]}
+
+    fixed_clock.advance(timedelta(minutes=1))
+    assert client.post(read_path, headers=headers).status_code == 204
+    for notification_id in (new_id("ntf"), private_id):
+        missing = client.post(f"/m/notifications/{notification_id}:read", headers=headers)
+        assert missing.status_code == 404
+        assert missing.json()["code"] == "NOT_FOUND"
+
+    with seeded_db.connect() as conn:
+        rows = conn.execute(
+            "SELECT notification_id, read_at FROM core.notifications WHERE notification_id = ANY(%s)",
+            ([visible_id, private_id],),
+        ).fetchall()
+    assert {row["notification_id"]: row["read_at"] for row in rows} == {
+        visible_id: read_at,
+        private_id: None,
+    }
+
+
+@pytest.mark.db
 def test_demo_reset_not_mounted_when_demo_mode_false(
     seeded_db: Database, merchant_db: Database, fixed_clock: FixedClock
 ) -> None:
