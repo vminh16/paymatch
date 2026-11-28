@@ -29,18 +29,44 @@ test('every invoice from the merchant API shows its colour, status and amount', 
   err.expectNone()
 })
 
-// shortcut: badges, queue groups and cash flow still read the sandbox; rewrite against the API at wiring step 3.
-test.fixme('sidebar badges, queue groups and cash-flow reflect the seeded week', async ({ page }) => {
+test('the sidebar queue badge and groups show invoices from the merchant API', async ({ page }) => {
+  const err = watchErrors(page)
+  await signIn(page)
+  const invoices: ApiSummary[] = []
+  let cursor: string | null = null
+  do {
+    const response: { items: ApiSummary[]; next_cursor: string | null } = await apiGet(page, `/m/invoices?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+    invoices.push(...response.items)
+    cursor = response.next_cursor
+  } while (cursor)
+  const pending = invoices.filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
+  const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
+  await expect(nav.getByRole('button', { name: 'Hàng chờ duyệt' })).toHaveText(pending.length ? String(pending.length) : '')
+
+  const queue = await railPanel(page, 'Hàng chờ duyệt')
+  const groups = { red: 'Bị khóa: cần gỡ nguyên nhân', yellow: 'Cần bạn xem', green: 'Sạch, chờ bạn duyệt' } as const
+  await expect(queue.getByRole('listitem')).toHaveCount(pending.length)
+  for (const invoice of pending) {
+    expect(invoice.severity).not.toBeNull()
+    const group = queue.locator('section').filter({ has: page.getByRole('heading', { name: groups[invoice.severity!], exact: true }) })
+    const vendor = invoice.vendor_name ?? 'Người bán chưa có trong danh bạ'
+    const amount = invoice.total_vnd === null ? '—' : money(invoice.total_vnd)
+    const row = group.getByRole('listitem')
+      .filter({ has: page.getByText(vendor, { exact: true }) })
+      .filter({ has: page.getByText(amount, { exact: true }) })
+    await expect(row.first()).toBeVisible()
+  }
+  await shot(page, '04-rail-queue-panel')
+  err.expectNone()
+})
+
+// shortcut: notifications still read the sandbox until wiring step 3 part 2, and cash flow until step 11.
+test.fixme('notifications, cash flow, vendors and purchasing reflect the seeded week', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
-  // 7 invoices wait in the queue (2 red, 4 yellow, 1 clean); 1 unread notification (milk account change).
-  await expect(nav.getByRole('button', { name: 'Hàng chờ duyệt' })).toContainText('7')
+  // 1 unread notification (milk account change).
   await expect(nav.getByRole('button', { name: 'Thông báo' })).toContainText('1')
-
-  const queue = await railPanel(page, 'Hàng chờ duyệt')
-  for (const t of ['Bị khóa: cần gỡ nguyên nhân', 'Cần bạn xem', 'Sạch, chờ bạn duyệt']) await expect(queue).toContainText(t)
-  await shot(page, '04-rail-queue-panel')
 
   const cash = await railPanel(page, 'Dòng tiền')
   await expect(cash).toContainText('182.000.000đ')

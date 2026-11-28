@@ -49,7 +49,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
   const closeTimer = useRef<number | undefined>(undefined)
   const shown = hovered ?? pinned
   const s = useSandbox()
-  const badge: Partial<Record<Section, number>> = { queue: summaries(s).filter(inQueue).length, notifications: s.notifications.filter((n) => !n.read_at).length }
+  const badge: Partial<Record<Section, number>> = { queue: useInvoiceSummaries().filter(inQueue).length, notifications: s.notifications.filter((n) => !n.read_at).length }
 
   const hover = (id: Section) => {
     window.clearTimeout(closeTimer.current)
@@ -226,7 +226,7 @@ function SeverityDot({ severity }: { severity: Severity | null }) {
 }
 
 function QueuePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPane: (p: Pane) => void }) {
-  const queue = summaries(useSandbox()).filter(inQueue)
+  const queue = useInvoiceSummaries().filter(inQueue)
   const groups: [Severity, string][] = [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
   return (
     <>

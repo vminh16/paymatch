@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedConversations } from '../api/mock-data'
 import { fakeFetch } from '../test/api-fixtures'
@@ -46,10 +46,22 @@ describe('Sidebar', () => {
     expect(onOpen).toHaveBeenCalledWith({ botId: 'tax', conversationId: undefined })
   })
 
-  it('opens a chat about the invoice picked from the queue', () => {
+  it('shows the merchant API queue count and groups blocked and pending invoices by colour', async () => {
+    setup()
+    const queueButton = railButton('Hàng chờ duyệt')
+    await waitFor(() => expect(queueButton).toHaveTextContent(/^3$/))
+    fireEvent.mouseEnter(queueButton)
+    const queue = within(screen.getByRole('complementary', { name: 'Hàng chờ duyệt' }))
+    const blocked = within(queue.getByRole('heading', { name: 'Bị khóa: cần gỡ nguyên nhân' }).closest('section')!)
+    const pending = within(queue.getByRole('heading', { name: 'Cần bạn xem' }).closest('section')!)
+    expect(await blocked.findAllByRole('button', { name: /Công ty Sữa Mẫu/ })).toHaveLength(2)
+    expect(await pending.findByRole('button', { name: /Bao bì Mẫu/ })).toBeInTheDocument()
+  })
+
+  it('opens a chat about the invoice picked from the queue', async () => {
     const onOpen = setup()
     fireEvent.mouseEnter(railButton('Hàng chờ duyệt'))
-    fireEvent.click(screen.getByRole('button', { name: /Bao bì Minh Phát/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Bao bì Mẫu/ }))
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ botId: 'chief-accountant', invoiceId: 'inv_cups_0412' }))
   })
 

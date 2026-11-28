@@ -65,10 +65,10 @@ describe('RightPane', () => {
     expect(document.querySelector('.ring-2')).toBeTruthy()
   })
 
-  it('opens an invoice from the queue', () => {
+  it('opens an invoice from the queue', async () => {
     const onPane = show({ kind: 'queue' })
-    fireEvent.click(screen.getByRole('button', { name: /Cấp nước Gia Định/ }))
-    expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_water_q3' })
+    fireEvent.click(await screen.findByRole('button', { name: /Bao bì Mẫu/ }))
+    expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
   })
   it('quotes the hidden instruction itself as evidence, marked as not followed', async () => {
     await showInvoice('inv_syrup_0007')

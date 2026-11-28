@@ -18,7 +18,7 @@ import { EvidenceList } from './Evidence'
 import { BulkView, HistoryView, MandateView, SummaryView } from './Operations'
 import { ExpensesView, StatsView } from './Reports'
 import { Button } from './ui/button'
-import { useInvoiceView } from '../api/queries'
+import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
 export type Pane =
   | { kind: 'invoice'; invoiceId: string }
@@ -259,7 +259,7 @@ function TraceSection({ invoiceId }: { invoiceId: string }) {
 
 function QueueView({ onPane }: { onPane: (p: Pane) => void }) {
   const s = useSandbox()
-  const queue = summaries(s).filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
+  const queue = useInvoiceSummaries().filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
   const bulk = s.invoices.filter((i) => i.status === 'pending_approval' && !i.verification_required && core.approvalPreview(i.invoice_id).allowed_methods.includes('bulk'))
   const groups: [Severity, string][] = [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
   return (
