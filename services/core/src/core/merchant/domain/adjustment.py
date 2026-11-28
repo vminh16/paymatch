@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from typing import Any
 
 from core.risk.domain.aggregation import FRAUD_INDICATOR_REASON_CODES, REASON_CODE_RULES
@@ -46,7 +47,14 @@ def build_adjustment_request_template(
     detail_lines: list[str] = []
     cited_lines: list[str] = []
 
-    for item in price_check_items:
+    for item in price_check_items if reason_code in {"PRICE_ABOVE_CONTRACT", "PACK_SIZE_CHANGED"} else ():
+        if reason_code == "PRICE_ABOVE_CONTRACT":
+            if item.get("delta_pct") is None or Decimal(str(item["delta_pct"])) <= 0:
+                continue
+        else:
+            parsed, contract = item.get("pack_qty_parsed"), item.get("pack_qty_contract")
+            if parsed is not None and (contract is None or Decimal(str(parsed)) == Decimal(str(contract))):
+                continue
         lid = item.get("line_id")
         if lid:
             cited_lines.append(lid)
@@ -57,15 +65,22 @@ def build_adjustment_request_template(
             f"(đơn giá {item.get('unit_price_invoice')} đ/đơn vị, chênh lệch {item.get('delta_pct')}%)."
         )
 
-    if three_way_match and not detail_lines:
+    if reason_code == "QUANTITY_ABOVE_NORM" and three_way_match:
         for ln in three_way_match.get("lines") or []:
-            if not ln.get("within_norm"):
-                if ln.get("line_id"):
-                    cited_lines.append(ln["line_id"])
-                detail_lines.append(
-                    f"- SKU {ln.get('sku') or 'N/A'}: Số lượng hóa đơn {ln.get('invoice_quantity')}, "
-                    f"phiếu nhập kho {ln.get('grn_quantity')}, chênh lệch {ln.get('delta_quantity')}."
-                )
+            delta = ln.get("delta_quantity")
+            if delta is None or Decimal(str(delta)) <= 0:
+                continue
+            reference_label, reference_quantity = "phiếu nhập kho", ln.get("grn_quantity")
+            if reference_quantity is None:
+                reference_label, reference_quantity = "đơn đặt hàng", ln.get("po_quantity")
+            if reference_quantity is None or ln.get("invoice_quantity") is None:
+                continue
+            if ln.get("line_id"):
+                cited_lines.append(ln["line_id"])
+            detail_lines.append(
+                f"- SKU {ln.get('sku') or 'N/A'}: Số lượng hóa đơn {ln.get('invoice_quantity')}, "
+                f"{reference_label} {reference_quantity}, chênh lệch {delta}."
+            )
 
     if not detail_lines:
         detail_lines.append(f"- Lý do từ chối: {reason_label}.")

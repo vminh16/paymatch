@@ -2,6 +2,7 @@ import { ArrowUp, FileCode2, Paperclip, PanelRightOpen, SquarePen, Upload } from
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
 import type { BotId, ConversationDetail, InvoiceSummary, Message, ProposedAction } from '../api/types'
 import { BOTS } from '../bots'
+import { readSession } from '../lib/session'
 import { humanizeCodes, reasonLabel } from '../labels'
 import { splitCitations } from '../lib/citations'
 import { cn } from '../lib/cn'
@@ -279,6 +280,7 @@ function DataTable({ table }: { table: Message['tables'][number] }) {
 // Live card for the invoice this chat is about: investigation, approval with step-up, payment progress, receipt.
 function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; bot: BotId; compact: boolean; onOpen: () => void }) {
   const { invoice: inv, summary } = useInvoiceView(invoiceId)
+  const storeManager = readSession()?.user.role === 'store_manager'
   if (!inv || !summary) return null
   const sev = inv.severity ? SEVERITY_STYLE[inv.severity] : null
   return (
@@ -298,6 +300,7 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
           <p className="px-4 py-2.5 text-[13px] text-muted">Đang mở ở khung bên phải: quyết định và bằng chứng ở đó.</p>
         ) : (
         <div className="px-4 py-3">
+          {storeManager && inv.status !== 'escrow_held' && (inv.status === 'investigating' || inv.brief.length === 0) && <p role="status" className="text-[13px] text-muted">{STATUS_LABEL[inv.status]}</p>}
           {inv.status !== 'investigating' && inv.brief.length > 0 && <p className="mb-3 text-[13px] leading-relaxed text-muted">{inv.brief.slice(1, -1).join(' ') || inv.brief[0]}</p>}
           <DecisionArea invoiceId={invoiceId} />
         </div>
@@ -346,6 +349,8 @@ function UploadMenu({ onUpload, onClose }: { onUpload: Props['onUpload']; onClos
 function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; sending: boolean; onSend: (text: string) => void; onUpload: Props['onUpload']; autoFocus?: boolean }) {
   const [text, setText] = useState('')
   const [uploading, setUploading] = useState(false)
+  const role = readSession()?.user.role
+  const canUpload = role === 'owner' || role === 'accountant'
   const canSend = text.trim().length > 0 && !sending
 
   const submit = (e?: FormEvent) => {
@@ -360,7 +365,7 @@ function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; s
 
   return (
     <form onSubmit={submit} className="relative rounded-2xl border border-line bg-surface p-2 shadow-[0_2px_12px_-6px_rgba(22,23,26,0.12)] focus-within:border-ink/30">
-      {uploading && <UploadMenu onUpload={onUpload} onClose={() => setUploading(false)} />}
+      {canUpload && uploading && <UploadMenu onUpload={onUpload} onClose={() => setUploading(false)} />}
       <label htmlFor="composer" className="sr-only">Nhắn {BOTS[bot].name}</label>
       <textarea
         id="composer"
@@ -374,9 +379,9 @@ function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; s
         className="field-sizing-content max-h-48 min-h-11 w-full resize-none bg-transparent px-2.5 py-2 text-[15px] outline-none placeholder:text-muted"
       />
       <div className="flex items-center gap-1">
-        <Button type="button" size="icon" aria-label="Tải hóa đơn XML" aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
+        {canUpload && <Button type="button" size="icon" aria-label="Tải hóa đơn XML" aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
           <Paperclip size={18} aria-hidden />
-        </Button>
+        </Button>}
         <span className="ml-1 text-xs text-muted">Chỉ đọc: trợ lý không duyệt hay chi tiền</span>
         <Button type="submit" variant="primary" size="icon" aria-label="Gửi" disabled={!canSend} className="ml-auto size-9 rounded-full">
           <ArrowUp size={18} aria-hidden />

@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as core from '../sandbox/core'
 import { saveSession } from '../lib/session'
-import { APPROVAL_API, CHALLENGE_API, VERIFY_API, decisionFetch, fakeFetch, storeManagerFetch } from '../test/api-fixtures'
+import { APPROVAL_API, CHALLENGE_API, ESCROW_INVOICE_ID, PO_API, VERIFY_API, decisionFetch, escrowFetch, fakeFetch, storeManagerFetch } from '../test/api-fixtures'
 import { RightPane, type Pane } from './RightPane'
 
 beforeEach(() => {
@@ -49,6 +49,53 @@ const submitOtp = async (otp: string) => {
 }
 
 describe('RightPane', () => {
+  it.each(['owner', 'store_manager'] as const)('shows escrow loading and no empty section without a PO for %s', async (role) => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: ['sto_q1'] } })
+    let finishOrder!: () => void
+    const orderReady = new Promise<void>((resolve) => { finishOrder = resolve })
+    const backend = escrowFetch({ stage: 'held' })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === PO_API) await orderReady
+      return backend(url, init)
+    }))
+    await showInvoice(ESCROW_INVOICE_ID)
+    expect(screen.getByRole('status')).toHaveTextContent('Đang tải')
+    finishOrder()
+    expect(await screen.findByRole('button', { name: /Xác nhận đã nhận đủ/ })).toBeVisible()
+    cleanup()
+    vi.stubGlobal('fetch', vi.fn(escrowFetch({ stage: 'held', withPo: false })))
+    await showInvoice(ESCROW_INVOICE_ID)
+    expect(screen.queryByRole('heading', { name: 'Cọc tạm giữ' })).toBeNull()
+  })
+  it.each([404, 403, 500])('reports findings %s as a load failure and hides decisions', async (status) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/findings')
+      ? new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status })
+      : fakeFetch(url, init)))
+    render(<QueryClientProvider client={client}><RightPane pane={{ kind: 'invoice', invoiceId: 'inv_cups_0412' }} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} /></QueryClientProvider>)
+    await waitFor(() => expect(client.getQueryState(['invoice', 'inv_cups_0412'])?.status).toBe('success'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được hóa đơn. Vui lòng thử lại.')
+    expect(screen.queryByText('Không tìm thấy hóa đơn.')).toBeNull()
+    expect(screen.queryByText('Hóa đơn gốc')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Duyệt|Từ chối/ })).toBeNull()
+  })
+  it.each(['approved', 'scheduled', 'auto_pay_eligible'] as const)('uses only live intent progress for %s', async (status) => {
+    for (const [intentStatus, reached, gateDone] of [
+      ['created', true, false], ['authorized', true, true], ['executing', true, true],
+      ['settled', true, true], ['failed', false, false], ['expired', false, false], ['denied', false, false],
+    ] as const) {
+      await showDecisionInvoice('inv_cups_0412', {
+        detail: { status, scheduled_for: '2099-12-02', payment: {
+          payment_intent_id: 'pi_fixture', status: intentStatus, channel: 'bank_transfer', settled_at: null,
+        } }, actions: [],
+      })
+      expect(screen.getByText('Hẹn trả T4 02/12').classList.contains('text-muted'), intentStatus).toBe(!reached)
+      const gate = screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')
+      expect(gate.classList.contains('text-muted'), intentStatus).toBe(!gateDone && intentStatus !== 'created')
+      expect(screen.getByText('Chuyển khoản qua MoMo').classList.contains('text-muted'), intentStatus).toBe(!['executing', 'settled'].includes(intentStatus))
+      cleanup()
+    }
+  })
   it('opens an invoice for a store manager without fetching or displaying findings', async () => {
     saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'store_manager', store_ids: ['sto_q1'] } })
     const fetch = vi.fn(storeManagerFetch())
@@ -58,6 +105,32 @@ describe('RightPane', () => {
     expect(screen.queryByText(/Kết luận của từng bot/)).toBeNull()
     expect(screen.queryByRole('button', { name: /^Duyệt|Từ chối/ })).toBeNull()
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/findings'))).toBe(false)
+  })
+
+  it.each(['paid', 'rejected', 'blocked', 'scheduled'] as const)('shows no empty decision section to a store manager for %s', async (status) => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'store_manager', store_ids: ['sto_q1'] } })
+    vi.stubGlobal('fetch', vi.fn(storeManagerFetch(decisionFetch({ detail: { status }, actions: [] }))))
+    await showInvoice('inv_cups_0412')
+    expect(screen.queryByRole('heading', { name: /Biên nhận|Đã từ chối|Bị khóa: cách gỡ|Đường đi của khoản chi/ })).toBeNull()
+    expect(screen.getByText('Bao bì Mẫu')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Hỏi Kế toán trưởng về hóa đơn này' })).toBeVisible()
+  })
+
+  it.each(['owner', 'accountant', 'store_manager'] as const)('distinguishes invoice load errors for %s', async (role) => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: ['sto_q1'] } })
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+    let status = 404
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => url === APPROVAL_API
+      ? new Response(JSON.stringify({ code: status === 404 ? 'NOT_FOUND' : 'INTERNAL_ERROR' }), { status })
+      : fakeFetch(url, init)))
+    render(<QueryClientProvider client={client}><RightPane pane={{ kind: 'invoice', invoiceId: 'inv_cups_0412' }} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} /></QueryClientProvider>)
+    expect(await screen.findByText('Không tìm thấy hóa đơn.')).toBeInTheDocument()
+    for (const failure of [500, 403]) {
+      status = failure
+      await act(() => client.invalidateQueries({ queryKey: ['invoice', 'inv_cups_0412'] }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được hóa đơn. Vui lòng thử lại.')
+      expect(screen.queryByText('Không tìm thấy hóa đơn.')).toBeNull()
+    }
   })
 
   it('shows an accessible loading placeholder until the invoice pane is ready', async () => {
@@ -343,7 +416,7 @@ describe('RightPane', () => {
     const { posts } = await showDecisionInvoice('inv_cups_0412', {
       detail: { status: 'scheduled', scheduled_for: '2026-12-02' }, actions: ['pay_now', 'cancel_payment'],
     })
-    expect(screen.getByText('Hẹn trả T4 02/12')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Hẹn trả T4 02/12')).toBeVisible())
     expect(screen.getByRole('button', { name: 'Hủy lịch trả' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Trả ngay hôm nay' }))
     expect(await screen.findByText('Hẹn trả T7 28/11')).toBeVisible()
@@ -351,7 +424,7 @@ describe('RightPane', () => {
     expect(screen.queryByLabelText('Biên nhận chi tiền')).toBeNull()
   })
 
-  it('keeps a future payment waiting until midnight in Vietnam', async () => {
+  it('keeps a payment waiting across browser midnight without backend progress', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-01T16:59:59Z'))
     const ready = showDecisionInvoice('inv_cups_0412', {
@@ -364,7 +437,33 @@ describe('RightPane', () => {
     await ready
     expect(screen.getByText('Hẹn trả T4 02/12')).toHaveClass('text-muted')
     await act(() => vi.advanceTimersByTimeAsync(900))
-    expect(screen.getByText('Hẹn trả T4 02/12')).not.toHaveClass('text-muted')
+    expect(screen.getByText('Hẹn trả T4 02/12')).toHaveClass('text-muted')
+  })
+
+  it('keeps a demo schedule waiting even when the browser date is later', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-28T08:00:00Z'))
+    const ready = showDecisionInvoice('inv_cups_0412', {
+      detail: { status: 'scheduled', scheduled_for: '2026-11-27', payment: null }, actions: [],
+    })
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    await ready
+    expect(screen.getByText('Hẹn trả T6 27/11')).toHaveClass('text-muted')
+  })
+
+  it.each(['owner', 'accountant'] as const)('uses backend intent progress for %s even before the browser schedule date', async (role) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-26T08:00:00Z'))
+    const ready = showDecisionInvoice('inv_cups_0412', {
+      detail: { status: 'scheduled', scheduled_for: '2026-11-27', payment: {
+        payment_intent_id: 'pi_fixture', status: 'created', channel: 'bank_transfer', settled_at: null,
+      } }, actions: role === 'owner' ? ['cancel_payment'] : [],
+    })
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    await ready
+    expect(screen.getByText('Hẹn trả T6 27/11')).not.toHaveClass('text-muted')
+    expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).not.toHaveClass('text-muted')
+    expect(screen.getByText('Chuyển khoản qua MoMo')).toHaveClass('text-muted')
   })
 
   it('cancels a scheduled payment and returns to the approval decision', async () => {

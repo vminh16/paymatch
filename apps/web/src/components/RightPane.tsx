@@ -5,6 +5,7 @@ import type { BotId, InvoiceSummary, Severity } from '../api/types'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { dueByDay } from '../lib/cashflow'
 import { cn } from '../lib/cn'
+import { readSession } from '../lib/session'
 import { dayLabel, millions, vnd } from '../lib/format'
 import { receiptState, receivedQty, type ReceiptState } from '../lib/purchasing'
 import type { ChatTarget } from '../lib/threads'
@@ -126,7 +127,7 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
 
 function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: ChatTarget) => void }) {
   const [anchor, setAnchor] = useState<Finding['evidence'][number]['anchor'] | null>(null)
-  const { invoice, summary, loading } = useInvoiceView(invoiceId)
+  const { invoice, summary, loading, invoiceNotFound } = useInvoiceView(invoiceId)
   if (loading) return (
     <div role="status" className="space-y-3 p-5 motion-safe:animate-pulse">
       <span className="sr-only">Đang tải hóa đơn</span>
@@ -135,7 +136,9 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
       <div aria-hidden className="h-28 rounded-xl bg-ground" />
     </div>
   )
-  if (!invoice || !summary) return <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
+  if (!invoice || !summary) return invoiceNotFound
+    ? <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
+    : <p role="alert" className="p-5 text-[13px] text-red">Không tải được hóa đơn. Vui lòng thử lại.</p>
   const sev = invoice.severity ? SEVERITY[invoice.severity] : null
   const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, bot, f))
 
@@ -154,7 +157,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(invoice.parsed.total_vnd)}</p>
       </div>
 
-      {DECISION_TITLE[invoice.status] && (
+      {DECISION_TITLE[invoice.status] && (readSession()?.user.role !== 'store_manager' || invoice.status === 'escrow_held') && (invoice.status !== 'escrow_held' || invoice.purchase_order_id) && (
         <Section title={DECISION_TITLE[invoice.status]!}>
           <DecisionArea invoiceId={invoiceId} onAsk={(b) => ask(b)} />
         </Section>

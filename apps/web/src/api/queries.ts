@@ -38,7 +38,7 @@ export function useInvoiceView(invoiceId: string | null | undefined) {
   if (!inv.data || !visibleFindings) {
     const loading = !!invoiceId && !inv.isError && (!canReadFindings || !findings.isError)
       && (inv.isPending || (canReadFindings && findings.isPending))
-    return { invoice: null, summary: null, loading }
+    return { invoice: null, summary: null, loading, error: inv.error ?? findings.error, invoiceNotFound: inv.error instanceof ApiError && inv.error.status === 404 }
   }
   return { invoice: toInvoiceView(inv.data, visibleFindings), summary: toSummary(inv.data, stores), loading: false }
 }

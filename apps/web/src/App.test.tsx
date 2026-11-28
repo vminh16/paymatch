@@ -111,6 +111,21 @@ it('opens a conversation with a note after the backend accepts the invoice', asy
   }))
 })
 
+it.each(ACCOUNTS)('offers composer upload only when allowed for $role', async (account) => {
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+  fireEvent.click(await screen.findByRole('button', { name: `Sign in as ${account.name}` }))
+  await screen.findByRole('navigation', { name: 'Điều hướng chính' })
+  expect(screen.getByRole('textbox', { name: /Nhắn/ })).toBeEnabled()
+  if (account.role === 'store_manager') {
+    expect(screen.queryByRole('button', { name: 'Tải hóa đơn XML' })).toBeNull()
+    expect(screen.queryByText(/1C26TSV_00005511/)).toBeNull()
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: 'Tải hóa đơn XML' }))
+    expect(screen.getByRole('button', { name: /1C26TSV_00005511/ })).toBeEnabled()
+  }
+})
+
 // The merchant app talks to /m and /sim only; console endpoints belong to the separate console app.
 describe('boundary', () => {
   it('no merchant source file references the console API', () => {

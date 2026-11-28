@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
 import { createEscrow, getEscrow, getEscrowPreview } from '../api/escrows'
 import { ApiError } from '../api/http'
@@ -499,8 +499,6 @@ const APPROVAL_LABEL = { single: 'Duyệt từng khoản', bulk: 'Duyệt hàng 
 const merchantTime = (at: string) => new Date(at).toLocaleString('vi-VN', {
   hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
 })
-const merchantDate = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' })
-const DAY_MS = 86_400_000
 
 function RealPaymentProgress({ invoice }: { invoice: MerchantInvoiceView }) {
   const qc = useQueryClient()
@@ -512,22 +510,14 @@ function RealPaymentProgress({ invoice }: { invoice: MerchantInvoiceView }) {
   const settled = payment?.status === 'settled'
   const executing = payment ? payment.status === 'executing' : status === 'paying'
   const authorized = settled || executing || payment?.status === 'authorized'
-  const [today, setToday] = useState(merchantDate)
-  const waitingForDate = !!scheduled_for && scheduled_for > today && !executing && !settled
-  const dateReached = !waitingForDate && (!!scheduled_for || authorized)
-  useEffect(() => {
-    if (!waitingForDate) return
-    const nextMidnight = Date.parse(`${today}T00:00:00+07:00`) + DAY_MS
-    const timer = window.setTimeout(() => setToday(merchantDate()), nextMidnight - Date.now())
-    return () => window.clearTimeout(timer)
-  }, [today, waitingForDate])
+  const dateReached = authorized || payment?.status === 'created' || status === 'paying' || status === 'paid'
   const auto = status === 'auto_pay_eligible'
   const approved = approval && approval.status !== 'superseded' ? approval : null
   return <PaymentProgress
     steps={[
       { label: approved ? APPROVAL_LABEL[approved.method] : auto ? 'Chờ tự duyệt theo quy tắc chi tiền' : 'Đã duyệt', meta: approved ? merchantTime(approved.created_at) : undefined, state: stepState(!!approved || !auto, false) },
       { label: scheduled_for ? `Hẹn trả ${dayLabel(scheduled_for)}` : 'Đến ngày trả', state: stepState(dateReached, false) },
-      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', state: stepState(authorized, !waitingForDate && payment?.status === 'created') },
+      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', state: stepState(authorized, payment?.status === 'created') },
       { label: payment ? `${CHANNEL[payment.channel]} qua MoMo` : 'Chi qua MoMo', state: stepState(settled, executing) },
     ]}
     error={action.error ? actionError(action.error) : null}
@@ -1183,8 +1173,15 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
   const receipt = order?.goods_receipts[0]
   const store = stores.data?.find((x) => x.store_id === order?.store_id)?.name
   const goods = order?.lines.map((l) => `${Number(l.quantity)} ${l.sku}`).join(', ') ?? ''
+  if (po.isLoading || (!storeManager && escrow.isLoading)) return (
+    <div role="status" className="space-y-3 motion-safe:animate-pulse">
+      <span className="sr-only">Đang tải cọc tạm giữ</span>
+      <div aria-hidden className="h-4 w-1/2 rounded bg-ground" />
+      <div aria-hidden className="h-28 rounded-xl bg-ground" />
+    </div>
+  )
   if (storeManager) {
-    if (!order) return <ErrorLine error={po.error ? actionError(po.error) : null} />
+    if (!order) return <ErrorLine error={po.error ? actionError(po.error) : 'Không tải được đơn đặt hàng. Vui lòng thử lại.'} />
     if (!user.store_ids.includes(order.store_id)) return null
     return (
       <div className="space-y-3 text-[13px]">
@@ -1196,7 +1193,7 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
     )
   }
   const error = receive.error ?? escrow.error ?? po.error ?? preview.error
-  if (!escrow.data || !order) return <ErrorLine error={error ? actionError(error) : null} />
+  if (!escrow.data || !order) return <ErrorLine error={error ? actionError(error) : 'Không tải được cọc tạm giữ. Vui lòng thử lại.'} />
 
   return <EscrowHeld
     amount_vnd={escrow.data.amount_vnd}
