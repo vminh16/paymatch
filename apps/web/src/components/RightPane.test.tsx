@@ -1,15 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as core from '../sandbox/core'
-import { fakeFetch } from '../test/api-fixtures'
+import { APPROVAL_API, CHALLENGE_API, VERIFY_API, decisionFetch, fakeFetch } from '../test/api-fixtures'
 import { RightPane, type Pane } from './RightPane'
 
 beforeEach(() => {
   core.resetDemo()
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  sessionStorage.clear()
+  vi.unstubAllGlobals()
+})
 
 const show = (pane: Pane, onPane = vi.fn(), onChat = vi.fn()) => {
   render(<QueryClientProvider client={new QueryClient()}><RightPane pane={pane} userName="Nguyễn Ngọc Lan" onClose={() => {}} onPane={onPane} onChat={onChat} /></QueryClientProvider>)
@@ -21,12 +24,35 @@ const showInvoice = async (invoiceId: string, onChat = vi.fn()) => {
   await screen.findByText('Hóa đơn gốc')
 }
 
+const showDecisionInvoice = async (invoiceId: string, options?: Parameters<typeof decisionFetch>[0], momoToken: string | null = 'momo-token') => {
+  core.setState({ ...core.getState(), invoices: core.getState().invoices.filter((invoice) => invoice.invoice_id !== invoiceId) })
+  sessionStorage.setItem('paymatch.session', JSON.stringify({
+    session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { role: options?.actions?.length === 0 ? 'accountant' : 'owner' },
+    momo_token: momoToken,
+  }))
+  const fetch = vi.fn(decisionFetch(options))
+  vi.stubGlobal('fetch', fetch)
+  await showInvoice(invoiceId)
+  return {
+    fetch,
+    posts: () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [url, JSON.parse(String(init?.body))]),
+  }
+}
+const openApproval = async () => fireEvent.click(await screen.findByRole('button', { name: /^Duyệt/ }))
+const startStepUp = () => fireEvent.click(screen.getByRole('button', { name: 'Xác thực và duyệt' }))
+const submitOtp = async (otp: string) => {
+  expect(await screen.findByText(/Môi trường thử: mã là/)).toHaveTextContent('654321')
+  fireEvent.change(screen.getByLabelText(/Mã OTP/), { target: { value: otp } })
+  fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
+}
+
 describe('RightPane', () => {
   it('a red invoice has no approve button and says the one way to unlock it', async () => {
-    await showInvoice('inv_milk_1180')
+    await showDecisionInvoice('inv_milk_1180')
     expect(screen.queryByRole('button', { name: /^Duyệt/ })).toBeNull()
-    expect(screen.getAllByText(/Gọi lại số điện thoại lưu trong hợp đồng/).length).toBeGreaterThan(0)
-    expect(screen.getByText(/Payment Gate không cho chi hóa đơn đỏ/)).toBeInTheDocument()
+    expect(screen.getByText(/Gọi lại số điện thoại lưu trong hợp đồng/)).toHaveTextContent('Payment Gate không cho chi hóa đơn đỏ')
+    expect(screen.getByRole('button', { name: 'Từ chối hóa đơn' })).toBeVisible()
+    expect(screen.queryByText(/Ghi nhận kết quả/)).toBeNull()
   })
 
   it('shows plain reasons, never the enum', async () => {
@@ -35,27 +61,93 @@ describe('RightPane', () => {
     expect(screen.queryByText(/PACK_SIZE_CHANGED/)).toBeNull()
   })
 
-  it('approve: preview from the registry, OTP step-up, then the payment is scheduled', async () => {
-    await showInvoice('inv_cups_0412')
-    fireEvent.click(screen.getByRole('button', { name: /^Duyệt/ }))
+  it('approves with the registry preview and verified OTP, then requests payment today', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412')
+    await openApproval()
     expect(screen.getByText(/lấy từ danh bạ đã xác minh/)).toHaveTextContent('BIDV')
-    fireEvent.click(screen.getByLabelText("Trả ngay hôm nay"))
-    fireEvent.click(screen.getByRole('button', { name: 'Xác thực và duyệt' }))
-    const otp = screen.getByText(/Môi trường thử: mã là/).querySelector('span')!.textContent!
-    fireEvent.change(screen.getByLabelText(/Mã OTP/), { target: { value: otp } })
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
-    expect(core.invoiceOf('inv_cups_0412').status).toBe('scheduled')
-    expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).toBeInTheDocument()
+    expect(screen.getByText(/Tên từ danh bạ/)).toBeVisible()
+    fireEvent.click(screen.getByLabelText('Trả ngay hôm nay'))
+    startStepUp()
+    await submitOtp('654321')
+    expect(await screen.findByText('Đã xếp lịch', { exact: true })).toBeVisible()
+    expect(posts()).toEqual([
+      [CHALLENGE_API, { momo_token: 'momo-token', action_hash: 'action_hash_preview' }],
+      [VERIFY_API, { otp: '654321' }],
+      [`${APPROVAL_API}:approve`, { intent_hash: 'intent_preview', job_id: 'job_preview', auth_proof: 'proof_from_sim' }],
+      [`${APPROVAL_API}:pay-now`, {}],
+    ])
   })
 
-  it('a wrong OTP is refused and nothing is approved', async () => {
-    await showInvoice('inv_cups_0412')
-    fireEvent.click(screen.getByRole('button', { name: /^Duyệt/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Xác thực và duyệt' }))
-    fireEvent.change(screen.getByLabelText(/Mã OTP/), { target: { value: '000000' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('không đúng')
-    expect(core.invoiceOf('inv_cups_0412').status).toBe('pending_approval')
+  it('a wrong OTP shows the sim-world error and sends no approval', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412')
+    await openApproval()
+    startStepUp()
+    await submitOtp('000000')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Mã OTP không đúng')
+    expect(posts().map(([url]) => url)).toEqual([CHALLENGE_API, VERIFY_API])
+  })
+
+  it('uses the callback preview action hash and sends the same verification with approval', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', { verification: true })
+    await openApproval()
+    expect(screen.getByText(/Gọi số lưu trong hợp đồng/)).toHaveTextContent('••••1234')
+    fireEvent.click(screen.getByLabelText('Người bán xác nhận đúng tài khoản và số tiền'))
+    startStepUp()
+    await submitOtp('654321')
+    await waitFor(() => expect(posts().map(([url]) => url)).toContain(`${APPROVAL_API}:approve`))
+    const verification = expect.objectContaining({ called_phone_on_file: true, result: 'confirmed', at: expect.any(String) })
+    expect(posts()).toEqual([
+      [`${APPROVAL_API}/approval-preview`, { verification }],
+      [CHALLENGE_API, { momo_token: 'momo-token', action_hash: 'verified_action_hash' }],
+      [VERIFY_API, { otp: '654321' }],
+      [`${APPROVAL_API}:approve`, { intent_hash: 'intent_preview', job_id: 'job_preview', auth_proof: 'proof_from_sim', verification }],
+    ])
+    expect(posts()[0][1].verification).toEqual(posts()[3][1].verification)
+  })
+
+  it('returns to the decision buttons and reloads a stale preview', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { mismatch: true })
+    await openApproval()
+    startStepUp()
+    await submitOtp('654321')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Hóa đơn đã cập nhật.')
+    expect(screen.getByRole('button', { name: /^Duyệt/ })).toBeVisible()
+    expect(fetch.mock.calls.filter(([url]) => url === `${APPROVAL_API}/approval-preview`)).toHaveLength(2)
+  })
+
+  it('asks the owner to sign in again if their session has no MoMo token', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', {}, null)
+    await openApproval()
+    startStepUp()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/đăng nhập lại/i)
+    expect(posts()).toEqual([])
+  })
+
+  it('shows the challenge 401 inline and offers sign-in recovery', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', { expiredSession: true })
+    await openApproval()
+    startStepUp()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Phiên MoMo đã hết hạn.')
+    expect(alert).toHaveTextContent(/đăng nhập lại/i)
+    expect(posts().map(([url]) => url)).toEqual([CHALLENGE_API])
+  })
+
+  it('hides decision buttons when the invoice grants no actions', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { actions: [] })
+    expect(screen.queryByRole('button', { name: /^Duyệt|Từ chối/ })).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/approval-preview'))).toBe(false)
+  })
+
+  it('shows the API adjustment letter and rejects with the selected reason and note', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412')
+    fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
+    expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: 'PACK_SIZE_CHANGED' } })
+    fireEvent.change(screen.getByLabelText('Ghi chú (không bắt buộc)'), { target: { value: 'Gửi lại bản đúng quy cách' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
+    await waitFor(() => expect(screen.getAllByText('Đã từ chối', { exact: true }).length).toBeGreaterThan(0))
+    expect(posts()).toEqual([[`${APPROVAL_API}:reject`, { reason_code: 'PACK_SIZE_CHANGED', note: 'Gửi lại bản đúng quy cách' }]])
   })
 
   it('points at the problem field on the original invoice', async () => {

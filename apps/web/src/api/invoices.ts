@@ -97,7 +97,7 @@ function toFinding(f: ApiFinding, inv: ApiInvoice): Finding {
 const num = (v: string | number) => Number(v)
 
 // The screen components were built on the sandbox record; this maps the API onto it so their markup and motion stay as they are.
-export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Invoice {
+export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Invoice & { allowed_actions: string[] } {
   return {
     invoice_id: inv.invoice_id, store_id: inv.store_id, vendor_id: inv.vendor_id, invoice_type: inv.invoice_type,
     source: inv.source === 'upload' ? 'upload' : inv.source === 'bill_pay' ? 'bill_pay' : 'email',
@@ -114,7 +114,7 @@ export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Invoice 
     },
     manual_fields: null,
     messages: inv.untrusted.messages.map((m) => ({ channel: m.channel, from: m.from ?? '', received_at: m.received_at, body: m.body.text })),
-    status: inv.status, severity: inv.severity, reason_codes: inv.reason_codes,
+    status: inv.status, severity: inv.severity, reason_codes: inv.reason_codes, allowed_actions: inv.allowed_actions,
     findings: findings.map((f) => toFinding(f, inv)),
     brief: inv.brief?.lines.map((l) => l.text) ?? [],
     job_id: inv.brief?.job_id ?? null, due_on: inv.due_on, scheduled_for: inv.scheduled_for,

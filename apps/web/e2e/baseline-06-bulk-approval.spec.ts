@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { openInvoice, railPanel, rightPane, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
+import type { ApiInvoice } from '../src/api/invoices'
+import { apiGet, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, rightPane, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -40,16 +41,14 @@ test.fixme('bulk approval: 3 small invoices in one step-up, others excluded with
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 5.
-test.fixme('one-tap approve of the clean invoice from a vendor outside the auto-pay list', async ({ page }) => {
+test('one-tap approve of a clean invoice', async ({ page }) => {
   await signIn(page)
-  const pane = await openInvoice(page, 'Văn phòng phẩm', '0000502')
-  await pane.getByRole('button', { name: 'Duyệt 2.203.200đ' }).click()
-  await expect(pane.getByText('Đến hạn T5 03/12')).toBeVisible()
+  const { pane, path, preview } = await openPendingInvoice(page, 'approve', 'green')
+  await openApprovalPreview(pane, preview!)
   await pane.getByRole('button', { name: 'Xác thực và duyệt' }).click()
   await stepUp(page, pane)
-  await expect(pane.locator('div.flex-1 > div').first().getByText('Đã xếp lịch', { exact: true })).toBeVisible()
-  await expect(pane.getByText('Hẹn trả T5 03/12')).toBeVisible()
+  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status)
+    .toMatch(/^(approved|scheduled|paying|paid)$/)
   await shot(page, '09-single-green-approved')
 })
 

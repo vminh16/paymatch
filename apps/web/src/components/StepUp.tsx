@@ -1,27 +1,69 @@
 import { ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, stepUpChallenge, verifyStepUp, type AuthProof } from '../sandbox/core'
+import { ApiError } from '../api/http'
+import { createStepUpChallenge, verifyStepUpChallenge } from '../api/step-up'
+import * as core from '../sandbox/core'
 import { Button } from './ui/button'
 
 const OTP_LEN = 6
 
-// MoMo step-up for one action_hash: the proof only signs exactly what the owner saw (merchant-api.md "Luồng step-up").
-export function StepUp({ actionHash, summary, onProof, onCancel }: { actionHash: string; summary: string; onProof: (p: AuthProof) => void; onCancel: () => void }) {
-  const [challenge, setChallenge] = useState<ReturnType<typeof stepUpChallenge> | null>(null)
+type Props<Proof> = { actionHash: string; summary: string; onProof: (proof: Proof) => unknown; onCancel: () => void }
+type Challenge = { challenge_id: string; demo_otp: string | null }
+
+const sandboxChallenge = (actionHash: string): Challenge => {
+  const challenge = core.stepUpChallenge(actionHash)
+  return { challenge_id: challenge.challenge_id, demo_otp: challenge.sandbox_otp }
+}
+
+export function StepUp(props: Props<core.AuthProof>) {
+  return <StepUpForm key={props.actionHash} {...props} create={sandboxChallenge} verify={core.verifyStepUp} />
+}
+
+export function RealStepUp(props: Props<string>) {
+  return <StepUpForm key={props.actionHash} {...props} create={createStepUpChallenge} verify={verifyStepUpChallenge} />
+}
+
+function stepUpError(error: unknown) {
+  if (error instanceof ApiError) {
+    return error.status === 401
+      ? `${error.message} Vui lòng đăng xuất và đăng nhập lại để xác thực MoMo.`
+      : error.message
+  }
+  return error instanceof core.ApiError ? error.message : 'Không xác thực được'
+}
+
+// MoMo step-up for one action_hash: the proof only signs exactly what the owner saw.
+function StepUpForm<Proof>({ actionHash, summary, onProof, onCancel, create, verify }: Props<Proof> & {
+  create: (hash: string) => Challenge | Promise<Challenge>
+  verify: (id: string, otp: string) => Proof | Promise<Proof>
+}) {
+  const [challenge, setChallenge] = useState<Challenge | null>(null)
   const [otp, setOtp] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const request = useRef<Promise<Challenge>>(null)
   useEffect(() => {
-    setChallenge(stepUpChallenge(actionHash))
+    let active = true
+    request.current ??= Promise.resolve().then(() => create(actionHash))
+    request.current.then(
+      (result) => { if (active) setChallenge(result) },
+      (e: unknown) => { if (active) setError(stepUpError(e)) },
+    )
     input.current?.focus()
-  }, [actionHash])
+    return () => { active = false }
+  }, [actionHash, create])
 
-  const submit = () => {
-    if (!challenge) return
+  const submit = async () => {
+    if (!challenge || submitting || otp.length !== OTP_LEN) return
+    setSubmitting(true)
+    setError(null)
     try {
-      onProof(verifyStepUp(challenge.challenge_id, otp))
+      await onProof(await verify(challenge.challenge_id, otp))
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Không xác thực được')
+      setError(stepUpError(e))
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -47,17 +89,17 @@ export function StepUp({ actionHash, summary, onProof, onCancel }: { actionHash:
           value={otp}
           onChange={(e) => {
             setOtp(e.target.value.replace(/\D/g, ''))
-            setError(null)
+            if (challenge) setError(null)
           }}
           aria-invalid={!!error}
           className="mt-1 h-11 w-full rounded-xl border border-line bg-surface px-3 text-center text-lg tracking-[0.4em] tabular-nums outline-none focus:border-ink/40"
         />
       </label>
-      {challenge && <p className="text-xs text-muted">Môi trường thử: mã là <span className="font-medium text-ink tabular-nums">{challenge.sandbox_otp}</span></p>}
+      {challenge?.demo_otp && <p className="text-xs text-muted">Môi trường thử: mã là <span className="font-medium text-ink tabular-nums">{challenge.demo_otp}</span></p>}
       {error && <p role="alert" className="text-[13px] text-red">{error}</p>}
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" className="flex-1" disabled={otp.length !== OTP_LEN}>Xác nhận</Button>
-        <Button type="button" variant="outline" onClick={onCancel}>Quay lại</Button>
+        <Button type="submit" variant="primary" className="flex-1" disabled={!challenge || otp.length !== OTP_LEN || submitting}>Xác nhận</Button>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>Quay lại</Button>
       </div>
     </form>
   )

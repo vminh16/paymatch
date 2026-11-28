@@ -3,7 +3,8 @@ import { BOTS } from '../bots'
 import { reasonLabel } from '../labels'
 import { vnd } from '../lib/format'
 import type { Channel, ContractItem, CrossAlert, Evidence, Finding, GoodsReceipt, Invoice, Mandate, PurchaseOrder, Vendor, VendorAccount } from './model'
-import { floorSeverity, maxSeverity, unlockOf, UNLOCK_TEXT } from './reasons'
+import { unlockOf, UNLOCK_TEXT } from '../lib/unlock'
+import { floorSeverity, maxSeverity } from './reasons'
 
 // shortcut: deterministic stand-ins for the LLM bots (like a Replay cassette): each "bot" runs the same read-only checks
 // its tools would, and core still applies the reason-code floor. Replace with agent-runtime findings via internal-api.

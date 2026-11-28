@@ -1,6 +1,9 @@
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
+import { approveInvoice, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
+import { ApiError } from '../api/http'
 import type { ApiJob } from '../api/jobs'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
@@ -11,10 +14,10 @@ import { dayLabel, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
 import * as core from '../sandbox/core'
 import type { Invoice, JobEvent, Verification } from '../sandbox/model'
-import { unlockOf, UNLOCK_TEXT } from '../sandbox/reasons'
+import { unlockOf, UNLOCK_TEXT } from '../lib/unlock'
 import { useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
-import { StepUp } from './StepUp'
+import { RealStepUp, StepUp } from './StepUp'
 import { TOOL_LABEL } from './ThinkingTimeline'
 import { Button } from './ui/button'
 
@@ -56,18 +59,26 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
   const canReadJobs = readSession()?.user.role !== 'store_manager'
   const { invoice } = useInvoiceView(!inv && canReadJobs ? invoiceId : null)
   if (!inv) {
-    return invoice?.status === 'new' || invoice?.status === 'investigating'
-      ? <RealInvestigation invoiceId={invoiceId} />
-      : null
+    switch (invoice?.status) {
+      case 'new':
+      case 'investigating':
+        return <RealInvestigation invoiceId={invoiceId} />
+      case 'pending_approval':
+        return <RealPendingDecision key={invoiceId} invoice={invoice} />
+      case 'blocked':
+        return <Unlock key={invoiceId} invoice={invoice} renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined} />
+      default:
+        return null
+    }
   }
   switch (inv.status) {
     case 'new':
     case 'investigating':
       return <SandboxInvestigation invoice={inv} />
     case 'pending_approval':
-      return <PendingDecision invoice={inv} />
+      return <SandboxPendingDecision key={invoiceId} invoice={inv} />
     case 'blocked':
-      return <Unlock invoice={inv} onAsk={onAsk} />
+      return <SandboxUnlock key={invoiceId} invoice={inv} onAsk={onAsk} />
     case 'approved':
     case 'scheduled':
     case 'paying':
@@ -133,21 +144,96 @@ function InvestigationLive({ bots, events, botStates }: { bots: string[]; events
 }
 
 // ---------- action loop: approve ----------
-function PendingDecision({ invoice }: { invoice: Invoice }) {
-  const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>('idle')
-  if (mode === 'approve') return <ApproveFlow invoice={invoice} onCancel={() => setMode('idle')} />
-  if (mode === 'reject') return <RejectFlow invoice={invoice} onCancel={() => setMode('idle')} />
+type InvoiceView = Invoice & { allowed_actions: string[] }
+type RenderFlow = (onCancel: () => void) => ReactNode
+type PreviewView = Pick<ApprovalPreview, 'channel' | 'amount_vnd' | 'gate_decision' | 'gate_reasons' | 'verification_required'> & {
+  payee: { account_name: string; bank_name: string | null; account_number_masked: string | null; isCardMerchant: boolean } | null
+}
+type PrepareApproval = (payOn: string, result: Verification['result'] | null) => RenderSigning | Promise<RenderSigning | null>
+type RenderSigning = (summary: string, onCancel: () => void, onError: (error: string) => void) => ReactNode
+
+const actionError = (error: unknown) => error instanceof ApiError || error instanceof core.ApiError ? error.message : 'Có lỗi, thử lại'
+
+function invalidateInvoice(qc: QueryClient, id: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ['invoices'] }),
+    qc.invalidateQueries({ queryKey: ['invoice', id] }),
+    qc.invalidateQueries({ queryKey: ['findings', id] }),
+    qc.invalidateQueries({ queryKey: ['invoice-jobs', id] }),
+  ])
+}
+
+function SandboxPendingDecision({ invoice }: { invoice: Invoice }) {
   const preview = core.approvalPreview(invoice.invoice_id)
+  return <PendingDecision
+    invoice={invoice}
+    preview={preview}
+    reviewOnly={preview.review_only}
+    renderApprove={(onCancel) => <ApproveFlow invoice={invoice} onCancel={onCancel} />}
+    renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
+  />
+}
+
+function RealPendingDecision({ invoice }: { invoice: InvoiceView }) {
+  const id = invoice.invoice_id
+  const canApprove = invoice.allowed_actions.includes('approve')
+  const canReject = invoice.allowed_actions.includes('reject')
+  const [staleError, setStaleError] = useState<string | null>(null)
+  const preview = useQuery({
+    queryKey: ['approval-preview', id],
+    queryFn: () => getApprovalPreview(id),
+    enabled: canApprove,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  if (!canApprove && !canReject) return null
+
+  return <PendingDecision
+    invoice={invoice}
+    preview={preview.data}
+    // shortcut: mandate review_only is wired in step 9.
+    reviewOnly={false}
+    error={preview.error?.message ?? staleError}
+    approvalLoading={preview.isFetching || preview.isError}
+    renderApprove={canApprove ? (onCancel) => preview.data && <RealApproveFlow
+      invoice={invoice}
+      preview={preview.data}
+      onCancel={onCancel}
+      onStale={(error) => {
+        setStaleError(error.message)
+        onCancel()
+        void preview.refetch()
+      }}
+    /> : undefined}
+    renderReject={canReject ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined}
+  />
+}
+
+function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalLoading = false, renderApprove, renderReject }: {
+  invoice: Invoice
+  preview?: Pick<ApprovalPreview, 'gate_decision' | 'verification_required'>
+  reviewOnly: boolean
+  error?: string | null
+  approvalLoading?: boolean
+  renderApprove?: RenderFlow
+  renderReject?: RenderFlow
+}) {
+  const [mode, setMode] = useState<'idle' | 'approve' | 'reject'>('idle')
+  const cancel = () => setMode('idle')
+  if (mode === 'approve' && renderApprove) return renderApprove(cancel)
+  if (mode === 'reject' && renderReject) return renderReject(cancel)
   return (
     <div className="space-y-2">
-      {preview.verification_required && <Notice tone="amber" icon={<Phone size={15} />}>Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.</Notice>}
+      {preview?.verification_required && <Notice tone="amber" icon={<Phone size={15} />}>Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.</Notice>}
       <div className="flex gap-2">
-        <Button variant="primary" className="flex-1" disabled={preview.gate_decision === 'DENY' || preview.review_only} onClick={() => setMode('approve')}>
+        {renderApprove && <Button variant="primary" className="flex-1" disabled={!preview || approvalLoading || preview.gate_decision === 'DENY' || reviewOnly} onClick={() => setMode('approve')}>
           Duyệt {vnd(invoice.parsed.total_vnd)}
-        </Button>
-        <Button variant="outline" onClick={() => setMode('reject')}>Từ chối</Button>
+        </Button>}
+        {renderReject && <Button variant="outline" onClick={() => setMode('reject')}>Từ chối</Button>}
       </div>
-      {preview.review_only && <p className="text-xs text-muted">Quy tắc chi tiền đang ở chế độ chỉ đối soát: bạn tự trả bên ngoài.</p>}
+      {reviewOnly && <p className="text-xs text-muted">Quy tắc chi tiền đang ở chế độ chỉ đối soát: bạn tự trả bên ngoài.</p>}
+      <ErrorLine error={error} />
     </div>
   )
 }
@@ -155,26 +241,123 @@ function PendingDecision({ invoice }: { invoice: Invoice }) {
 export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
   useSandbox()
   const p = core.approvalPreview(invoice.invoice_id)
-  const [payOn, setPayOn] = useState(p.pay_on)
+  const today = core.getState().today
+  const phone = core.getState().vendors.find((vendor) => vendor.vendor_id === invoice.vendor_id)?.phone_on_file
+  return <ApprovalForm
+    preview={{ ...p, payee: p.payee && { ...p.payee, isCardMerchant: p.payee.kind === 'card_merchant' } }}
+    dueOn={p.pay_on}
+    today={today}
+    phone={phone}
+    onCancel={onCancel}
+    prepare={(pay_on, result) => {
+      const verification = result ? { result } : undefined
+      const actionHash = core.approveActionHash(invoice.invoice_id, p.intent_hash, p.job_id, verification ?? null)
+      return (summary, cancel, onError) => <StepUp
+        actionHash={actionHash}
+        summary={summary}
+        onCancel={cancel}
+        onProof={(auth_proof) => {
+          try {
+            core.approve(invoice.invoice_id, { intent_hash: p.intent_hash, job_id: p.job_id, auth_proof, verification, pay_on })
+          } catch (error) {
+            onError(actionError(error))
+          }
+        }}
+      />
+    }}
+  />
+}
+
+function RealApproveFlow({ invoice, preview, onCancel, onStale }: {
+  invoice: InvoiceView; preview: ApprovalPreview; onCancel: () => void; onStale: (error: ApiError) => void
+}) {
+  const qc = useQueryClient()
+  const id = invoice.invoice_id
+  const [today] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const payNow = useMutation({ mutationFn: () => payInvoiceNow(id) })
+  const approve = useMutation({
+    mutationFn: async ({ body, payToday }: { body: ApprovalInput; payToday: boolean }) => {
+      await approveInvoice(id, body)
+      try {
+        if (payToday) await payNow.mutateAsync()
+      } finally {
+        await invalidateInvoice(qc, id)
+      }
+    },
+  })
+  return <ApprovalForm
+    preview={{ ...preview, payee: preview.payee && {
+      ...preview.payee,
+      isCardMerchant: preview.channel === 'virtual_card',
+      account_number_masked: preview.channel === 'virtual_card' ? preview.payee.merchant_id : preview.payee.account_number_masked,
+    } }}
+    dueOn={invoice.due_on}
+    today={today}
+    phone={preview.phone_on_file_masked}
+    onCancel={onCancel}
+    prepare={async (payOn, result) => {
+      const verification: Verification | undefined = result
+        ? { called_phone_on_file: true, result, at: new Date().toISOString() }
+        : undefined
+      const p = verification ? await getApprovalPreview(id, verification) : preview
+      if (
+        p.job_id !== preview.job_id || p.intent_hash !== preview.intent_hash ||
+        p.gate_decision !== preview.gate_decision || p.verification_required !== preview.verification_required
+      ) {
+        onStale(new ApiError(409, 'INTENT_HASH_MISMATCH', 'Hóa đơn đã cập nhật, vui lòng xem trước lại.'))
+        return null
+      }
+      return (summary, cancel, onError) => <RealStepUp
+        actionHash={p.action_hash}
+        summary={summary}
+        onCancel={cancel}
+        onProof={async (auth_proof) => {
+          try {
+            await approve.mutateAsync({
+              body: { intent_hash: p.intent_hash, job_id: p.job_id, auth_proof, verification },
+              payToday: p.channel !== 'escrow' && payOn === today,
+            })
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409 && error.code === 'INTENT_HASH_MISMATCH') onStale(error)
+            else onError(actionError(error))
+          }
+        }}
+      />
+    }}
+  />
+}
+
+function ApprovalForm({ preview: p, dueOn, today, phone, prepare, onCancel }: {
+  preview: PreviewView; dueOn: string | null; today: string; phone?: string | null; prepare: PrepareApproval; onCancel: () => void
+}) {
+  const [payOn, setPayOn] = useState(dueOn ?? today)
   const [verification, setVerification] = useState<Verification['result'] | null>(null)
-  const [signing, setSigning] = useState(false)
-  const { error, run } = useRun()
+  const [signing, setSigning] = useState<{ render: RenderSigning; summary: string } | null>(null)
+  const [preparing, setPreparing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const escrow = p.channel === 'escrow'
-  const v = p.verification_required && verification ? { result: verification } : null
   const ready = p.gate_decision !== 'DENY' && (!p.verification_required || verification === 'confirmed')
+
+  const startSigning = async () => {
+    setPreparing(true)
+    setError(null)
+    try {
+      const render = await prepare(payOn, p.verification_required ? verification : null)
+      if (render) setSigning({ render, summary: `${escrow ? 'giải ngân' : 'trả'} ${vnd(p.amount_vnd)} cho ${p.payee?.account_name}` })
+    } catch (error) {
+      setError(actionError(error))
+    } finally {
+      setPreparing(false)
+    }
+  }
 
   if (signing)
     return (
       <div className="space-y-2">
-        <StepUp
-          actionHash={core.approveActionHash(invoice.invoice_id, p.intent_hash, p.job_id, v)}
-          summary={`${escrow ? 'giải ngân' : 'trả'} ${vnd(p.amount_vnd)} cho ${p.payee?.account_name}`}
-          onCancel={() => setSigning(false)}
-          onProof={(proof) => {
-            const ok = run(() => core.approve(invoice.invoice_id, { intent_hash: p.intent_hash, job_id: p.job_id, auth_proof: proof, verification: v ?? undefined, pay_on: payOn }))
-            if (!ok) setSigning(false)
-          }}
-        />
+        {signing.render(signing.summary, () => { setSigning(null); setError(null) }, (message) => {
+          setSigning(null)
+          setError(message)
+        })}
         <ErrorLine error={error} />
       </div>
     )
@@ -183,7 +366,7 @@ export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel:
     <div className="space-y-3">
       <Rows
         rows={[
-          ['Trả cho', p.payee ? <span key="payee">{p.payee.account_name}<span className="block text-xs font-normal text-muted">{p.payee.kind === 'card_merchant' ? 'Mã cửa hàng thẻ' : p.payee.bank_name} {p.payee.account_number_masked} · lấy từ danh bạ đã xác minh, không lấy từ hóa đơn</span></span> : 'Chưa có tài khoản đã xác minh'],
+          ['Trả cho', p.payee ? <span key="payee">{p.payee.account_name}<span className="block text-xs font-normal text-muted">{p.payee.isCardMerchant ? 'Mã cửa hàng thẻ' : p.payee.bank_name} {p.payee.account_number_masked} · lấy từ danh bạ đã xác minh, không lấy từ hóa đơn</span></span> : 'Chưa có tài khoản đã xác minh'],
           ['Số tiền', <span key="amount" className="tabular-nums">{vnd(p.amount_vnd)}</span>],
           ['Kênh', CHANNEL[p.channel]],
         ]}
@@ -192,10 +375,10 @@ export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel:
         <fieldset className="text-[13px]">
           <legend className="mb-1.5 text-xs text-muted">Ngày trả</legend>
           <div className="flex gap-2">
-            {[...new Set([p.pay_on, core.getState().today])].sort().map((d) => (
+            {[...new Set(dueOn ? [dueOn, today] : [today])].sort().map((d) => (
               <label key={d} className={cn('relative flex flex-1 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5', payOn === d ? 'border-ink bg-hover font-medium' : 'border-line')}>
                 <input type="radio" name="pay_on" className="sr-only" checked={payOn === d} onChange={() => setPayOn(d)} />
-                {d === core.getState().today ? 'Trả ngay hôm nay' : `Đến hạn ${dayLabel(d)}`}
+                {d === today ? 'Trả ngay hôm nay' : `Đến hạn ${dayLabel(d)}`}
               </label>
             ))}
           </div>
@@ -205,7 +388,7 @@ export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel:
       {p.verification_required && (
         <fieldset className="rounded-xl border border-amber/30 bg-amber-soft/60 px-3 py-2.5 text-[13px]">
           <legend className="sr-only">Kết quả gọi xác minh</legend>
-          <p className="mb-2">Gọi số lưu trong hợp đồng <span className="font-medium tabular-nums">{core.getState().vendors.find((x) => x.vendor_id === invoice.vendor_id)?.phone_on_file}</span>, không dùng số trong tin nhắn. Kết quả:</p>
+          <p className="mb-2">Gọi số lưu trong hợp đồng <span className="font-medium tabular-nums">{phone}</span>, không dùng số trong tin nhắn. Kết quả:</p>
           {(['confirmed', 'not_reachable', 'denied_by_vendor'] as const).map((r) => (
             <label key={r} className="flex items-center gap-2 py-0.5">
               <input type="radio" name="verification" checked={verification === r} onChange={() => setVerification(r)} />
@@ -216,8 +399,8 @@ export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel:
       )}
       <ErrorLine error={error} />
       <div className="flex gap-2">
-        <Button variant="primary" className="flex-1" disabled={!ready} onClick={() => setSigning(true)}>Xác thực và duyệt</Button>
-        <Button variant="outline" onClick={onCancel}>Hủy</Button>
+        <Button variant="primary" className="flex-1" disabled={!ready || preparing} onClick={startSigning}>Xác thực và duyệt</Button>
+        <Button variant="outline" onClick={onCancel} disabled={preparing}>Hủy</Button>
       </div>
     </div>
   )
@@ -323,16 +506,60 @@ export function Receipt({ invoice }: { invoice: Invoice }) {
 const REJECT_REASONS = ['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM', 'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE'] as const
 
 export function RejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
-  const fits = REJECT_REASONS.filter((r) => invoice.reason_codes.includes(r))
-  const [reason, setReason] = useState<core.RejectReason>(fits[0] ?? 'OTHER')
-  const [note, setNote] = useState('')
   const { error, run } = useRun()
-  const draft = core.adjustmentDraft(invoice, reason)
+  return <RejectionForm
+    invoice={invoice}
+    onCancel={onCancel}
+    error={error}
+    draftFor={(reason) => core.adjustmentDraft(invoice, reason)}
+    onReject={(reason, note) => run(() => core.reject(invoice.invoice_id, reason, note ?? null))}
+  />
+}
+
+function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
+  const qc = useQueryClient()
+  const id = invoice.invoice_id
+  const key = ['adjustment-request', id]
+  const adjustment = useQuery({
+    queryKey: key,
+    queryFn: () => getAdjustmentRequest(id),
+    enabled: !!invoice.vendor_id && REJECT_REASONS.some((reason) => reason !== 'DUPLICATE_INVOICE' && invoice.reason_codes.includes(reason)),
+    retry: false,
+  })
+  const reject = useMutation({
+    mutationFn: ({ reason, note }: { reason: RejectReason; note?: string }) => rejectInvoice(id, reason, note),
+    onSuccess: (result) => {
+      qc.setQueryData(key, result.adjustment_request)
+      return invalidateInvoice(qc, id)
+    },
+  })
+  return <RejectionForm
+    invoice={invoice}
+    onCancel={onCancel}
+    error={reject.error?.message ?? adjustment.error?.message ?? null}
+    busy={reject.isPending}
+    draftFor={(reason) => invoice.vendor_id && reason !== 'OTHER' && reason !== 'DUPLICATE_INVOICE' ? adjustment.data : null}
+    onReject={(reason, note) => reject.mutate({ reason, note })}
+  />
+}
+
+function RejectionForm({ invoice, onCancel, error, busy = false, draftFor, onReject }: {
+  invoice: Invoice
+  onCancel: () => void
+  error: string | null
+  busy?: boolean
+  draftFor: (reason: RejectReason) => AdjustmentLetter | null | undefined
+  onReject: (reason: RejectReason, note?: string) => void
+}) {
+  const fits = REJECT_REASONS.filter((r) => invoice.reason_codes.includes(r))
+  const [reason, setReason] = useState<RejectReason>(fits[0] ?? 'OTHER')
+  const [note, setNote] = useState('')
+  const draft = draftFor(reason)
   return (
     <div className="space-y-3">
       <label className="block text-[13px]">
         <span className="text-xs text-muted">Lý do từ chối</span>
-        <select value={reason} onChange={(e) => setReason(e.target.value as core.RejectReason)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">
+        <select value={reason} onChange={(e) => setReason(e.target.value as RejectReason)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">
           {[...fits, 'OTHER' as const].map((r) => <option key={r} value={r}>{r === 'OTHER' ? 'Lý do khác' : reasonLabel(r)}</option>)}
         </select>
       </label>
@@ -340,10 +567,10 @@ export function RejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: 
         <span className="text-xs text-muted">Ghi chú (không bắt buộc)</span>
         <input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
       </label>
-      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : <p className="text-xs text-muted">{reason === 'OTHER' && invoice.severity === 'red' ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo; dấu hiệu sẽ được gửi ẩn danh cho mạng cảnh báo của MoMo.' : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
+      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : draft === null && <p className="text-xs text-muted">{reason === 'OTHER' && invoice.severity === 'red' ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo; dấu hiệu sẽ được gửi ẩn danh cho mạng cảnh báo của MoMo.' : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
       <ErrorLine error={error} />
       <div className="flex gap-2">
-        <Button variant="primary" className="flex-1" onClick={() => run(() => core.reject(invoice.invoice_id, reason, note.trim() || null))}>Từ chối hóa đơn</Button>
+        <Button variant="primary" className="flex-1" disabled={busy} onClick={() => onReject(reason, note.trim() || undefined)}>Từ chối hóa đơn</Button>
         <Button variant="outline" onClick={onCancel}>Hủy</Button>
       </div>
     </div>
@@ -380,16 +607,27 @@ function Rejected({ invoice }: { invoice: Invoice }) {
 }
 
 // ---------- red invoice: the one way to unlock ----------
-function Unlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
+function SandboxUnlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
+  return <Unlock
+    invoice={invoice}
+    renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
+    accountChange={<AccountChange invoice={invoice} onAsk={onAsk} />}
+    escrow={<EscrowSetup invoice={invoice} />}
+  />
+}
+
+function Unlock({ invoice, renderReject, accountChange, escrow }: {
+  invoice: Invoice; renderReject?: RenderFlow; accountChange?: ReactNode; escrow?: ReactNode
+}) {
   const [rejecting, setRejecting] = useState(false)
   const way = unlockOf(invoice.reason_codes)
-  if (rejecting) return <RejectFlow invoice={invoice} onCancel={() => setRejecting(false)} />
+  if (rejecting && renderReject) return renderReject(() => setRejecting(false))
   return (
     <div className="space-y-3">
       <Notice tone="red" icon={<Lock size={15} />}>{way ? UNLOCK_TEXT[way] : 'Hóa đơn đang bị khóa'}. Payment Gate không cho chi hóa đơn đỏ, kể cả khi bạn bấm duyệt.</Notice>
-      {way === 'account_change' && <AccountChange invoice={invoice} onAsk={onAsk} />}
-      {way === 'escrow' && <EscrowSetup invoice={invoice} />}
-      <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>
+      {way === 'account_change' && accountChange}
+      {way === 'escrow' && escrow}
+      {renderReject && <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>}
     </div>
   )
 }

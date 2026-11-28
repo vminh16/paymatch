@@ -1,6 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { expect, type Page } from '@playwright/test'
+import type { ApprovalPreview } from '../src/api/decisions'
+import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 // Shared helpers for the baseline specs. Screenshots go to the baseline output folder.
 // Screenshots go to e2e/.results/shots (git-ignored); override with E2E_SHOTS_DIR to keep a baseline elsewhere.
@@ -122,7 +124,7 @@ export async function expectLiveInvestigation(page: Page) {
   expect(observed.finished.sort()).toEqual(observed.bots.sort())
 }
 
-// Step-up form: the sandbox prints the OTP under the input ("Môi trường thử: mã là 123456").
+// Step-up form: demo mode prints the OTP under the input ("Môi trường thử: mã là 123456").
 export async function stepUp(page: Page, scope = page.locator('body')) {
   const hint = scope.getByText(/Môi trường thử: mã là/)
   await expect(hint).toBeVisible()
@@ -139,4 +141,28 @@ export async function apiGet<T>(page: Page, path: string): Promise<T> {
   const res = await page.request.get(path, { headers: { Authorization: `Bearer ${jwt}` } })
   expect(res.ok(), `${path} -> ${res.status()}`).toBeTruthy()
   return res.json()
+}
+
+export async function openPendingInvoice(page: Page, action: 'approve' | 'reject', severity?: ApiInvoiceSummary['severity']) {
+  const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?limit=200')
+  const pending = items.filter((item) => item.status === 'pending_approval' && (!severity || item.severity === severity))
+  // Leave green invoices for the dedicated green approval spec when other candidates are available.
+  pending.sort((a, b) => Number(a.severity === 'green') - Number(b.severity === 'green'))
+  for (const item of pending) {
+    const path = `/m/invoices/${item.invoice_id}`
+    const invoice = await apiGet<ApiInvoice>(page, path)
+    if (invoice.status !== 'pending_approval' || !invoice.allowed_actions.includes(action)) continue
+    const preview = action === 'approve' ? await apiGet<ApprovalPreview>(page, `${path}/approval-preview`) : null
+    if (preview?.gate_decision === 'DENY' || preview?.channel === 'escrow') continue
+    return { invoice, path, pane: await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number), preview }
+  }
+  test.skip(true, 'no pending_approval invoice in the demo data: reseed with make up')
+  throw new Error('No suitable pending_approval invoice')
+}
+
+export async function openApprovalPreview(pane: Locator, preview: ApprovalPreview) {
+  await pane.getByRole('button', { name: /^Duyệt / }).click()
+  if (preview.verification_required) {
+    await pane.getByLabel('Người bán xác nhận đúng tài khoản và số tiền').check()
+  }
 }

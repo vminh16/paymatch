@@ -2,7 +2,7 @@ import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/in
 import type { ApiJob } from '../api/jobs'
 import type { ApiNotification } from '../api/notifications'
 
-// Merchant-API replies for component tests. Ids match the sandbox seed so the parts still on the sandbox (decision, step-up) line up.
+// Merchant-API replies for component tests. Some ids also appear in sandbox chat fixtures.
 const STORE: Store = { store_id: 'sto_q1', name: 'Lá Xanh Quán 01 - Đồng Khởi', kind: 'outlet', address: '' }
 const u = (text: string) => ({ text, provenance: 'untrusted', source: 'invoice_xml' })
 const ts = '2026-11-28T08:00:00Z'
@@ -92,3 +92,57 @@ export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Respon
   return null
 }
 export const fakeFetch = (url: string, init?: RequestInit) => fakeMerchantApi(url, init) ?? reply(404, { code: 'NOT_FOUND' })
+
+export const APPROVAL_API = '/m/invoices/inv_cups_0412'
+export const CHALLENGE_API = '/sim/identity/step-up-challenges'
+export const VERIFY_API = `${CHALLENGE_API}/chl_fixture:verify`
+
+export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false } = {}) {
+  let cups = { ...INVOICES.inv_cups_0412.invoice, allowed_actions: actions, verification_required: verification }
+  const milk = { ...INVOICES.inv_milk_1180.invoice, allowed_actions: ['reject', 'open_account_change'] }
+  const adjustment = { subject: 'Yêu cầu điều chỉnh HĐĐT 1C26TAA số 00000412', body: 'Đề nghị điều chỉnh đơn giá theo hợp đồng.' }
+  let newerJob = false
+  return (url: string, init?: RequestInit) => {
+    if (url === APPROVAL_API) return reply(200, cups)
+    if (url === '/m/invoices/inv_milk_1180') return reply(200, milk)
+    if (url === `${APPROVAL_API}/approval-preview`) {
+      return reply(200, {
+        invoice_id: cups.invoice_id, job_id: newerJob ? 'job_new' : 'job_preview', intent_hash: newerJob ? 'intent_new' : 'intent_preview',
+        payee: { vendor_account_id: 'vac_fixture', account_name: 'Tên từ danh bạ', bank_name: 'BIDV', account_number_masked: '••••1234', merchant_id: null },
+        amount_vnd: 24_192_000, channel: 'bank_transfer', gate_decision: 'REQUIRE_APPROVAL', allowed_methods: ['single'],
+        verification_required: verification, phone_on_file_masked: verification ? '••••1234' : null,
+        gate_reasons: [], action_hash: init?.method === 'POST' ? 'verified_action_hash' : 'action_hash_preview',
+        expires_at: '2099-12-01T00:00:00Z',
+      })
+    }
+    if (url === CHALLENGE_API) {
+      return expiredSession
+        ? reply(401, { code: 'TOKEN_EXPIRED', detail: 'Phiên MoMo đã hết hạn.' })
+        : reply(200, { challenge_id: 'chl_fixture', expires_at: '2099-12-01T00:00:00Z', demo_otp: '654321' })
+    }
+    if (url === VERIFY_API) {
+      return JSON.parse(String(init?.body)).otp === '654321'
+        ? reply(200, { auth_proof: 'proof_from_sim' })
+        : reply(400, { code: 'STEP_UP_INVALID', detail: 'Mã OTP không đúng' })
+    }
+    if (url === `${APPROVAL_API}:approve`) {
+      if (mismatch && !newerJob) {
+        newerJob = true
+        return reply(409, { code: 'INTENT_HASH_MISMATCH', detail: 'Hóa đơn đã cập nhật.' })
+      }
+      cups = { ...cups, status: 'approved', allowed_actions: ['pay_now'] }
+      return reply(200, { approval: {}, invoice: summary({ invoice: cups }) })
+    }
+    if (url === `${APPROVAL_API}:pay-now`) {
+      cups = { ...cups, status: 'scheduled' }
+      return reply(202, summary({ invoice: cups }))
+    }
+    if (url === `${APPROVAL_API}/adjustment-request`) return reply(200, adjustment)
+    if (url === `${APPROVAL_API}:reject`) {
+      cups = { ...cups, status: 'rejected', allowed_actions: [] }
+      return reply(200, { invoice: summary({ invoice: cups }), adjustment_request: adjustment })
+    }
+    if (url === `${APPROVAL_API}/jobs`) return reply(200, [])
+    return fakeFetch(url, init)
+  }
+}
