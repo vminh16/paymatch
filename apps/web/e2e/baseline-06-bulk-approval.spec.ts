@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import type { ApiInvoice } from '../src/api/invoices'
+import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
 import { apiGet, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, rightPane, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
@@ -52,14 +52,25 @@ test('one-tap approve of a clean invoice', async ({ page }) => {
   await shot(page, '09-single-green-approved')
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 6.
-test.fixme('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
+test('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
   await signIn(page)
-  const pane = await openInvoice(page, 'Bánh mì', '0000418')
-  const head = pane.locator('div.flex-1 > div').first()
-  await expect(head.getByText('Đã xếp lịch', { exact: true })).toBeVisible()
-  await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
-  await expect(head.getByText('Chờ duyệt', { exact: true })).toBeVisible()
-  await expect(head.getByText('Xanh', { exact: true })).toBeVisible()
-  await shot(page, '09-schedule-cancelled')
+  let cursor: string | null = null
+  do {
+    const query: string = `status=scheduled&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    const { items, next_cursor } = await apiGet<{ items: ApiInvoiceSummary[]; next_cursor: string | null }>(page, `/m/invoices?${query}`)
+    for (const item of items) {
+      const path = `/m/invoices/${item.invoice_id}`
+      const invoice = await apiGet<ApiInvoice>(page, path)
+      if (invoice.status !== 'scheduled' || !invoice.allowed_actions.includes('cancel_payment')) continue
+
+      const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number)
+      await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
+      await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status).toBe('pending_approval')
+      await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
+      await shot(page, '09-schedule-cancelled')
+      return
+    }
+    cursor = next_cursor
+  } while (cursor)
+  test.skip(true, 'No scheduled invoice allows cancel_payment in the live tenant.')
 })

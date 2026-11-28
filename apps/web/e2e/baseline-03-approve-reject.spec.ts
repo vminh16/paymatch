@@ -22,6 +22,8 @@ test('approve a pending invoice with OTP and request payment today', async ({ pa
   expect((await paidToday).status()).toBe(202)
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status)
     .toMatch(/^(approved|scheduled|paying|paid)$/)
+  await expect(pane.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')
+    .or(pane.getByRole('region', { name: 'Biên nhận chi tiền' }))).toBeVisible()
   err.expectNone()
 })
 
@@ -38,7 +40,7 @@ test('cancel from step-up and from the approve preview returns to decision butto
 })
 
 test('reject a pending invoice with a reason', async ({ page }) => {
-  const err = watchErrors(page)
+  const err = watchErrors(page, [/^404 .*\/m\/invoices\/[^/]+\/adjustment-request$/])
   await signIn(page)
   const { pane, path } = await openPendingInvoice(page, 'reject')
   await pane.getByRole('button', { name: 'Từ chối', exact: true }).click()

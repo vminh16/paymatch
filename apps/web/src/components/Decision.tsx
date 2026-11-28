@@ -2,8 +2,9 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
-import { approveInvoice, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
+import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
 import { ApiError } from '../api/http'
+import type { MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
@@ -67,6 +68,15 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
         return <RealPendingDecision key={invoiceId} invoice={invoice} />
       case 'blocked':
         return <Unlock key={invoiceId} invoice={invoice} renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined} />
+      case 'approved':
+      case 'scheduled':
+      case 'paying':
+      case 'auto_pay_eligible':
+        return <RealPaymentProgress key={invoiceId} invoice={invoice} />
+      case 'paid':
+        return <RealReceipt invoice={invoice} />
+      case 'rejected':
+        return <RealRejected key={invoiceId} invoiceId={invoiceId} />
       default:
         return null
     }
@@ -83,13 +93,13 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
     case 'scheduled':
     case 'paying':
     case 'auto_pay_eligible':
-      return <PaymentProgress invoice={inv} />
+      return <SandboxPaymentProgress invoice={inv} />
     case 'escrow_held':
       return <EscrowHeld invoice={inv} />
     case 'paid':
-      return <Receipt invoice={inv} />
+      return <SandboxReceipt invoice={inv} />
     case 'rejected':
-      return <Rejected invoice={inv} />
+      return <SandboxRejected invoice={inv} />
     default:
       return null
   }
@@ -426,7 +436,9 @@ function Notice({ tone, icon, children }: { tone: 'red' | 'amber' | 'muted' | 'g
 
 // ---------- payment progress and receipt ----------
 type StepState = 'done' | 'running' | 'todo'
-function Steps({ steps }: { steps: { label: string; meta?: string; state: StepState }[] }) {
+type Step = { label: string; meta?: string; state: StepState }
+
+function Steps({ steps }: { steps: Step[] }) {
   return (
     <ol className="space-y-0">
       {steps.map((st, i) => (
@@ -446,7 +458,9 @@ function Steps({ steps }: { steps: { label: string; meta?: string; state: StepSt
   )
 }
 
-function PaymentProgress({ invoice }: { invoice: Invoice }) {
+const stepState = (done: boolean, running: boolean): StepState => (done ? 'done' : running ? 'running' : 'todo')
+
+function SandboxPaymentProgress({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
   const { error, run } = useRun()
   const approval = [...s.approvals].reverse().find((a) => a.invoice_id === invoice.invoice_id && a.status !== 'superseded')
@@ -454,50 +468,112 @@ function PaymentProgress({ invoice }: { invoice: Invoice }) {
   const live = intent && ['authorized', 'executing', 'settled'].includes(intent.status) ? intent : null
   const due = invoice.scheduled_for ?? s.today
   const future = invoice.status === 'scheduled' && due > s.today
-  const st = (done: boolean, running: boolean): StepState => (done ? 'done' : running ? 'running' : 'todo')
+  return <PaymentProgress
+    steps={[
+      { label: approval?.method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${approval.mandate_version}` : approval?.method === 'bulk' ? 'Bạn duyệt hàng loạt' : 'Bạn duyệt (đã xác thực)', meta: approval && shortTime(approval.created_at), state: 'done' },
+      { label: future ? `Hẹn trả ${dayLabel(due)}` : 'Đến ngày trả', meta: future ? 'Thủ quỹ xếp theo hạn trả để giữ tiền trong ví lâu nhất' : undefined, state: stepState(!future, false) },
+      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: stepState(!!live, !future && !live) },
+      { label: `${CHANNEL[live?.channel ?? approval?.channel ?? 'bank_transfer']} qua MoMo`, meta: live ? `Nội dung: ${live.transfer_memo}` : undefined, state: stepState(live?.status === 'settled', invoice.status === 'paying') },
+    ]}
+    error={error}
+    onPayNow={future ? () => run(() => core.payNow(invoice.invoice_id)) : undefined}
+    onCancel={invoice.status === 'scheduled' ? () => run(() => core.cancelPayment(invoice.invoice_id)) : undefined}
+  />
+}
+
+const APPROVAL_LABEL = { single: 'Duyệt từng khoản', bulk: 'Duyệt hàng loạt', mandate: 'Tự duyệt theo quy tắc chi tiền' }
+const merchantTime = (at: string) => new Date(at).toLocaleString('vi-VN', {
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+})
+
+function RealPaymentProgress({ invoice }: { invoice: MerchantInvoiceView }) {
+  const qc = useQueryClient()
+  const { invoice_id: id, status, scheduled_for, payment, approval, allowed_actions } = invoice
+  const action = useMutation({
+    mutationFn: (run: (id: string) => Promise<unknown>) => run(id),
+    onSuccess: () => invalidateInvoice(qc, id),
+  })
+  const settled = payment?.status === 'settled'
+  const executing = payment ? payment.status === 'executing' : status === 'paying'
+  const authorized = settled || executing || payment?.status === 'authorized'
+  const auto = status === 'auto_pay_eligible'
+  const approved = approval && approval.status !== 'superseded' ? approval : null
+  return <PaymentProgress
+    steps={[
+      { label: approved ? APPROVAL_LABEL[approved.method] : auto ? 'Chờ tự duyệt theo quy tắc chi tiền' : 'Đã duyệt', meta: approved ? merchantTime(approved.created_at) : undefined, state: stepState(!!approved || !auto, false) },
+      { label: scheduled_for ? `Hẹn trả ${dayLabel(scheduled_for)}` : 'Đến ngày trả', state: stepState(authorized, status === 'scheduled') },
+      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', state: stepState(authorized, payment?.status === 'created') },
+      { label: payment ? `${CHANNEL[payment.channel]} qua MoMo` : 'Chi qua MoMo', state: stepState(settled, executing) },
+    ]}
+    error={action.error ? actionError(action.error) : null}
+    busy={action.isPending}
+    onPayNow={allowed_actions.includes('pay_now') ? () => action.mutate(payInvoiceNow) : undefined}
+    onCancel={allowed_actions.includes('cancel_payment') ? () => action.mutate(cancelInvoicePayment) : undefined}
+  />
+}
+
+function PaymentProgress({ steps, error, busy, onPayNow, onCancel }: {
+  steps: Step[]; error: string | null; busy?: boolean; onPayNow?: () => void; onCancel?: () => void
+}) {
   return (
     <div className="space-y-3">
-      <Steps
-        steps={[
-          { label: approval?.method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${approval.mandate_version}` : approval?.method === 'bulk' ? 'Bạn duyệt hàng loạt' : 'Bạn duyệt (đã xác thực)', meta: approval && shortTime(approval.created_at), state: 'done' },
-          { label: future ? `Hẹn trả ${dayLabel(due)}` : 'Đến ngày trả', meta: future ? 'Thủ quỹ xếp theo hạn trả để giữ tiền trong ví lâu nhất' : undefined, state: st(!future, false) },
-          { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: st(!!live, !future && !live) },
-          { label: `${CHANNEL[live?.channel ?? approval?.channel ?? 'bank_transfer']} qua MoMo`, meta: live ? `Nội dung: ${live.transfer_memo}` : undefined, state: st(live?.status === 'settled', invoice.status === 'paying') },
-        ]}
-      />
+      <Steps steps={steps} />
       <ErrorLine error={error} />
-      {invoice.status === 'scheduled' && (
+      {(onPayNow || onCancel) && (
         <div className="flex gap-2">
-          {future && <Button variant="primary" className="flex-1" onClick={() => run(() => core.payNow(invoice.invoice_id))}>Trả ngay hôm nay</Button>}
-          <Button variant="outline" className={cn(!future && 'flex-1')} onClick={() => run(() => core.cancelPayment(invoice.invoice_id))}>Hủy lịch trả</Button>
+          {onPayNow && <Button variant="primary" className="flex-1" disabled={busy} onClick={onPayNow}>Trả ngay hôm nay</Button>}
+          {onCancel && <Button variant="outline" className={cn(!onPayNow && 'flex-1')} disabled={busy} onClick={onCancel}>Hủy lịch trả</Button>}
         </div>
       )}
     </div>
   )
 }
 
-export function Receipt({ invoice }: { invoice: Invoice }) {
+function SandboxReceipt({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
   const entry = s.ledger.find((e) => e.invoice_id === invoice.invoice_id && (e.kind === 'payment' || e.kind === 'escrow_release'))
   if (!entry) return null
   const acc = s.accounts.find((a) => a.vendor_account_id === entry.payee_account_id)
+  return <Receipt
+    amount={entry.amount_vnd}
+    payee={acc?.account_name ?? ''}
+    account={acc?.kind === 'card_merchant' ? `Thẻ ảo, cửa hàng ${acc.merchant_id}` : `${acc?.bank_name} ${acc?.account_number}`}
+    channel={CHANNEL[entry.channel]}
+    memo={entry.memo}
+    transactionId={entry.rail_txn_id}
+    time={`${shortTime(entry.at)} ${fmtDate(entry.at.slice(0, 10))}`}
+    balance={entry.balance_after_vnd}
+  />
+}
+
+function RealReceipt({ invoice: { payment, approval } }: { invoice: MerchantInvoiceView }) {
+  return <Receipt
+    channel={payment ? CHANNEL[payment.channel] : undefined}
+    time={payment?.settled_at ? merchantTime(payment.settled_at) : undefined}
+    approved={approval && approval.status !== 'superseded' ? `${APPROVAL_LABEL[approval.method]} · ${merchantTime(approval.created_at)}` : undefined}
+  />
+}
+
+function Receipt({ amount, payee, account, channel, memo, transactionId, time, balance, approved }: {
+  amount?: number; payee?: string; account?: string; channel?: string; memo?: string
+  transactionId?: string; time?: string; balance?: number; approved?: string
+}) {
+  const rows: [string, ReactNode][] = []
+  if (payee !== undefined) rows.push(['Người nhận', payee])
+  if (account !== undefined) rows.push(['Tài khoản', account])
+  if (channel !== undefined) rows.push(['Kênh', channel])
+  if (memo !== undefined) rows.push(['Nội dung', memo])
+  if (transactionId !== undefined) rows.push(['Mã giao dịch', <span key="txn" className="tabular-nums">{transactionId}</span>])
+  if (time !== undefined) rows.push(['Thời gian', time])
+  if (balance !== undefined) rows.push(['Số dư sau', <span key="balance" className="tabular-nums">{vnd(balance)}</span>])
+  if (approved !== undefined) rows.push(['Phê duyệt', approved])
   return (
     <motion.section initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} aria-label="Biên nhận chi tiền" className="space-y-2.5">
       <p className="flex items-center gap-2 text-[15px] font-semibold text-green">
         <span className="grid size-6 place-items-center rounded-full bg-green text-surface"><Check size={14} strokeWidth={3} aria-hidden /></span>
-        Đã chi {vnd(entry.amount_vnd)}
+        Đã chi{amount !== undefined && ` ${vnd(amount)}`}
       </p>
-      <Rows
-        rows={[
-          ['Người nhận', acc?.account_name ?? ''],
-          ['Tài khoản', acc?.kind === 'card_merchant' ? `Thẻ ảo, cửa hàng ${acc.merchant_id}` : `${acc?.bank_name} ${acc?.account_number}`],
-          ['Kênh', CHANNEL[entry.channel]],
-          ['Nội dung', entry.memo],
-          ['Mã giao dịch', <span key="txn" className="tabular-nums">{entry.rail_txn_id}</span>],
-          ['Thời gian', `${shortTime(entry.at)} ${fmtDate(entry.at.slice(0, 10))}`],
-          ['Số dư sau', <span key="balance" className="tabular-nums">{vnd(entry.balance_after_vnd)}</span>],
-        ]}
-      />
+      {rows.length > 0 && <Rows rows={rows} />}
     </motion.section>
   )
 }
@@ -593,15 +669,34 @@ function AdjustmentPreview({ subject, body }: { subject: string; body: string })
   )
 }
 
-function Rejected({ invoice }: { invoice: Invoice }) {
+function SandboxRejected({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
   const adj = s.adjustments.find((a) => a.invoice_id === invoice.invoice_id)
   const flagged = s.trace.some((t) => t.invoice_id === invoice.invoice_id && t.event === 'indicator.flagged')
+  return <Rejected rejection={invoice.rejected} flagged={flagged} adj={adj} />
+}
+
+function RealRejected({ invoiceId }: { invoiceId: string }) {
+  const adjustment = useQuery({
+    queryKey: ['adjustment-request', invoiceId],
+    queryFn: () => getAdjustmentRequest(invoiceId).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404) return null
+      throw error
+    }),
+    retry: false,
+  })
+  return <Rejected adj={adjustment.data} error={adjustment.error ? actionError(adjustment.error) : null} />
+}
+
+function Rejected({ rejection, flagged, adj, error = null }: {
+  rejection?: Invoice['rejected']; flagged?: boolean; adj?: AdjustmentLetter | null; error?: string | null
+}) {
   return (
     <div className="space-y-2.5">
-      <Notice tone="muted">Đã từ chối{invoice.rejected ? ` lúc ${shortTime(invoice.rejected.at)}: ${invoice.rejected.reason_code === 'OTHER' ? 'lý do khác' : reasonLabel(invoice.rejected.reason_code).toLowerCase()}` : ''}{invoice.rejected?.note ? ` (${invoice.rejected.note})` : ''}. Không có khoản chi nào.</Notice>
+      <Notice tone="muted">Đã từ chối{rejection ? ` lúc ${shortTime(rejection.at)}: ${rejection.reason_code === 'OTHER' ? 'lý do khác' : reasonLabel(rejection.reason_code).toLowerCase()}` : ''}{rejection?.note ? ` (${rejection.note})` : ''}. Không có khoản chi nào.</Notice>
       {flagged && <Notice tone="green">Dấu hiệu lừa đảo đã gửi ẩn danh cho mạng cảnh báo chéo của MoMo để bảo vệ các cửa hàng khác.</Notice>}
       {adj && <AdjustmentPreview subject={adj.subject} body={adj.body} />}
+      <ErrorLine error={error} />
     </div>
   )
 }

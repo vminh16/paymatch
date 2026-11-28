@@ -40,6 +40,9 @@ export const approveInvoice = (id: string, body: ApprovalInput) =>
 export const payInvoiceNow = (id: string) =>
   http<ApiInvoiceSummary>(`${invoicePath(id)}:pay-now`, { body: {}, headers: actionHeaders() })
 
+export const cancelInvoicePayment = (id: string) =>
+  http<ApiInvoiceSummary>(`${invoicePath(id)}:cancel-payment`, { body: {}, headers: actionHeaders() })
+
 export const rejectInvoice = (id: string, reason_code: RejectReason, note?: string) =>
   http<{ invoice: ApiInvoiceSummary; adjustment_request: AdjustmentLetter | null }>(`${invoicePath(id)}:reject`, { body: { reason_code, note }, headers: actionHeaders() })
 

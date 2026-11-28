@@ -118,6 +118,7 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
   approved: 'Đường đi của khoản chi',
   scheduled: 'Đường đi của khoản chi',
   paying: 'Đang chi',
+  auto_pay_eligible: 'Đường đi của khoản chi',
   escrow_held: 'Cọc tạm giữ',
   paid: 'Biên nhận',
   rejected: 'Đã từ chối',

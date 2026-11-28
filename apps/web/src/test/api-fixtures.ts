@@ -26,7 +26,7 @@ function invoice(id: string, over: Partial<ApiInvoice>): ApiInvoice {
     subtotal_vnd: 31_000_000, vat_total_vnd: 2_480_000,
     lines: [{ line_id: 'lin_1', position: 1, item_code: null, name: u('Sữa tươi 1L'), unit: u('thùng'), quantity: '100', unit_price: '310000', amount_vnd: 31_000_000, vat_rate: '8%' }],
     untrusted: { seller_name: u('CÔNG TY SỮA MẪU'), seller_address: u('Quận 7'), seller_bank_account: { number: '0123456789', bank_name: 'ACB' }, other_info: [], messages: [] },
-    brief: { job_id: 'job_1', lines: [u('Tờ trình dòng 1')] }, allowed_actions: [],
+    brief: { job_id: 'job_1', lines: [u('Tờ trình dòng 1')] }, approval: null, payment: null, allowed_actions: [],
     ...over,
   }
 }
@@ -97,8 +97,16 @@ export const APPROVAL_API = '/m/invoices/inv_cups_0412'
 export const CHALLENGE_API = '/sim/identity/step-up-challenges'
 export const VERIFY_API = `${CHALLENGE_API}/chl_fixture:verify`
 
-export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false } = {}) {
-  let cups = { ...INVOICES.inv_cups_0412.invoice, allowed_actions: actions, verification_required: verification }
+export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false, detail = {}, hasAdjustment = true, paymentConflict = false }: {
+  verification?: boolean
+  actions?: string[]
+  mismatch?: boolean
+  expiredSession?: boolean
+  detail?: Partial<ApiInvoice>
+  hasAdjustment?: boolean
+  paymentConflict?: boolean
+} = {}) {
+  let cups = { ...INVOICES.inv_cups_0412.invoice, allowed_actions: actions, verification_required: verification, ...detail }
   const milk = { ...INVOICES.inv_milk_1180.invoice, allowed_actions: ['reject', 'open_account_change'] }
   const adjustment = { subject: 'Yêu cầu điều chỉnh HĐĐT 1C26TAA số 00000412', body: 'Đề nghị điều chỉnh đơn giá theo hợp đồng.' }
   let newerJob = false
@@ -134,10 +142,15 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
       return reply(200, { approval: {}, invoice: summary({ invoice: cups }) })
     }
     if (url === `${APPROVAL_API}:pay-now`) {
-      cups = { ...cups, status: 'scheduled' }
+      if (paymentConflict) return reply(409, { code: 'INVALID_STATE', detail: 'Hóa đơn đã đổi trạng thái.' })
+      cups = { ...cups, status: 'scheduled', scheduled_for: '2026-11-28' }
       return reply(202, summary({ invoice: cups }))
     }
-    if (url === `${APPROVAL_API}/adjustment-request`) return reply(200, adjustment)
+    if (url === `${APPROVAL_API}:cancel-payment`) {
+      cups = { ...cups, status: 'pending_approval', scheduled_for: null, allowed_actions: ['approve', 'reject'] }
+      return reply(200, summary({ invoice: cups }))
+    }
+    if (url === `${APPROVAL_API}/adjustment-request`) return hasAdjustment ? reply(200, adjustment) : reply(404, { code: 'NOT_FOUND' })
     if (url === `${APPROVAL_API}:reject`) {
       cups = { ...cups, status: 'rejected', allowed_actions: [] }
       return reply(200, { invoice: summary({ invoice: cups }), adjustment_request: adjustment })

@@ -150,6 +150,81 @@ describe('RightPane', () => {
     expect(posts()).toEqual([[`${APPROVAL_API}:reject`, { reason_code: 'PACK_SIZE_CHANGED', note: 'Gửi lại bản đúng quy cách' }]])
   })
 
+  it('requests payment today and keeps showing the schedule returned by the API', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', {
+      detail: { status: 'scheduled', scheduled_for: '2026-12-02' }, actions: ['pay_now', 'cancel_payment'],
+    })
+    expect(screen.getByText('Hẹn trả T4 02/12')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Hủy lịch trả' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Trả ngay hôm nay' }))
+    expect(await screen.findByText('Hẹn trả T7 28/11')).toBeVisible()
+    expect(posts()).toEqual([[`${APPROVAL_API}:pay-now`, {}]])
+    expect(screen.queryByLabelText('Biên nhận chi tiền')).toBeNull()
+  })
+
+  it('cancels a scheduled payment and returns to the approval decision', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', {
+      detail: { status: 'scheduled', scheduled_for: '2026-12-02' }, actions: ['cancel_payment'],
+    })
+    expect(screen.queryByRole('button', { name: 'Trả ngay hôm nay' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy lịch trả' }))
+    expect(await screen.findByRole('button', { name: /^Duyệt / })).toBeVisible()
+    expect(posts()).toEqual([[`${APPROVAL_API}:cancel-payment`, {}]])
+  })
+
+  it.each(['scheduled', 'paying', 'auto_pay_eligible'] as const)('shows %s progress without payment actions', async (status) => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { status }, actions: [] })
+    expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Trả ngay hôm nay' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Hủy lịch trả' })).toBeNull()
+  })
+
+  it('shows the API payment error in the progress section', async () => {
+    await showDecisionInvoice('inv_cups_0412', {
+      detail: { status: 'approved' }, actions: ['pay_now'], paymentConflict: true,
+    })
+    expect(screen.queryByRole('button', { name: 'Hủy lịch trả' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Trả ngay hôm nay' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Hóa đơn đã đổi trạng thái.')
+  })
+
+  it('shows the settlement date, channel and approval on the API receipt', async () => {
+    await showDecisionInvoice('inv_cups_0412', {
+      detail: {
+        status: 'paid',
+        payment: { payment_intent_id: 'pi_fixture', status: 'settled', channel: 'virtual_card', settled_at: '2026-12-03T05:00:00Z' },
+        approval: { approval_id: 'apv_fixture', method: 'bulk', status: 'consumed', approver_user_id: 'usr_fixture', created_at: '2026-12-02T05:00:00Z' },
+      },
+    })
+    const receipt = screen.getByLabelText('Biên nhận chi tiền')
+    expect(receipt).toHaveTextContent(/03[-/]12/)
+    expect(receipt).toHaveTextContent('Thẻ ảo dùng một lần')
+    expect(receipt).toHaveTextContent('Duyệt hàng loạt')
+    expect(receipt).toHaveTextContent(/02[-/]12/)
+    expect(receipt).not.toHaveTextContent(/Người nhận|Tài khoản|Nội dung|Mã giao dịch|Số dư sau/)
+  })
+
+  it('shows a paid receipt when payment details are null', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid' } })
+    expect(screen.getByLabelText('Biên nhận chi tiền')).toHaveTextContent('Đã chi')
+    expect(screen.queryByText('Thời gian', { exact: true })).toBeNull()
+  })
+
+  it('loads the adjustment letter for a real rejected invoice', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' } })
+    expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+    expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' }))
+    expect(screen.queryByText(/Dấu hiệu lừa đảo đã gửi/)).toBeNull()
+  })
+
+  it('shows the rejection without a letter or an error when the API returns 404', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' }, hasAdjustment: false })
+    expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible()
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' })))
+    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('points at the problem field on the original invoice', async () => {
     await showInvoice('inv_syrup_0007')
     fireEvent.click(screen.getAllByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc' })[0])
