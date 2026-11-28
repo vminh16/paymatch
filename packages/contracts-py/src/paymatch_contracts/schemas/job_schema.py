@@ -73,7 +73,13 @@ class Job(BaseModel):
     tenant_id: Annotated[str, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')]
     subject: InvoiceJobSubject | QuestionJobSubject | ReportJobSubject
     status: job_status_schema.JobStatus
-    attempt: Annotated[int, Field(ge=1)]
+    attempt: Annotated[
+        int,
+        Field(
+            description='Lần chạy hiện tại; 0 = job đang chờ, chưa có worker nhận.',
+            ge=0,
+        ),
+    ]
     bots_called: list[BotCallSummary]
     bot_states: list[BotState]
     created_at: timestamp_schema.Timestamp

@@ -11,6 +11,9 @@ const ACCOUNTS = [
 ]
 const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status }))
 function fakeBackend(url: string, init?: RequestInit) {
+  if (url === '/m/invoices:upload' && init?.method === 'POST' && init.body instanceof FormData) {
+    return reply(202, { invoice_id: 'inv_uploaded', job_id: 'job_uploaded', status: 'investigating' })
+  }
   const body = init?.body ? JSON.parse(String(init.body)) : {}
   if (url === '/sim/identity/demo-accounts') return reply(200, { accounts: ACCOUNTS })
   if (url === '/sim/identity/merchant-logins') {
@@ -92,6 +95,20 @@ describe('landing', () => {
     expect(await screen.findByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
     expect(JSON.parse(sessionStorage.getItem('paymatch.session')!).user.role).toBe('accountant')
   })
+})
+
+it('opens a conversation with a note after the backend accepts the invoice', async () => {
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Tải hóa đơn XML' }))
+  fireEvent.click(screen.getByRole('button', { name: /1C26TSV_00005511\.xml/ }))
+
+  expect(await screen.findByText('Tải lên 1C26TSV_00005511.xml')).toBeInTheDocument()
+  expect(fetch).toHaveBeenCalledWith('/m/invoices:upload', expect.objectContaining({
+    body: expect.any(FormData),
+    method: 'POST',
+  }))
 })
 
 // The merchant app talks to /m and /sim only; console endpoints belong to the separate console app.

@@ -1316,6 +1316,51 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /m/invoices/{invoice_id}/jobs:
+    get:
+      operationId: listInvoiceJobs
+      summary: Danh sách job điều tra của hóa đơn
+      description: |
+        Vai được phép — `owner`, `accountant`.
+        Mỗi lần điều tra hoặc điều tra lại là một job, sắp xếp theo thời điểm tạo tăng dần.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Danh sách job điều tra của hóa đơn
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '../schemas/job.schema.json'
+              examples:
+                queued_investigation:
+                  value:
+                    - job_id: job_01M8805YK9HV0SN8KFN95Y0RPC
+                      task_type: investigate_invoice
+                      tenant_id: ten_01M88D3C06B97Y4G0S9W8BVKNG
+                      subject:
+                        invoice_id: inv_01M8846Y1BNH3A5MWHBT18JZFR
+                      status: queued
+                      attempt: 1
+                      bots_called: []
+                      bot_states: []
+                      created_at: '2026-11-26T08:25:18+07:00'
+                      started_at: null
+                      completed_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /m/invoices/{invoice_id}/approval-preview:
     get:
       operationId: getApprovalPreview

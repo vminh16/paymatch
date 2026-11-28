@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
@@ -42,17 +44,36 @@ test.fixme('upload sample XML (Cà phê Đất Đỏ): live investigation timeli
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 4.
-test.fixme('upload the cups sample again: sandbox flags DUPLICATE_INVOICE and locks it (reject only)', async ({ page }) => {
+test('upload the re-sent coffee sample: duplicate error, no thread created', async ({ page }) => {
   await signIn(page)
+  // The demo inbox may already have ingested the original. Submitting the exact bytes is a no-op in that case.
+  const original = '1C26TTN_00001425.xml'
+  const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
+  const originalUpload = await page.request.post('/m/invoices:upload', {
+    headers: { Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() },
+    multipart: {
+      file: {
+        name: original,
+        mimeType: 'application/xml',
+        buffer: await readFile(new URL(`../../../services/sim-world/data/demo/inbox/attachments/${original}`, import.meta.url)),
+      },
+    },
+  })
+  expect([200, 202]).toContain(originalUpload.status())
+
   await page.getByRole('button', { name: 'Tải hóa đơn XML' }).click()
-  await page.getByRole('button', { name: /HD_BaoBiMinhPhat_0000412\.xml/ }).click()
-  await expect(card(page).getByText('Đỏ', { exact: true })).toBeVisible({ timeout: 15000 })
-  await expect(card(page)).toContainText('Bị khóa')
-  await expect(card(page)).toContainText('hóa đơn trùng')
-  await expect(card(page)).toContainText('Không gỡ được, chỉ có thể từ chối.')
-  await expect(card(page).getByRole('button', { name: /^Duyệt/ })).toHaveCount(0)
-  await shot(page, '10-upload-duplicate-red')
+  const dialog = page.getByRole('dialog', { name: 'Tải hóa đơn' })
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/m/invoices:upload') && r.request().method() === 'POST'),
+    dialog.getByRole('button', { name: /1C26TTN_1425_dup\.xml/ }).click(),
+  ])
+  expect(response.status()).toBe(409)
+  const problem = await response.json()
+  expect(problem.code).toBe('DUPLICATE_INVOICE')
+  expect(problem.detail).toMatch(/đã tồn tại/)
+  await expect(dialog.getByRole('alert')).toHaveText(problem.detail)
+  await expect(page.getByText('Hóa đơn tải lên: 1C26TTN_1425_dup.xml')).toHaveCount(0)
+  await shot(page, '10-upload-duplicate-error')
 })
 
 test('upload an unreadable file: inline error, no thread created', async ({ page }) => {
@@ -60,11 +81,12 @@ test('upload an unreadable file: inline error, no thread created', async ({ page
   await page.getByRole('button', { name: 'Tải hóa đơn XML' }).click()
   const dialog = page.getByRole('dialog', { name: 'Tải hóa đơn' })
   await page.locator('input[type=file]').setInputFiles({ name: 'bad.xml', mimeType: 'text/xml', buffer: Buffer.from('<x/>') })
-  await expect(dialog.getByRole('alert')).toHaveText('File không đọc được: thiếu thẻ DLHDon')
+  await expect(dialog.getByRole('alert')).toHaveText('Không đọc được cấu trúc HĐĐT: missing HDon element')
   await page.locator('input[type=file]').setInputFiles({ name: 'junk.xml', mimeType: 'text/xml', buffer: Buffer.from('not xml at all') })
-  await expect(dialog.getByRole('alert')).toHaveText('File không đọc được: không đọc được cấu trúc XML')
+  await expect(dialog.getByRole('alert')).toHaveText(/^Không đọc được cấu trúc HĐĐT: malformed XML:/)
   await shot(page, '10-upload-error')
   await expect(page.getByText('Hóa đơn tải lên: bad.xml')).toHaveCount(0)
+  await expect(page.getByText('Hóa đơn tải lên: junk.xml')).toHaveCount(0)
 })
 
 // shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 4.

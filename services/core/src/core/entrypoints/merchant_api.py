@@ -678,6 +678,29 @@ def create_merchant_app(
                 ).fetchall()
         return [serialize_finding(r) for r in rows]
 
+    @app.get("/m/invoices/{invoice_id}/jobs")
+    def list_invoice_jobs(
+        invoice_id: str,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> list[dict[str, Any]]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            inv = conn.execute(
+                "SELECT invoice_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+                (principal.tenant_id, invoice_id),
+            ).fetchone()
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+
+            rows = conn.execute(
+                """
+                SELECT * FROM core.jobs
+                WHERE tenant_id = %s AND invoice_id = %s
+                ORDER BY created_at ASC, job_id ASC
+                """,
+                (principal.tenant_id, invoice_id),
+            ).fetchall()
+        return [serialize_job(row) for row in rows]
+
     @app.get("/m/invoices/{invoice_id}/approval-preview")
     def get_approval_preview(
         invoice_id: str,

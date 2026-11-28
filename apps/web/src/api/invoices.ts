@@ -26,10 +26,20 @@ export type ApiInvoice = ApiInvoiceSummary & {
 type ApiEvidence = { kind: Evidence['kind']; ref_id: string; tool_call_id: string }
 export type ApiFinding = { bot_id: string; severity: Severity; reason_codes: string[]; reason: Untrusted; evidence: ApiEvidence[]; proposed_channel: Channel | null; proposed_pay_on: string | null }
 export type Store = { store_id: string; name: string; kind: 'outlet' | 'central_kitchen'; address: string }
+export type InvoiceUploadResponse = { invoice_id: string; job_id: string | null; status: InvoiceStatus }
 
 export const listStores = () => http<Store[]>('/m/stores')
 export const getInvoice = (id: string) => http<ApiInvoice>(`/m/invoices/${id}`)
 export const getFindings = (id: string) => http<ApiFinding[]>(`/m/invoices/${id}/findings`)
+
+export function uploadInvoice(file: File | Blob, name: string): Promise<InvoiceUploadResponse> {
+  const body = new FormData()
+  body.append('file', file, name)
+  return http<InvoiceUploadResponse>('/m/invoices:upload', {
+    body,
+    headers: { 'Idempotency-Key': crypto.randomUUID() },
+  })
+}
 
 export async function listInvoices(): Promise<ApiInvoiceSummary[]> {
   const items: ApiInvoiceSummary[] = []

@@ -101,7 +101,7 @@ Job:
   job_id, task_type: TaskType, tenant_id
   subject: {invoice_id} | {conversation_id, message_id} | {report_id}
   status: JobStatus
-  attempt: integer
+  attempt: integer                    # 0 = đang chờ, chưa có worker nhận
   bots_called: [{bot_id, bot_version, times: integer}]
   bot_states: [{bot_id, state: pending | running | done | failed | timeout, severity | null}]
   created_at, started_at | null, completed_at | null

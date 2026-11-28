@@ -38,6 +38,7 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/invoices",
     "/m/invoices/{invoice_id}",
     "/m/invoices/{invoice_id}/findings",
+    "/m/invoices/{invoice_id}/jobs",
     "/m/invoices/{invoice_id}/approval-preview",
     "/m/invoices/{invoice_id}:approve",
     "/m/invoices/{invoice_id}:reject",

@@ -13,6 +13,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
+from paymatch_contracts import Job
 
 from core.entrypoints.internal_api import create_internal_app
 from core.entrypoints.merchant_api import create_merchant_app
@@ -458,6 +459,63 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
     assert rst.status_code == 200
     assert rst.json()["counts"]["tenants"] == 2
     assert rst.json()["counts"]["scenarios"] == 49
+
+
+@pytest.mark.db
+def test_list_invoice_jobs(
+    seeded_db: Database, merchant_db: Database, fixed_clock: FixedClock
+) -> None:
+    idp = FakeIdentityProvider()
+    client = TestClient(
+        create_merchant_app(
+            CoreSettings(database_url=merchant_db.dsn),
+            db=merchant_db,
+            sim_world=StubSim(),
+            gate_client=StubGate(db=seeded_db),
+            jwks_verifier=StaticJwksVerifier(idp.jwks()),
+            clock=fixed_clock,
+        )
+    )
+
+    def headers_for(user_id: str) -> dict[str, str]:
+        session = client.post(
+            "/m/auth/session", json={"momo_token": idp.issue_momo_token(user_id, TENANT_A)}
+        )
+        assert session.status_code == 200
+        return {"Authorization": f"Bearer {session.json()['session_jwt']}"}
+
+    owner_headers = headers_for(OWNER_A)
+    filename = "1C26TSV_00005511.xml"
+    xml = (DEMO_DATA_DIR / "inbox/attachments" / filename).read_bytes()
+    uploaded = client.post(
+        "/m/invoices:upload",
+        files={"file": (filename, xml, "application/xml")},
+        headers={**owner_headers, "Idempotency-Key": "list-invoice-jobs-test"},
+    )
+    assert uploaded.status_code == 202
+    invoice_id, job_id = uploaded.json()["invoice_id"], uploaded.json()["job_id"]
+
+    path = f"/m/invoices/{invoice_id}/jobs"
+    response = client.get(path, headers=owner_headers)
+    assert response.status_code == 200
+    (job,) = response.json()
+    Job.model_validate(job)
+    assert job["job_id"] == job_id
+    assert job["subject"] == {"invoice_id": invoice_id}
+    assert job["task_type"] == "investigate_invoice"
+    assert job["status"] == "queued"
+
+    with seeded_db.connect() as conn:
+        manager = conn.execute(
+            "SELECT user_id FROM core.users WHERE tenant_id = %s AND role = 'store_manager' LIMIT 1",
+            (TENANT_A,),
+        ).fetchone()
+    denied = client.get(path, headers=headers_for(manager["user_id"]))
+    assert denied.status_code == 403
+
+    missing = client.get(f"/m/invoices/{new_id('inv')}/jobs", headers=owner_headers)
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "NOT_FOUND"
 
 
 @pytest.mark.db

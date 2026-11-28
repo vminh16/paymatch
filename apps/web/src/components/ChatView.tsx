@@ -8,7 +8,7 @@ import { cn } from '../lib/cn'
 import { vnd } from '../lib/format'
 import { STATUS_LABEL } from '../labels'
 import * as core from '../sandbox/core'
-import { SAMPLE_FILES } from '../sandbox/seed'
+import { SAMPLE_FILES } from '../demo/samples'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
@@ -31,7 +31,7 @@ type Props = {
   onSend: (text: string) => void
   onNew: (bot: BotId) => void
   onAction: (action: ProposedAction) => void
-  onUpload: (file: { name: string; xml: string }) => string | null
+  onUpload: (file: File | Blob, name: string) => Promise<string | null>
   onOpenInvoice: (invoiceId: string) => void
   paneInvoiceId?: string | null
 }
@@ -305,11 +305,11 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
   )
 }
 
-function UploadMenu({ onUpload, onClose }: { onUpload: (f: { name: string; xml: string }) => string | null; onClose: () => void }) {
+function UploadMenu({ onUpload, onClose }: { onUpload: Props['onUpload']; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
-  const pick = (f: { name: string; xml: string }) => {
-    const err = onUpload(f)
+  const pick = async (f: File | Blob, name: string) => {
+    const err = await onUpload(f, name)
     if (err) setError(err)
     else onClose()
   }
@@ -320,10 +320,10 @@ function UploadMenu({ onUpload, onClose }: { onUpload: (f: { name: string; xml: 
         type="file"
         accept=".xml,application/xml,text/xml"
         className="sr-only"
-        onChange={async (e) => {
+        onChange={(e) => {
           const f = e.target.files?.[0]
-          if (f) pick({ name: f.name, xml: await f.text() })
           e.target.value = ''
+          if (f) void pick(f, f.name)
         }}
       />
       <button onClick={() => file.current?.click()} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-hover">
@@ -331,7 +331,7 @@ function UploadMenu({ onUpload, onClose }: { onUpload: (f: { name: string; xml: 
       </button>
       <p className="px-2.5 pt-2 pb-1 text-xs text-muted">Hộp thư mẫu của môi trường thử</p>
       {SAMPLE_FILES.map((f) => (
-        <button key={f.name} onClick={() => pick(f)} className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-hover">
+        <button key={f.name} onClick={() => pick(new Blob([f.xml], { type: 'application/xml' }), f.name)} className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-hover">
           <FileCode2 size={16} aria-hidden className="mt-0.5 shrink-0 text-muted" />
           <span className="min-w-0"><span className="block truncate text-sm">{f.name}</span><span className="block text-xs text-muted">{f.label}</span></span>
         </button>
@@ -341,7 +341,7 @@ function UploadMenu({ onUpload, onClose }: { onUpload: (f: { name: string; xml: 
   )
 }
 
-function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; sending: boolean; onSend: (text: string) => void; onUpload: (f: { name: string; xml: string }) => string | null; autoFocus?: boolean }) {
+function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; sending: boolean; onSend: (text: string) => void; onUpload: Props['onUpload']; autoFocus?: boolean }) {
   const [text, setText] = useState('')
   const [uploading, setUploading] = useState(false)
   const canSend = text.trim().length > 0 && !sending

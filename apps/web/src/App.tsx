@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { addUserNote, createConversation, getConversation, listConversations, sendMessage } from './api/conversations'
+import { ApiError } from './api/http'
+import { uploadInvoice } from './api/invoices'
 import type { BotId, ProposedAction } from './api/types'
 import { AccountMenu, SettingsDialog } from './components/Account'
 import { ChatView } from './components/ChatView'
@@ -14,8 +16,7 @@ import { applyPreferences, DEFAULT_PREFERENCES, loadPreferences, usePreferences,
 import { clearSession, readSession, saveSession } from './lib/session'
 import { botOf, findThread, type ChatTarget } from './lib/threads'
 import { getMe, type Session } from './api/auth'
-import { ApiError, getState, ingest } from './sandbox/core'
-import { XmlUnparseable } from './sandbox/xml'
+import { getState } from './sandbox/core'
 import { useTenantEvents } from './api/queries'
 
 const PENDING_POLL_MS = 500
@@ -111,19 +112,18 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     if (a.kind === 'preview_bulk_approval') setPane({ kind: 'bulk' })
   }
 
-  // XML upload: ingest runs the parser and starts the job; the new thread shows the investigation live.
-  const upload = (file: { name: string; xml: string }): string | null => {
+  const upload = async (file: File | Blob, name: string): Promise<string | null> => {
     try {
-      const inv = ingest({ source: 'upload', xml: file.xml })
-      void createConversation(`Hóa đơn tải lên: ${file.name}`.slice(0, TITLE_MAX), { invoice_id: inv.invoice_id }).then(async (c) => {
-        await addUserNote(c.conversation_id, `Tải lên ${file.name}`)
-        setDraft({ botId: CHIEF, invoiceId: inv.invoice_id })
-        setActiveId(c.conversation_id)
-        qc.invalidateQueries({ queryKey: ['conversations'] })
-      })
+      const { invoice_id } = await uploadInvoice(file, name)
+      const c = await createConversation(`Hóa đơn tải lên: ${name}`.slice(0, TITLE_MAX), { invoice_id })
+      await addUserNote(c.conversation_id, `Tải lên ${name}`)
+      setDraft({ botId: CHIEF, invoiceId: invoice_id })
+      setActiveId(c.conversation_id)
+      qc.invalidateQueries({ queryKey: ['conversations'] })
+      qc.invalidateQueries({ queryKey: ['invoices'] })
       return null
     } catch (e) {
-      return e instanceof ApiError || e instanceof XmlUnparseable ? e.message.replace(/^XML_UNPARSEABLE: /, 'File không đọc được: ') : 'Không đọc được file này'
+      return e instanceof ApiError ? e.message : 'Không đọc được file này'
     }
   }
 

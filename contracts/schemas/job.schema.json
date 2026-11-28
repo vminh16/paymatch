@@ -84,10 +84,7 @@
     "status": {
       "$ref": "./job-status.schema.json"
     },
-    "attempt": {
-      "type": "integer",
-      "minimum": 1
-    },
+    "attempt": {"type": "integer", "minimum": 0, "description": "Lần chạy hiện tại; 0 = job đang chờ, chưa có worker nhận."},
     "bots_called": {
       "type": "array",
       "items": {
