@@ -1574,3 +1574,392 @@ def test_schedule_requires_local_date(invoice_actions, value):
     )
     assert response.status_code == 400
     assert response.json()["code"] == "VALIDATION_FAILED"
+
+
+@pytest.fixture
+def vendor_actions(seeded_db, merchant_db, fixed_clock):
+    identity = FakeIdentityProvider()
+    client = TestClient(
+        create_merchant_app(
+            CoreSettings(database_url=merchant_db.dsn),
+            db=merchant_db, sim_world=StubSim(), gate_client=StubGate(db=seeded_db),
+            jwks_verifier=StaticJwksVerifier(identity.jwks()), clock=fixed_clock,
+        )
+    )
+    vendor_id = new_id("ven")
+    with seeded_db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO core.vendors (vendor_id, tenant_id, name, tax_id, phone_on_file, created_at)
+            VALUES (%s, %s, 'Công ty TNHH Đá Sạch', '0123456789', '0901234567', %s)
+            """,
+            (vendor_id, TENANT_A, fixed_clock.now()),
+        )
+        manager = conn.execute(
+            "SELECT user_id FROM core.users WHERE tenant_id = %s AND role = 'store_manager' LIMIT 1",
+            (TENANT_A,),
+        ).fetchone()
+
+    headers = {}
+    for role, user_id in (("owner", OWNER_A), ("accountant", ACCOUNTANT_A), ("store_manager", manager["user_id"])):
+        session = client.post(
+            "/m/auth/session", json={"momo_token": identity.issue_momo_token(user_id, TENANT_A)}
+        )
+        assert session.status_code == 200
+        headers[role] = {"Authorization": f"Bearer {session.json()['session_jwt']}"}
+    return client, headers, vendor_id, identity
+
+
+def _vendor_post(actions, path, body, *, role="owner", key=None):
+    client, headers, _, _ = actions
+    return client.post(path, json=body, headers={**headers[role], "Idempotency-Key": key or new_id("req")})
+
+
+def _account_change_path(actions):
+    return f"/m/vendors/{actions[2]}/account-changes"
+
+
+def _account_change_body(target="verified"):
+    return {
+        "target_status": target,
+        "proposed_account": {"bank_code": "VCB", "account_number": "990123456", "account_name": "CTY TNHH DA SACH"},
+        "origin": {"kind": "manual", "ref_id": None},
+    }
+
+
+def _create_verification(actions, target="verified"):
+    response = _vendor_post(actions, _account_change_path(actions), _account_change_body(target), role="accountant")
+    assert response.status_code == 201, response.text
+    return response.json()["verification_id"]
+
+
+def _preview_proof(actions, verification_id, payload=None, *, jti=None):
+    client, headers, _, identity = actions
+    response = client.post(
+        "/m/step-up-previews",
+        json={"action": "approve_vendor_verification", "resource_id": verification_id, "payload": payload or {}},
+        headers=headers["owner"],
+    )
+    assert response.status_code == 200, response.text
+    return identity.issue_auth_proof(OWNER_A, response.json()["action_hash"], jti=jti)
+
+
+@pytest.mark.db
+def test_vendor_reads_and_account_change(vendor_actions, seeded_db, fixed_clock):
+    from paymatch_contracts.merchant import VendorDetail, VendorPage, VendorVerification, VendorVerificationPage
+
+    client, headers, vendor_id, _ = vendor_actions
+    contract_id, item_id = new_id("ctr"), new_id("itm")
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "INSERT INTO core.vendor_contracts (contract_id, vendor_id, tenant_id, status, valid_from) "
+            "VALUES (%s, %s, %s, 'draft', %s)",
+            (contract_id, vendor_id, TENANT_A, fixed_clock.now().date()),
+        )
+        conn.execute(
+            "INSERT INTO core.contract_items (item_id, contract_id, tenant_id, sku, name, base_unit, "
+            "pack_spec, pack_qty, unit_price, vat_rate) VALUES (%s, %s, %s, 'ICE', 'Đá', 'kg', 'bao', '2', '5000', '10')",
+            (item_id, contract_id, TENANT_A),
+        )
+    page = client.get("/m/vendors", params={"status": "active", "q": "0123456789"}, headers=headers["accountant"])
+    assert page.status_code == 200
+    assert [vendor.vendor_id for vendor in VendorPage.model_validate(page.json()).items] == [vendor_id]
+    first = client.get("/m/vendors", params={"limit": 1}, headers=headers["owner"]).json()
+    second = client.get("/m/vendors", params={"limit": 1, "cursor": first["next_cursor"]}, headers=headers["owner"]).json()
+    assert first["next_cursor"] == "1"
+    assert first["items"][0]["vendor_id"] != second["items"][0]["vendor_id"]
+    detail = client.get(f"/m/vendors/{vendor_id}", headers=headers["accountant"])
+    assert detail.status_code == 200
+    vendor = VendorDetail.model_validate(detail.json())
+    assert vendor.phone_on_file_masked == "0901***567"
+    assert vendor.contracts[0].items[0].item_id == item_id
+    assert vendor.contracts[0].items[0].unit_price == "5000"
+    assert "phone_on_file" not in detail.json()
+
+    body = _account_change_body()
+    response = _vendor_post(vendor_actions, _account_change_path(vendor_actions), body, role="accountant", key="same")
+    assert response.status_code == 201, response.text
+    verification = VendorVerification.model_validate(response.json())
+    assert verification.status == "pending"
+    assert verification.proposed_account.model_dump() == body["proposed_account"]
+    replay = _vendor_post(vendor_actions, _account_change_path(vendor_actions), body, role="accountant", key="same")
+    assert replay.json() == response.json()
+
+    details_path = f"/m/vendor-verifications/{verification.verification_id}"
+    fetched = client.get(details_path, headers=headers["accountant"])
+    assert fetched.json() == response.json()
+    listed = client.get(
+        "/m/vendor-verifications", params={"status": "pending", "vendor_id": vendor_id}, headers=headers["accountant"],
+    )
+    assert listed.status_code == 200
+    assert VendorVerificationPage.model_validate(listed.json()).items == [verification]
+
+
+@pytest.mark.db
+def test_vendor_account_change_blocks_personal_accounts_and_store_managers(vendor_actions):
+    body = _account_change_body()
+    body["proposed_account"]["account_name"] = "Nguyễn Thị Lan"
+    path = _account_change_path(vendor_actions)
+    personal = _vendor_post(vendor_actions, path, body)
+    assert personal.status_code == 422
+    assert personal.json()["code"] == "VALIDATION_FAILED"
+    assert personal.json()["errors"] == [{"field": "proposed_account", "code": "PERSONAL_ACCOUNT_NOT_ALLOWED"}]
+    forbidden = _vendor_post(vendor_actions, path, _account_change_body(), role="store_manager")
+    assert forbidden.status_code == 403
+
+
+def _add_vendor_accounts(db, vendor_id, now):
+    accounts = [new_id("vac") for _ in range(3)]
+    with db.connect() as conn:
+        for account_id, kind, verified_at in zip(
+            accounts, ("bank_account", "bank_account", "card_merchant"), (now - timedelta(days=1), now, now),
+        ):
+            conn.execute(
+                "INSERT INTO core.vendor_accounts (vendor_account_id, vendor_id, tenant_id, kind, account_name, status, verified_at) "
+                "VALUES (%s, %s, %s, %s, 'CTY TNHH DA SACH', 'verified', %s)",
+                (account_id, vendor_id, TENANT_A, kind, verified_at),
+            )
+    return accounts
+
+
+@pytest.mark.db
+def test_approve_verified_vendor_account_retires_only_old_banks(vendor_actions, seeded_db, fixed_clock):
+    from paymatch_contracts.merchant import ApproveVendorVerificationResponse
+
+    verification_id = _create_verification(vendor_actions)
+    path = f"/m/vendor-verifications/{verification_id}"
+    old, most_recent, card = _add_vendor_accounts(seeded_db, vendor_actions[2], fixed_clock.now())
+
+    approve = _vendor_post(vendor_actions, path + ":approve", {"auth_proof": _preview_proof(vendor_actions, verification_id)})
+    assert approve.status_code == 400
+    assert approve.json()["code"] == "VALIDATION_FAILED"
+    for result, note in (("not_reachable", "Lần đầu"), ("confirmed", "Lần hai")):
+        callback = _vendor_post(vendor_actions, path + ":record-callback", {"result": result, "note": note}, role="accountant")
+        assert callback.status_code == 200
+        assert callback.json()["callback"]["note"] == note
+        assert callback.json()["callback"]["called_phone_on_file"] is True
+        assert callback.json()["callback"]["by_user_id"] == ACCOUNTANT_A
+
+    proof = _preview_proof(vendor_actions, verification_id)
+    forbidden = _vendor_post(vendor_actions, path + ":approve", {"auth_proof": proof}, role="accountant")
+    assert forbidden.status_code == 403
+    response = _vendor_post(vendor_actions, path + ":approve", {"auth_proof": proof})
+    assert response.status_code == 200, response.text
+    approved = ApproveVendorVerificationResponse.model_validate(response.json())
+    assert approved.verification.status == "approved"
+    assert approved.verification.callback.result == "confirmed"
+    assert approved.account.status == "verified"
+    assert approved.account.account_number_masked == "****3456"
+    with seeded_db.connect() as conn:
+        statuses = conn.execute(
+            "SELECT vendor_account_id, status FROM core.vendor_accounts WHERE vendor_account_id = ANY(%s)",
+            ([old, most_recent, card],),
+        ).fetchall()
+        assert {row["vendor_account_id"]: row["status"] for row in statuses} == {
+            old: "retired", most_recent: "retired", card: "verified",
+        }
+        event = conn.execute("SELECT data FROM core.outbox WHERE type = 'vendor_account.changed'").fetchone()
+    assert event["data"] == {
+        "vendor_id": vendor_actions[2], "vendor_account_id": approved.account.vendor_account_id,
+        "status": "verified", "retired_account_id": most_recent,
+    }
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("changed", ["evidence_note", "callback"])
+def test_vendor_approval_proof_rejects_stale_payload(vendor_actions, changed):
+    verification_id = _create_verification(vendor_actions)
+    path = f"/m/vendor-verifications/{verification_id}"
+    callback = _vendor_post(vendor_actions, path + ":record-callback", {"result": "confirmed"})
+    assert callback.status_code == 200
+    proof = _preview_proof(vendor_actions, verification_id, {"evidence_note": "Review A"})
+    if changed == "callback":
+        assert _vendor_post(vendor_actions, path + ":record-callback", {"result": "denied_by_vendor"}).status_code == 200
+    response = _vendor_post(vendor_actions, path + ":approve", {
+        "auth_proof": proof, "evidence_note": "Review B" if changed == "evidence_note" else "Review A",
+    })
+    assert response.status_code == 403
+    assert response.json()["code"] == "STEP_UP_INVALID"
+
+
+@pytest.mark.db
+def test_reject_vendor_verification_closes_pending_request(vendor_actions):
+    verification_id = _create_verification(vendor_actions)
+    path = f"/m/vendor-verifications/{verification_id}"
+    proof = _preview_proof(vendor_actions, verification_id)
+    response = _vendor_post(vendor_actions, path + ":reject", {"note": "Sai hồ sơ"})
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    assert response.json()["decision_note"] == "Sai hồ sơ"
+    for action, body in (("approve", {"auth_proof": proof}), ("reject", {}), ("record-callback", {"result": "confirmed"})):
+        invalid = _vendor_post(vendor_actions, path + ":" + action, body)
+        assert invalid.status_code == 409
+        assert invalid.json()["code"] == "INVALID_STATE"
+
+
+@pytest.mark.db
+def test_step_up_preview_validates_action_role_and_tenant(vendor_actions, seeded_db):
+    from psycopg.types.json import Jsonb
+
+    client, headers, _, _ = vendor_actions
+    verification_id = new_id("vvf")
+    with seeded_db.connect() as conn:
+        other = conn.execute("SELECT vendor_id, tenant_id FROM core.vendors WHERE tenant_id <> %s LIMIT 1", (TENANT_A,)).fetchone()
+        conn.execute(
+            """
+            INSERT INTO core.vendor_verifications (verification_id, vendor_id, tenant_id, target_status, proposed_account, origin, status)
+            VALUES (%s, %s, %s, 'verified', %s, %s, 'pending')
+            """,
+            (verification_id, other["vendor_id"], other["tenant_id"], Jsonb(_account_change_body()["proposed_account"]),
+             Jsonb({"kind": "manual", "ref_id": None})),
+        )
+    body = {"action": "approve_vendor_verification", "resource_id": verification_id, "payload": {}}
+    for payload, role, status, code in (
+        ({**body, "action": "create_vendor"}, "owner", 400, "VALIDATION_FAILED"),
+        (body, "owner", 404, "NOT_FOUND"),
+        (body, "accountant", 403, "ROLE_NOT_ALLOWED"),
+    ):
+        response = client.post("/m/step-up-previews", json=payload, headers=headers[role])
+        assert response.status_code == status
+        assert response.json()["code"] == code
+
+
+def _insert_vendor_test_invoice(conn, vendor_id, reason, *, status="blocked", account_number=None):
+    from psycopg.types.json import Jsonb
+
+    document_id, invoice_id = new_id("doc"), new_id("inv")
+    conn.execute(
+        "INSERT INTO core.invoice_documents (document_id, tenant_id, format, sha256, raw_bytes, received_at) "
+        "VALUES (%s, %s, 'xml', %s, %s, now())",
+        (document_id, TENANT_A, document_id, b"<test/>"),
+    )
+    conn.execute(
+        """
+        INSERT INTO core.invoices (invoice_id, tenant_id, document_id, vendor_id, invoice_type, source,
+                                   status, severity, reason_codes, untrusted, total_vnd)
+        VALUES (%s, %s, %s, %s, 'goods', 'upload', %s, 'red', %s, %s, 10000)
+        """,
+        (invoice_id, TENANT_A, document_id, vendor_id, status, [reason],
+         Jsonb({"bank_accounts": [{"number": account_number}]} if account_number else {})),
+    )
+    return invoice_id
+
+
+@pytest.mark.db
+def test_approve_escrow_only_preserves_verified_bank_and_blocked_invoice(vendor_actions, seeded_db, worker_db, fixed_clock):
+    from core.entrypoints.worker import process_core_outbox_once
+
+    vendor_id = vendor_actions[2]
+    _, bank, _ = _add_vendor_accounts(seeded_db, vendor_id, fixed_clock.now())
+    with seeded_db.connect() as conn:
+        invoice_id = _insert_vendor_test_invoice(conn, vendor_id, "PAYEE_CHANGE_REQUEST")
+
+    verification_id = _create_verification(vendor_actions, "escrow_only")
+    path = f"/m/vendor-verifications/{verification_id}:approve"
+    missing = _vendor_post(vendor_actions, path, {"auth_proof": _preview_proof(vendor_actions, verification_id)})
+    assert missing.status_code == 400
+    assert missing.json()["code"] == "VALIDATION_FAILED"
+    evidence = {"evidence_note": "Đối chiếu hồ sơ"}
+    response = _vendor_post(vendor_actions, path, {"auth_proof": _preview_proof(vendor_actions, verification_id, evidence), **evidence})
+    assert response.status_code == 200, response.text
+    assert response.json()["account"]["status"] == "escrow_only"
+    assert response.json()["verification"]["evidence_note"] == evidence["evidence_note"]
+
+    with worker_db.connect() as conn:
+        process_core_outbox_once(conn, StubGate(db=seeded_db), clock=fixed_clock)
+    with seeded_db.connect() as conn:
+        assert conn.execute("SELECT status FROM core.vendor_accounts WHERE vendor_account_id = %s", (bank,)).fetchone()["status"] == "verified"
+        assert conn.execute("SELECT status FROM core.invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()["status"] == "blocked"
+        assert conn.execute("SELECT job_id FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone() is None
+        event = conn.execute("SELECT data FROM core.outbox WHERE type = 'vendor_account.changed'").fetchone()["data"]
+        assert event["status"] == "escrow_only"
+        assert event["retired_account_id"] is None
+
+
+@pytest.mark.db
+def test_worker_reinvestigates_only_matching_blocked_vendor_invoices(vendor_actions, seeded_db, worker_db, fixed_clock):
+    from core.entrypoints.worker import process_core_outbox_once
+
+    vendor_id = vendor_actions[2]
+    with seeded_db.connect() as conn:
+        other_vendor = conn.execute(
+            "SELECT vendor_id FROM core.vendors WHERE tenant_id = %s AND vendor_id <> %s LIMIT 1",
+            (TENANT_A, vendor_id),
+        ).fetchone()["vendor_id"]
+        matching = _insert_vendor_test_invoice(conn, vendor_id, "PAYEE_CHANGE_REQUEST")
+        other = _insert_vendor_test_invoice(conn, other_vendor, "PAYEE_CHANGE_REQUEST")
+        unrelated = _insert_vendor_test_invoice(conn, vendor_id, "HIDDEN_INSTRUCTION")
+        investigating = _insert_vendor_test_invoice(conn, vendor_id, "PAYEE_CHANGE_REQUEST", status="investigating")
+
+    verification_id = _create_verification(vendor_actions)
+    path = f"/m/vendor-verifications/{verification_id}"
+    assert _vendor_post(vendor_actions, path + ":record-callback", {"result": "confirmed"}).status_code == 200
+    proof = _preview_proof(vendor_actions, verification_id)
+    assert _vendor_post(vendor_actions, path + ":approve", {"auth_proof": proof}).status_code == 200
+
+    with worker_db.connect() as conn:
+        assert process_core_outbox_once(conn, StubGate(db=seeded_db), clock=fixed_clock) == 1
+        process_core_outbox_once(conn, StubGate(db=seeded_db), clock=fixed_clock)
+    with seeded_db.connect() as conn:
+        ids = [matching, other, unrelated, investigating]
+        rows = conn.execute("SELECT invoice_id, status FROM core.invoices WHERE invoice_id = ANY(%s)", (ids,)).fetchall()
+        assert {row["invoice_id"]: row["status"] for row in rows} == {
+            matching: "investigating", other: "blocked", unrelated: "blocked", investigating: "investigating",
+        }
+        jobs = conn.execute("SELECT invoice_id, status FROM core.jobs WHERE invoice_id = ANY(%s)", (ids,)).fetchall()
+        assert jobs == [{"invoice_id": matching, "status": "queued"}]
+        events = conn.execute("SELECT data FROM core.outbox WHERE type = 'invoice.status_changed'").fetchall()
+        assert [row["data"] for row in events] == [
+            {"invoice_id": matching, "from": "blocked", "to": "investigating", "severity": "red"},
+        ]
+
+
+@pytest.mark.db
+def test_approved_escrow_only_does_not_suppress_payee_change_request(vendor_actions, seeded_db, internal_db, fixed_clock):
+    from core.ingest.application.ingest_invoice import queue_invoice_investigation
+
+    evidence = {"evidence_note": "Đối chiếu hồ sơ"}
+    verification_id = _create_verification(vendor_actions, "escrow_only")
+    proof = _preview_proof(vendor_actions, verification_id, evidence)
+    assert _vendor_post(vendor_actions, f"/m/vendor-verifications/{verification_id}:approve", {
+        "auth_proof": proof, **evidence,
+    }).status_code == 200
+    with seeded_db.connect() as conn:
+        invoice_id = _insert_vendor_test_invoice(
+            conn, vendor_actions[2], "PAYEE_CHANGE_REQUEST", status="investigating",
+            account_number=_account_change_body()["proposed_account"]["account_number"],
+        )
+        job_id = queue_invoice_investigation(conn, tenant_id=TENANT_A, invoice_id=invoice_id, now=fixed_clock.now())
+
+    cfg = CoreSettings(database_url=internal_db.dsn, internal_agent_service_key="k")
+    client = TestClient(create_internal_app(cfg, db=internal_db, sim_world=StubSim(), gate_client=StubGate(db=seeded_db), clock=fixed_clock))
+    headers = {"X-Service-Key": "k"}
+    claimed = client.post("/internal/jobs:claim", json={"worker_id": "w1"}, headers=headers)
+    assert claimed.status_code == 200
+    assert claimed.json()["job_id"] == job_id
+    completed = client.post(
+        f"/internal/jobs/{job_id}:complete",
+        json={"worker_id": "w1", "attempt": 1, "result": {
+            "brief": {"lines": ["Kiểm tra tài khoản."], "cited_evidence": [], "model": "fake", "prompt_hash": "sha256:b"},
+        }},
+        headers=headers,
+    )
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["invoice_status"] == "blocked"
+    with seeded_db.connect() as conn:
+        row = conn.execute("SELECT reason_codes FROM core.invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()
+        assert "PAYEE_CHANGE_REQUEST" in row["reason_codes"]
+
+
+@pytest.mark.db
+def test_vendor_approval_rejects_used_proof_jti(vendor_actions):
+    first, second = (_create_verification(vendor_actions) for _ in range(2))
+    prefix = "/m/vendor-verifications/"
+    jti = new_id("jti")
+    for verification_id, expected in ((first, 200), (second, 403)):
+        path = prefix + verification_id
+        assert _vendor_post(vendor_actions, path + ":record-callback", {"result": "confirmed"}).status_code == 200
+        proof = _preview_proof(vendor_actions, verification_id, jti=jti)
+        response = _vendor_post(vendor_actions, path + ":approve", {"auth_proof": proof})
+        assert response.status_code == expected, response.text
+    assert response.json()["code"] == "STEP_UP_INVALID"

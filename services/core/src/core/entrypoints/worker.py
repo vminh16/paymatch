@@ -12,9 +12,10 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from core.ingest.adapters.sim_world_sources import SimWorldInvoiceSourceAdapter
+from core.ingest.application.ingest_invoice import queue_invoice_investigation
 from core.ingest.application.poller import InvoiceSourcePort, poll_sources_once
 from core.persistence.db import Database
-from core.persistence.outbox import fetch_unacknowledged_events, record_receipt
+from core.persistence.outbox import emit_invoice_status_changed, fetch_unacknowledged_events, record_receipt
 from core.risk.domain.aggregation import (
     FRAUD_INDICATOR_REASON_CODES,
     QT03_REASON_CODES,
@@ -955,6 +956,28 @@ def _handle_cross_alert_published(
     )
 
 
+def _handle_vendor_account_changed(conn: psycopg.Connection, *, event: dict[str, Any], now: datetime) -> None:
+    data = event["data"]
+    if data["status"] != "verified":
+        return
+    tenant_id = event["tenant_id"]
+    invoices = conn.execute(
+        """
+        UPDATE core.invoices
+        SET status = 'investigating', version = version + 1, updated_at = %s
+        WHERE tenant_id = %s AND vendor_id = %s AND status = 'blocked'
+            AND 'PAYEE_CHANGE_REQUEST' = ANY(reason_codes)
+        RETURNING tenant_id, invoice_id, store_id, status, severity
+        """,
+        (now, tenant_id, data["vendor_id"]),
+    ).fetchall()
+    for invoice in invoices:
+        queue_invoice_investigation(conn, tenant_id=tenant_id, invoice_id=invoice["invoice_id"], now=now)
+        emit_invoice_status_changed(
+            conn, previous_status="blocked", inv=invoice, now=now, trace_id=event.get("trace_id"),
+        )
+
+
 def process_core_outbox_once(
     conn: psycopg.Connection,
     gate_client: GateClientPort,
@@ -982,6 +1005,8 @@ def process_core_outbox_once(
                     _handle_job_completed(conn, event=ev, now=now)
                 elif ev_type == "invoice.status_changed":
                     _handle_invoice_status_changed(conn, event=ev, gate_client=gate_client, now=now)
+                elif ev_type == "vendor_account.changed":
+                    _handle_vendor_account_changed(conn, event=ev, now=now)
                 elif ev_type == "indicator.flagged":
                     _handle_indicator_flagged(conn, event=ev, now=now)
                 elif ev_type == "cross_alert.published":

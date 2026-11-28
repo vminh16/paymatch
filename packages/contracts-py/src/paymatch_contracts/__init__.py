@@ -62,6 +62,8 @@ from .schemas.untrusted_text_schema import UntrustedText
 from .schemas.user_schema import User
 from .schemas.vendor_account_status_schema import VendorAccountStatus
 from .schemas.vendor_account_schema import VendorAccount
+from .schemas.vendor_contract_schema import VendorContract
+from .schemas.vendor_verification_schema import VendorVerification
 from .schemas.vendor_schema import Vendor
 from .schemas.verification_schema import Verification
 
@@ -127,5 +129,7 @@ __all__ = [
     "Vendor",
     "VendorAccount",
     "VendorAccountStatus",
+    "VendorContract",
+    "VendorVerification",
     "Verification",
 ]

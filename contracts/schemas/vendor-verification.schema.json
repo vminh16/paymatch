@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/vendor-verification.schema.json",
+  "title": "VendorVerification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verification_id",
+    "vendor_id",
+    "target_status",
+    "proposed_account",
+    "origin",
+    "callback",
+    "evidence_note",
+    "status",
+    "decided_by",
+    "decided_at",
+    "decision_note"
+  ],
+  "properties": {
+    "verification_id": {
+      "type": "string",
+      "pattern": "^vvf_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "vendor_id": {
+      "type": "string",
+      "pattern": "^ven_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "target_status": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "escrow_only"
+      ]
+    },
+    "proposed_account": {
+      "$ref": "#/$defs/ProposedAccount"
+    },
+    "origin": {
+      "$ref": "#/$defs/VendorVerificationOrigin"
+    },
+    "callback": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "called_phone_on_file",
+            "result",
+            "note",
+            "by_user_id",
+            "at"
+          ],
+          "properties": {
+            "called_phone_on_file": {
+              "type": "boolean"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "confirmed",
+                "not_reachable",
+                "denied_by_vendor"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "by_user_id": {
+              "type": "string",
+              "pattern": "^usr_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "at": {
+              "$ref": "./timestamp.schema.json"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence_note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected"
+      ]
+    },
+    "decided_by": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^usr_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "decided_at": {
+      "anyOf": [
+        {
+          "$ref": "./timestamp.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "decision_note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "$defs": {
+    "ProposedAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bank_code",
+        "account_number",
+        "account_name"
+      ],
+      "properties": {
+        "bank_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "account_number": {
+          "type": "string",
+          "minLength": 1
+        },
+        "account_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "VendorVerificationOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "ref_id"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "invoice",
+            "message",
+            "manual"
+          ]
+        },
+        "ref_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

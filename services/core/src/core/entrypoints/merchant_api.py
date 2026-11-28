@@ -9,7 +9,7 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 import uvicorn
@@ -30,13 +30,18 @@ from core.merchant.application.serializers import (
     serialize_job,
 )
 from core.merchant.domain.adjustment import build_adjustment_request_template
+from core.merchant.domain.vendor_verification import (
+    account_name_matches_vendor,
+    vendor_verification_approval_payload,
+)
 from core.persistence.db import Database
+from core.persistence.outbox import emit_invoice_status_changed
 from core.persistence.seeder import load_core_seed
 from core.risk.domain.aggregation import REASON_CODE_RULES, SEVERITY_RANK
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
 from core.shared.errors import ProblemError, install_error_handlers
-from core.shared.hashing import action_hash, mask_account_number, payload_hash_approval
+from core.shared.hashing import action_hash, mask_account_number, mask_phone, payload_hash_approval, sha256_jcs
 from core.shared.ids import new_id
 from core.shared.jwt_tokens import ALLOWED_STRONG_AMR, Ed25519KeyManager, HttpJwksVerifier, JwksVerifier
 from core.tools.adapters.http_gate import HttpGateAdapter
@@ -282,36 +287,86 @@ def _supersede_invoice_approval(
     )
 
 
-def _emit_invoice_status_changed(
-    conn: psycopg.Connection,
-    *,
-    previous_status: str,
-    inv: dict[str, Any],
-    now: datetime,
-    trace_id: str | None,
+def _verify_step_up_proof(
+    verifier: JwksVerifier, principal: SessionPrincipal, auth_proof: str, expected_action_hash: str,
+) -> dict[str, Any]:
+    proof_claims = verifier.verify_auth_proof(auth_proof)
+    if proof_claims.get("sub") != principal.user_id:
+        raise ProblemError(
+            403, "STEP_UP_INVALID", "Step-up subject mismatch", "auth_proof không thuộc người dùng hiện tại."
+        )
+    if proof_claims.get("action_hash") != expected_action_hash:
+        raise ProblemError(
+            403, "STEP_UP_INVALID", "Step-up action_hash mismatch", "auth_proof không khớp action_hash của hành động duyệt này."
+        )
+    amr_val = proof_claims.get("amr")
+    if (
+        not isinstance(amr_val, list)
+        or not amr_val
+        or not all(isinstance(x, str) for x in amr_val)
+        or not (set(amr_val) & ALLOWED_STRONG_AMR)
+    ):
+        raise ProblemError(
+            403, "STEP_UP_INVALID", "Missing strong auth factor", "auth_proof thiếu yếu tố xác thực mạnh hợp lệ (amr)."
+        )
+    if not proof_claims.get("jti"):
+        raise ProblemError(403, "STEP_UP_INVALID", "Missing jti", "auth_proof thiếu jti.")
+    return proof_claims
+
+
+def _consume_step_up_proof(
+    conn: psycopg.Connection, principal: SessionPrincipal, proof_jti: str, expected_action_hash: str, now: datetime,
 ) -> None:
-    evt_id = new_id("evt")
-    tenant_id = inv["tenant_id"]
-    data = Jsonb({
-        "invoice_id": inv["invoice_id"],
-        "from": previous_status,
-        "to": inv["status"],
-        "severity": inv["severity"],
-    })
-    conn.execute(
+    used = conn.execute(
         """
-        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
-        VALUES (%s, 'invoice.status_changed', 1, %s, %s, %s, %s)
+        INSERT INTO core.used_auth_proofs (jti, tenant_id, user_id, action_hash, used_at)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (jti) DO NOTHING
+        RETURNING jti
         """,
-        (evt_id, now, tenant_id, trace_id, data),
-    )
-    conn.execute(
-        """
-        INSERT INTO core.sse_events (event_id, stream_type, stream_key, tenant_id, store_id, event_type, data, created_at)
-        VALUES (%s, 'tenant', %s, %s, %s, 'invoice.status_changed', %s, %s)
-        """,
-        (evt_id, tenant_id, tenant_id, inv["store_id"], data, now),
-    )
+        (proof_jti, principal.tenant_id, principal.user_id, expected_action_hash, now),
+    ).fetchone()
+    if used is None:
+        raise ProblemError(
+            403, "STEP_UP_INVALID", "Replay of auth_proof", "auth_proof đã được sử dụng trước đó."
+        )
+
+
+def _vendor_idempotency_args(
+    request: Request, principal: SessionPrincipal, key: str | None, body_json: str,
+) -> dict[str, Any]:
+    return {
+        "tenant_id": principal.tenant_id, "method": "POST", "path": request.url.path,
+        "key": key, "request_hash": _hash_request(body_json),
+    }
+
+
+def _require_pending_verification(row: dict[str, Any]) -> None:
+    if row["status"] != "pending":
+        raise ProblemError(
+            409, "INVALID_STATE", "Verification is already decided", "Yêu cầu xác minh đã được xử lý.",
+            current_status=row["status"],
+        )
+
+
+def _serialize_vendor(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "vendor_id": row["vendor_id"], "name": row["name"], "tax_id": row["tax_id"],
+        "phone_on_file_masked": mask_phone(row["phone_on_file"]) or "***",
+        "status": row["status"], "created_at": fmt_ts(row["created_at"]),
+    }
+
+
+def _serialize_vendor_account(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: row[key] for key in merchant_models.VendorAccount.model_fields if key != "verified_at"
+    } | {"verified_at": fmt_ts(row["verified_at"])}
+
+
+def _serialize_vendor_verification(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: row[key] for key in merchant_models.VendorVerification.model_fields if key != "decided_at"
+    } | {"decided_at": fmt_ts(row["decided_at"])}
 
 
 def _is_bulk_approvable(inv: dict[str, Any], mandate: dict[str, Any] | None) -> bool:
@@ -514,6 +569,362 @@ def create_merchant_app(
         }
 
     # ---- Invoices ----
+
+    # ---- Vendors and account verifications ----
+
+    def get_vendor_row(conn: psycopg.Connection, tenant_id: str, vendor_id: str, *, lock: bool = False) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT * FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s" + (" FOR UPDATE" if lock else ""),
+            (tenant_id, vendor_id),
+        ).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Vendor not found", "Không tìm thấy nhà cung cấp.")
+        return row
+
+    def get_verification_row(
+        conn: psycopg.Connection, tenant_id: str, verification_id: str, *, lock: bool = False,
+    ) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT * FROM core.vendor_verifications WHERE tenant_id = %s AND verification_id = %s"
+            + (" FOR UPDATE" if lock else ""),
+            (tenant_id, verification_id),
+        ).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Verification not found", "Không tìm thấy yêu cầu xác minh.")
+        return row
+
+    @app.get("/m/vendors", response_model=merchant_models.VendorPage)
+    def list_vendors(
+        q: str | None = Query(default=None, max_length=64),
+        status: list[Literal["active", "inactive"]] | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        clauses = ["tenant_id = %s"]
+        params: list[Any] = [principal.tenant_id]
+        if q:
+            clauses.append("(name ILIKE %s OR tax_id ILIKE %s)")
+            params.extend([f"%{q}%", f"%{q}%"])
+        if status:
+            clauses.append("status = ANY(%s)")
+            params.append(status)
+        offset = int(cursor) if (cursor and cursor.isdigit()) else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM core.vendors WHERE {' AND '.join(clauses)}
+                ORDER BY created_at DESC, vendor_id DESC LIMIT %s OFFSET %s
+                """,
+                (*params, limit + 1, offset),
+            ).fetchall()
+        return {
+            "items": [_serialize_vendor(row) for row in rows[:limit]],
+            "next_cursor": str(offset + limit) if len(rows) > limit else None,
+        }
+
+    @app.get("/m/vendors/{vendor_id}", response_model=merchant_models.VendorDetail)
+    def get_vendor(
+        vendor_id: str,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        tenant_id = principal.tenant_id
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            vendor = get_vendor_row(conn, tenant_id, vendor_id)
+            accounts = conn.execute(
+                """
+                SELECT * FROM core.vendor_accounts WHERE tenant_id = %s AND vendor_id = %s
+                ORDER BY verified_at DESC NULLS LAST, vendor_account_id DESC
+                """,
+                (tenant_id, vendor_id),
+            ).fetchall()
+            contracts = conn.execute(
+                """
+                SELECT contract_id, vendor_id, status, valid_from, valid_to, activated_by
+                FROM core.vendor_contracts WHERE tenant_id = %s AND vendor_id = %s
+                ORDER BY valid_from DESC, contract_id DESC
+                """,
+                (tenant_id, vendor_id),
+            ).fetchall()
+            items = conn.execute(
+                """
+                SELECT ci.contract_id, ci.item_id, ci.sku, ci.name, ci.base_unit,
+                       ci.pack_spec, ci.pack_qty, ci.unit_price, ci.vat_rate
+                FROM core.contract_items ci
+                JOIN core.vendor_contracts vc ON vc.tenant_id = ci.tenant_id AND vc.contract_id = ci.contract_id
+                WHERE vc.tenant_id = %s AND vc.vendor_id = %s
+                ORDER BY ci.item_id
+                """,
+                (tenant_id, vendor_id),
+            ).fetchall()
+
+        items_by_contract: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            items_by_contract.setdefault(item.pop("contract_id"), []).append(item)
+        return {
+            **_serialize_vendor(vendor),
+            "accounts": [_serialize_vendor_account(account) for account in accounts],
+            "contracts": [{**contract, "items": items_by_contract.get(contract["contract_id"], [])} for contract in contracts],
+        }
+
+    @app.post(
+        "/m/vendors/{vendor_id}/account-changes", status_code=201, response_model=merchant_models.VendorVerification,
+    )
+    def create_vendor_account_change(
+        vendor_id: str,
+        body: merchant_models.CreateVendorAccountChangeRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            vendor = get_vendor_row(conn, tenant_id, vendor_id, lock=True)
+            cached = _check_idempotency(conn, **idem)
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            if not account_name_matches_vendor(vendor["name"], body.proposed_account.account_name):
+                raise ProblemError(
+                    422, "VALIDATION_FAILED", "Account name does not match vendor",
+                    "Tên tài khoản phải trùng tên nhà cung cấp.",
+                    errors=[{"field": "proposed_account", "code": "PERSONAL_ACCOUNT_NOT_ALLOWED"}],
+                )
+            now = clk.now()
+            row = conn.execute(
+                """
+                INSERT INTO core.vendor_verifications (
+                    verification_id, tenant_id, vendor_id, target_status, proposed_account, origin, status, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s)
+                RETURNING *
+                """,
+                (new_id("vvf"), tenant_id, vendor_id, body.target_status,
+                 Jsonb(body.proposed_account.model_dump(mode="json")), Jsonb(body.origin.model_dump(mode="json")), now),
+            ).fetchone()
+            response = _serialize_vendor_verification(row)
+            _store_idempotency(conn, **idem, status_code=201, response_body=response, now=now)
+        return JSONResponse(status_code=201, content=response)
+
+    @app.get("/m/vendor-verifications", response_model=merchant_models.VendorVerificationPage)
+    def list_vendor_verifications(
+        status: list[Literal["pending", "approved", "rejected"]] | None = Query(default=None),
+        vendor_id: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        clauses = ["tenant_id = %s"]
+        params: list[Any] = [principal.tenant_id]
+        if status:
+            clauses.append("status = ANY(%s)")
+            params.append(status)
+        if vendor_id:
+            clauses.append("vendor_id = %s")
+            params.append(vendor_id)
+        offset = int(cursor) if (cursor and cursor.isdigit()) else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM core.vendor_verifications WHERE {' AND '.join(clauses)}
+                ORDER BY created_at DESC, verification_id DESC LIMIT %s OFFSET %s
+                """,
+                (*params, limit + 1, offset),
+            ).fetchall()
+        return {
+            "items": [_serialize_vendor_verification(row) for row in rows[:limit]],
+            "next_cursor": str(offset + limit) if len(rows) > limit else None,
+        }
+
+    @app.get("/m/vendor-verifications/{verification_id}", response_model=merchant_models.VendorVerification)
+    def get_vendor_verification(
+        verification_id: str,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            return _serialize_vendor_verification(get_verification_row(conn, principal.tenant_id, verification_id))
+
+    @app.post("/m/vendor-verifications/{verification_id}:record-callback", response_model=merchant_models.VendorVerification)
+    def record_vendor_verification_callback(
+        verification_id: str,
+        body: merchant_models.RecordVendorVerificationCallbackRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            row = get_verification_row(conn, tenant_id, verification_id, lock=True)
+            cached = _check_idempotency(conn, **idem)
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            _require_pending_verification(row)
+            vendor = get_vendor_row(conn, tenant_id, row["vendor_id"])
+            if not vendor["phone_on_file"].strip():
+                raise ProblemError(
+                    400, "VALIDATION_FAILED", "Vendor has no phone on file", "Nhà cung cấp chưa có số điện thoại lưu sẵn.",
+                    errors=[{"field": "phone_on_file", "code": "required"}],
+                )
+            now = clk.now()
+            callback = {
+                "called_phone_on_file": True, "result": body.result.value, "note": body.note,
+                "by_user_id": principal.user_id, "at": fmt_ts(now),
+            }
+            updated = conn.execute(
+                """
+                UPDATE core.vendor_verifications SET callback = %s
+                WHERE tenant_id = %s AND verification_id = %s RETURNING *
+                """,
+                (Jsonb(callback), tenant_id, verification_id),
+            ).fetchone()
+            response = _serialize_vendor_verification(updated)
+            _store_idempotency(conn, **idem, status_code=200, response_body=response, now=now)
+        return JSONResponse(status_code=200, content=response)
+
+    @app.post("/m/vendor-verifications/{verification_id}:reject", response_model=merchant_models.VendorVerification)
+    def reject_vendor_verification(
+        verification_id: str,
+        body: merchant_models.RejectVendorVerificationRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            row = get_verification_row(conn, tenant_id, verification_id, lock=True)
+            cached = _check_idempotency(conn, **idem)
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            _require_pending_verification(row)
+            now = clk.now()
+            updated = conn.execute(
+                """
+                UPDATE core.vendor_verifications
+                SET status = 'rejected', decided_by = %s, decided_at = %s, decision_note = %s
+                WHERE tenant_id = %s AND verification_id = %s RETURNING *
+                """,
+                (principal.user_id, now, body.note, tenant_id, verification_id),
+            ).fetchone()
+            response = _serialize_vendor_verification(updated)
+            _store_idempotency(conn, **idem, status_code=200, response_body=response, now=now)
+        return JSONResponse(status_code=200, content=response)
+
+    @app.post(
+        "/m/vendor-verifications/{verification_id}:approve",
+        response_model=merchant_models.ApproveVendorVerificationResponse,
+    )
+    def approve_vendor_verification(
+        verification_id: str,
+        body: merchant_models.ApproveVendorVerificationRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        idem = _vendor_idempotency_args(request, principal, idempotency_key, body.model_dump_json())
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            row = get_verification_row(conn, tenant_id, verification_id, lock=True)
+            cached = _check_idempotency(conn, **idem)
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            _require_pending_verification(row)
+            vendor_id = row["vendor_id"]
+            # Serialize bank account replacement across different verifications of the same vendor.
+            get_vendor_row(conn, tenant_id, vendor_id, lock=True)
+            payload = vendor_verification_approval_payload(row, body.evidence_note)
+            expected_hash = action_hash("approve_vendor_verification", verification_id, sha256_jcs(payload))
+            proof_claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected_hash)
+
+            target_status = row["target_status"]
+            if target_status == "verified" and (
+                payload["callback_result"] != "confirmed" or row["callback"].get("called_phone_on_file") is not True
+            ):
+                raise ProblemError(
+                    400, "VALIDATION_FAILED", "Confirmed callback required", "Cần gọi lại số điện thoại lưu sẵn và xác nhận.",
+                    errors=[{"field": "callback", "code": "required_confirmed"}],
+                )
+            if target_status == "escrow_only" and not (body.evidence_note or "").strip():
+                raise ProblemError(
+                    400, "VALIDATION_FAILED", "Evidence note required", "Cần ghi chú bằng chứng cho tài khoản chỉ nhận cọc.",
+                    errors=[{"field": "evidence_note", "code": "required"}],
+                )
+
+            now = clk.now()
+            _consume_step_up_proof(conn, principal, proof_claims["jti"], expected_hash, now)
+            retired_id = None
+            if target_status == "verified":
+                retired = conn.execute(
+                    """
+                    WITH retired AS (
+                        UPDATE core.vendor_accounts SET status = 'retired'
+                        WHERE tenant_id = %s AND vendor_id = %s
+                            AND kind = 'bank_account' AND status = 'verified'
+                        RETURNING vendor_account_id, verified_at
+                    )
+                    SELECT vendor_account_id FROM retired
+                    ORDER BY verified_at DESC NULLS LAST, vendor_account_id DESC LIMIT 1
+                    """,
+                    (tenant_id, vendor_id),
+                ).fetchone()
+                if retired:
+                    retired_id = retired["vendor_account_id"]
+
+            account_id = new_id("vac")
+            proposed = payload["proposed_account"]
+            account = conn.execute(
+                """
+                INSERT INTO core.vendor_accounts (
+                    vendor_account_id, tenant_id, vendor_id, kind, bank_code, account_number,
+                    account_number_masked, account_name, status, verified_at
+                )
+                VALUES (%s, %s, %s, 'bank_account', %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (account_id, tenant_id, vendor_id, proposed["bank_code"], proposed["account_number"],
+                 mask_account_number(proposed["account_number"]), proposed["account_name"],
+                 target_status, now if target_status == "verified" else None),
+            ).fetchone()
+            updated = conn.execute(
+                """
+                UPDATE core.vendor_verifications
+                SET status = 'approved', vendor_account_id = %s, decided_by = %s, decided_at = %s, evidence_note = %s
+                WHERE tenant_id = %s AND verification_id = %s RETURNING *
+                """,
+                (account_id, principal.user_id, now, body.evidence_note, tenant_id, verification_id),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                VALUES (%s, 'vendor_account.changed', 1, %s, %s, %s, %s)
+                """,
+                (new_id("evt"), now, tenant_id, _extract_trace_id(traceparent), Jsonb({
+                    "vendor_id": vendor_id, "vendor_account_id": account_id,
+                    "status": target_status, "retired_account_id": retired_id,
+                })),
+            )
+            response = {
+                "verification": _serialize_vendor_verification(updated),
+                "account": _serialize_vendor_account(account),
+            }
+            _store_idempotency(conn, **idem, status_code=200, response_body=response, now=now)
+        return JSONResponse(status_code=200, content=response)
+
+    @app.post("/m/step-up-previews", response_model=merchant_models.StepUpPreview)
+    def create_step_up_preview(
+        body: merchant_models.StepUpPreviewRequest,
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> dict[str, str]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            row = get_verification_row(conn, principal.tenant_id, body.resource_id)
+        payload = vendor_verification_approval_payload(row, body.payload.evidence_note)
+        return {
+            "action": body.action.value,
+            "resource_id": body.resource_id,
+            "action_hash": action_hash(body.action.value, body.resource_id, sha256_jcs(payload)),
+        }
 
     @app.get("/m/invoices")
     def list_invoices(
@@ -1109,28 +1520,8 @@ def create_merchant_app(
             expected_ph = payload_hash_approval(body.intent_hash, ver_dict)
             expected_ah = action_hash("approve_invoice", invoice_id, expected_ph)
 
-            proof_claims = verifier.verify_auth_proof(body.auth_proof)
-            if proof_claims.get("sub") != principal.user_id:
-                raise ProblemError(
-                    403, "STEP_UP_INVALID", "Step-up subject mismatch", "auth_proof không thuộc người dùng hiện tại."
-                )
-            if proof_claims.get("action_hash") != expected_ah:
-                raise ProblemError(
-                    403, "STEP_UP_INVALID", "Step-up action_hash mismatch", "auth_proof không khớp action_hash của hành động duyệt này."
-                )
-            amr_val = proof_claims.get("amr")
-            if (
-                not isinstance(amr_val, list)
-                or not amr_val
-                or not all(isinstance(x, str) for x in amr_val)
-                or not (set(amr_val) & ALLOWED_STRONG_AMR)
-            ):
-                raise ProblemError(
-                    403, "STEP_UP_INVALID", "Missing strong auth factor", "auth_proof thiếu yếu tố xác thực mạnh hợp lệ (amr)."
-                )
-            proof_jti = proof_claims.get("jti")
-            if not proof_jti:
-                raise ProblemError(403, "STEP_UP_INVALID", "Missing jti", "auth_proof thiếu jti.")
+            proof_claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected_ah)
+            proof_jti = proof_claims["jti"]
 
             if ev.payee_account_id is None:
                 raise ProblemError(
@@ -1285,20 +1676,7 @@ def create_merchant_app(
                     (principal.tenant_id, invoice_id, post_lock_sec_now),
                 )
 
-                # Enforce single-use auth_proof jti
-                used = conn.execute(
-                    """
-                    INSERT INTO core.used_auth_proofs (jti, tenant_id, user_id, action_hash, used_at)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON CONFLICT (jti) DO NOTHING
-                    RETURNING jti
-                    """,
-                    (proof_jti, principal.tenant_id, principal.user_id, expected_ah, now),
-                ).fetchone()
-                if used is None:
-                    raise ProblemError(
-                        403, "STEP_UP_INVALID", "Replay of auth_proof", "auth_proof đã được sử dụng trước đó."
-                    )
+                _consume_step_up_proof(conn, principal, proof_jti, expected_ah, now)
 
                 # Supersede any prior active approval
                 conn.execute(
@@ -1592,7 +1970,7 @@ def create_merchant_app(
                         persist=True,
                     )
 
-                _emit_invoice_status_changed(
+                emit_invoice_status_changed(
                     conn, previous_status=inv["status"], inv=updated_inv, now=now, trace_id=trace_id,
                 )
 
@@ -1689,7 +2067,7 @@ def create_merchant_app(
                 ).fetchone()
                 response = build_invoice_summary(updated_inv, vendor_name=vendor["name"] if vendor else None)
 
-            _emit_invoice_status_changed(
+            emit_invoice_status_changed(
                 conn, previous_status=inv["status"], inv=updated_inv, now=now,
                 trace_id=_extract_trace_id(traceparent),
             )

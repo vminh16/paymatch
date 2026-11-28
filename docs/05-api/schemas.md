@@ -165,6 +165,26 @@ ApprovalMethod: single | bulk | mandate
 #                           (action snake_case: approve_invoice | approve_batch | create_escrow | sign_mandate
 #                            | create_vendor | change_vendor_phone | approve_vendor_verification
 #                            | activate_vendor_contract | lift_auto_pay_suspension | approve_bot)
+#   payload_hash (thao tác khác) = H(payload) với payload đúng các khóa dưới; client lấy action_hash qua
+#                           POST /m/step-up-previews, lúc ghi core dựng lại payload từ cùng nguồn rồi so:
+#     create_vendor               resource_id = tenant_id        {name, tax_id, phone_on_file}            (body)
+#     change_vendor_phone         resource_id = vendor_id        {phone_on_file, source_note}             (body)
+#     approve_vendor_verification resource_id = verification_id  {target_status, proposed_account: {bank_code, account_number, account_name},
+#                                                                 callback_result: VerificationResult | null, evidence_note: string | null}
+#                                                                (DB; riêng evidence_note lấy từ body, vắng → null)
+#     activate_vendor_contract    resource_id = contract_id      {vendor_id, valid_from, valid_to, items} (DB, bản draft)
+#     sign_mandate                resource_id = tenant_id        body bỏ auth_proof                        (body)
+#     lift_auto_pay_suspension    resource_id = vendor_id        {}
+#     approve_bot                 chốt khi route bot vào contracts/
+
+StepUpPreviewRequest:                 # POST /m/step-up-previews
+  action: "create_vendor" | "change_vendor_phone" | "approve_vendor_verification" | "activate_vendor_contract" | "sign_mandate" | "lift_auto_pay_suspension"   # mỗi giá trị vào enum của contracts/ cùng lúc với route của thao tác đó
+  resource_id: string
+  payload: object                     # đúng body của thao tác (bỏ auth_proof); thao tác lấy payload từ DB chỉ gửi phần body ({} hoặc {evidence_note})
+StepUpPreview:
+  action
+  resource_id
+  action_hash: string
 
 ApprovalPreview:                      # GET /m/invoices/{id}/approval-preview
   invoice_id
@@ -276,9 +296,11 @@ VendorVerification:
   target_status: verified | escrow_only
   proposed_account: {bank_code, account_number, account_name}     # chỉ hiện đủ cho owner/accountant
   origin: {kind: invoice | message | manual, ref_id: string | null}
-  callback: {called_phone_on_file: boolean, result: confirmed | not_reachable | denied_by_vendor, by_user_id, at} | null
+  callback: {called_phone_on_file: boolean, result: confirmed | not_reachable | denied_by_vendor, note: string | null, by_user_id, at} | null   # lần gọi mới nhất ghi đè
+  evidence_note: string | null                                    # bằng chứng chủ chuỗi ghi lúc :approve (bắt buộc với escrow_only)
   status: pending | approved | rejected
   decided_by | null, decided_at | null
+  decision_note: string | null                                    # ghi chú lúc :reject
 VendorContract: {contract_id, vendor_id, status: draft | active | ended, valid_from, valid_to | null, items: [ContractItem], activated_by | null}   # tool chỉ đọc hợp đồng active
 ContractItem: {item_id, sku, name, base_unit, pack_spec: string, pack_qty: Decimal, unit_price: Decimal, vat_rate}   # unit_price = giá một pack_spec, chưa VAT; giá/base_unit = unit_price / pack_qty
 PurchaseOrder: {purchase_order_id, vendor_id, store_id, lines: [{sku, quantity: Decimal, unit_price: Decimal}], total_vnd, status: open | received | closed | cancelled, created_by, created_at}   # lines theo đơn vị pack_spec, unit_price = giá hợp đồng chưa VAT; total_vnd GỒM VAT (so được với tổng hóa đơn và amount của escrow)

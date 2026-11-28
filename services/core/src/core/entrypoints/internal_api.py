@@ -527,7 +527,7 @@ def _complete_investigation_job(
             """
             SELECT proposed_account->>'account_number' AS acc_num
             FROM core.vendor_verifications
-            WHERE tenant_id = %s AND vendor_id = %s AND status = 'approved'
+            WHERE tenant_id = %s AND vendor_id = %s AND status = 'approved' AND target_status = 'verified'
             """,
             (tid, inv["vendor_id"]),
         ).fetchall()

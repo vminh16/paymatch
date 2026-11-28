@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/vendor-contract.schema.json",
+  "title": "VendorContract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_id",
+    "vendor_id",
+    "status",
+    "valid_from",
+    "valid_to",
+    "items",
+    "activated_by"
+  ],
+  "properties": {
+    "contract_id": {
+      "type": "string",
+      "pattern": "^ctr_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "vendor_id": {
+      "type": "string",
+      "pattern": "^ven_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "active",
+        "ended"
+      ]
+    },
+    "valid_from": {
+      "$ref": "./local-date.schema.json"
+    },
+    "valid_to": {
+      "anyOf": [
+        {
+          "$ref": "./local-date.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "./contract-item.schema.json"
+      }
+    },
+    "activated_by": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^usr_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

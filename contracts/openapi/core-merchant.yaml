@@ -5,11 +5,11 @@ info:
   description: |
     Hợp đồng API Merchant (`/m/*`, cổng 8001) cho lát cắt dọc demo (vertical slice v0.1.0).
 
-    **Lưu ý phạm vi (v0.1.0):** File này mới chỉ khai báo 16 endpoint thuộc lát cắt demo
+    **Lưu ý phạm vi (v0.1.0):** File này khai báo các endpoint đã triển khai thuộc lát cắt demo
     (phiên đăng nhập, danh sách/chi tiết hóa đơn, tải lên hóa đơn, kết quả điều tra, xem trước duyệt,
     duyệt/từ chối hóa đơn, mẫu yêu cầu điều chỉnh, tiến trình job & SSE, hàng chờ duyệt, thông báo, reset demo).
     Các nhóm `/m/*` còn lại trong `docs/05-api/merchant-api.md` (hỏi đáp/báo cáo, duyệt hàng loạt,
-    mandate, nhà cung cấp & xác minh đổi TK, chứng từ PO/GRN/escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
+    mandate, thao tác ghi khác trên nhà cung cấp, chứng từ PO/GRN/escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
     chưa nằm trong bản hợp đồng này.
 
     **Quy ước chung:** JSON `snake_case`, tiền VND là `integer` (`_vnd`), số thập phân dạng chuỗi (`Decimal`),
@@ -39,6 +39,8 @@ tags:
     description: Thông báo merchant
   - name: Demo
     description: Điều khiển trạng thái demo (chỉ bật khi DEMO_MODE=true)
+  - name: Vendors
+    description: Danh bạ nhà cung cấp và xác minh tài khoản
 
 paths:
   /m/healthz:
@@ -2725,6 +2727,317 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /m/vendors:
+    get:
+      operationId: listVendors
+      summary: Danh sách nhà cung cấp (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          maxLength: 64
+      - name: status
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - active
+            - inactive
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách nhà cung cấp (O A)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /m/vendors/{vendor_id}:
+    get:
+      operationId: getVendor
+      summary: Chi tiết nhà cung cấp (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: vendor_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+      responses:
+        '200':
+          description: Chi tiết nhà cung cấp (O A)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /m/vendors/{vendor_id}/account-changes:
+    post:
+      operationId: createVendorAccountChange
+      summary: Yêu cầu đổi tài khoản (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: vendor_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVendorAccountChangeRequest'
+      responses:
+        '201':
+          description: Yêu cầu đổi tài khoản (O A)
+          content:
+            application/json:
+              schema:
+                $ref: ../schemas/vendor-verification.schema.json
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: VALIDATION_FAILED (proposed_account, PERSONAL_ACCOUNT_NOT_ALLOWED)
+          content:
+            application/problem+json:
+              schema:
+                $ref: ../schemas/problem.schema.json
+  /m/vendor-verifications:
+    get:
+      operationId: listVendorVerifications
+      summary: Danh sách xác minh tài khoản (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - pending
+            - approved
+            - rejected
+      - name: vendor_id
+        in: query
+        schema:
+          type: string
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách xác minh tài khoản (O A)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VendorVerificationPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /m/vendor-verifications/{verification_id}:
+    get:
+      operationId: getVendorVerification
+      summary: Chi tiết xác minh tài khoản (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: verification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vvf_[0-9A-HJKMNP-TV-Z]{26}$
+      responses:
+        '200':
+          description: Chi tiết xác minh tài khoản (O A)
+          content:
+            application/json:
+              schema:
+                $ref: ../schemas/vendor-verification.schema.json
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /m/step-up-previews:
+    post:
+      operationId: createStepUpPreview
+      summary: Xem trước xác thực mạnh (O)
+      tags:
+      - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StepUpPreviewRequest'
+      responses:
+        '200':
+          description: Xem trước xác thực mạnh (O)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StepUpPreview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /m/vendor-verifications/{verification_id}:record-callback:
+    post:
+      operationId: recordVendorVerificationCallback
+      summary: Ghi kết quả gọi lại (O A)
+      tags:
+      - Vendors
+      parameters:
+      - name: verification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vvf_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordVendorVerificationCallbackRequest'
+      responses:
+        '200':
+          description: Ghi kết quả gọi lại (O A)
+          content:
+            application/json:
+              schema:
+                $ref: ../schemas/vendor-verification.schema.json
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/vendor-verifications/{verification_id}:reject:
+    post:
+      operationId: rejectVendorVerification
+      summary: Từ chối xác minh tài khoản (O)
+      tags:
+      - Vendors
+      parameters:
+      - name: verification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vvf_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectVendorVerificationRequest'
+      responses:
+        '200':
+          description: Từ chối xác minh tài khoản (O)
+          content:
+            application/json:
+              schema:
+                $ref: ../schemas/vendor-verification.schema.json
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/vendor-verifications/{verification_id}:approve:
+    post:
+      operationId: approveVendorVerification
+      summary: Duyệt xác minh tài khoản (O, step-up)
+      tags:
+      - Vendors
+      parameters:
+      - name: verification_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^vvf_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveVendorVerificationRequest'
+      responses:
+        '200':
+          description: Duyệt xác minh tài khoản (O, step-up)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApproveVendorVerificationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2963,6 +3276,184 @@ components:
                 detail: Không kết nối được Payment Gate để xem trước điều kiện chi; nút Duyệt tạm khóa.
 
   schemas:
+    VendorPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: ../schemas/vendor.schema.json
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    VendorDetail:
+      type: object
+      additionalProperties: false
+      required:
+      - vendor_id
+      - name
+      - tax_id
+      - phone_on_file_masked
+      - status
+      - created_at
+      - accounts
+      - contracts
+      properties:
+        vendor_id:
+          type: string
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+        name:
+          type: string
+          minLength: 1
+        tax_id:
+          type: string
+          minLength: 1
+        phone_on_file_masked:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+        created_at:
+          $ref: ../schemas/timestamp.schema.json
+        accounts:
+          type: array
+          items:
+            $ref: ../schemas/vendor-account.schema.json
+        contracts:
+          type: array
+          items:
+            $ref: ../schemas/vendor-contract.schema.json
+    VendorVerificationPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: ../schemas/vendor-verification.schema.json
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    CreateVendorAccountChangeRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - target_status
+      - proposed_account
+      - origin
+      properties:
+        target_status:
+          type: string
+          enum:
+          - verified
+          - escrow_only
+        proposed_account:
+          $ref: ../schemas/vendor-verification.schema.json#/$defs/ProposedAccount
+        origin:
+          $ref: ../schemas/vendor-verification.schema.json#/$defs/VendorVerificationOrigin
+    RecordVendorVerificationCallbackRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - result
+      properties:
+        result:
+          type: string
+          enum:
+          - confirmed
+          - not_reachable
+          - denied_by_vendor
+        note:
+          type:
+          - string
+          - 'null'
+    RejectVendorVerificationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type:
+          - string
+          - 'null'
+    VendorVerificationApprovalPayload:
+      type: object
+      additionalProperties: false
+      properties:
+        evidence_note:
+          type:
+          - string
+          - 'null'
+    ApproveVendorVerificationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - auth_proof
+      properties:
+        auth_proof:
+          type: string
+          minLength: 1
+        evidence_note:
+          type:
+          - string
+          - 'null'
+    ApproveVendorVerificationResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - verification
+      - account
+      properties:
+        verification:
+          $ref: ../schemas/vendor-verification.schema.json
+        account:
+          $ref: ../schemas/vendor-account.schema.json
+    StepUpPreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - action
+      - resource_id
+      - payload
+      properties:
+        action:
+          type: string
+          enum:
+          - approve_vendor_verification
+        resource_id:
+          type: string
+          minLength: 1
+        payload:
+          $ref: '#/components/schemas/VendorVerificationApprovalPayload'
+    StepUpPreview:
+      type: object
+      additionalProperties: false
+      required:
+      - action
+      - resource_id
+      - action_hash
+      properties:
+        action:
+          type: string
+          enum:
+          - approve_vendor_verification
+        resource_id:
+          type: string
+        action_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+
     HealthResponse:
       title: HealthResponse
       type: object

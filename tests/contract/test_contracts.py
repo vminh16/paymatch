@@ -8,10 +8,11 @@ import re
 from typing import Any
 
 import jsonschema
+import pytest
 import yaml
 from openapi_spec_validator import validate as validate_openapi
 from openapi_spec_validator.readers import read_from_filename
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -55,6 +56,15 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/notifications",
     "/m/notifications/{notification_id}:read",
     "/m/stores",
+    "/m/vendors",
+    "/m/vendors/{vendor_id}",
+    "/m/vendors/{vendor_id}/account-changes",
+    "/m/vendor-verifications",
+    "/m/vendor-verifications/{verification_id}",
+    "/m/vendor-verifications/{verification_id}:record-callback",
+    "/m/vendor-verifications/{verification_id}:approve",
+    "/m/vendor-verifications/{verification_id}:reject",
+    "/m/step-up-previews",
     "/m/demo:reset",
 }
 
@@ -819,6 +829,39 @@ def test_generated_models_import_and_roundtrip_examples():
         ),
     }
 
+    vendor = schema_samples["Vendor"][1]
+    vendor_account = schema_samples["VendorAccount"][1]
+    verification = {
+        "verification_id": "vvf_01M882P8NTCDKGE2KVFMBTS5RK",
+        "vendor_id": vendor["vendor_id"],
+        "target_status": "verified",
+        "proposed_account": {
+            "bank_code": "NVB",
+            "account_number": "12340003",
+            "account_name": vendor_account["account_name"],
+        },
+        "origin": {"kind": "manual", "ref_id": None},
+        "callback": None,
+        "evidence_note": None,
+        "status": "pending",
+        "decided_by": None,
+        "decided_at": None,
+        "decision_note": None,
+    }
+    contract = {
+        "contract_id": "ctr_01M882P8NTCDKGE2KVFMBTS5RK",
+        "vendor_id": vendor["vendor_id"],
+        "status": "draft",
+        "valid_from": "2026-11-26",
+        "valid_to": None,
+        "items": [schema_samples["ContractItem"][1]],
+        "activated_by": None,
+    }
+    schema_samples.update(
+        VendorVerification=(pc.VendorVerification, verification),
+        VendorContract=(pc.VendorContract, contract),
+    )
+
     # Ensure every schema file in contracts/schemas/ is covered by schema_samples
     all_titles = {
         json.loads(p.read_text(encoding="utf-8"))["title"]
@@ -864,6 +907,10 @@ def test_generated_models_import_and_roundtrip_examples():
         assert pc.Invoice.model_validate(inst.model_dump(mode="json")) == inst
 
     api_model_samples = [
+        (merchant.VendorPage, {"items": [vendor], "next_cursor": None}),
+        (merchant.VendorDetail, {**vendor, "accounts": [vendor_account], "contracts": [contract]}),
+        (merchant.VendorVerificationPage, {"items": [verification], "next_cursor": None}),
+        (merchant.ApproveVendorVerificationResponse, {"verification": verification, "account": vendor_account}),
         (merchant.AuthSessionResponse, auth_ex),
         (merchant.MeResponse, me_ex),
         (merchant.InvoicePage, inv_page_ex),
@@ -1344,3 +1391,15 @@ def test_negative_constraints_i8_shared_indicator_ref():
         bad_ev = json.loads(json.dumps(ev_schema["examples"][0]))
         bad_ev["data"]["indicators"][0]["value_hash"] = "0999090001"
         assert list(ev_v.iter_errors(bad_ev)), f"{ev_file} must reject raw non-hash value_hash"
+
+
+def test_vendor_step_up_preview_contract_accepts_only_implemented_action_and_body():
+    from paymatch_contracts.merchant import StepUpPreview, StepUpPreviewRequest
+
+    data = {"action": "approve_vendor_verification", "resource_id": "vvf_01M882P8NTCDKGE2KVFMBTS5RK", "payload": {}}
+    assert StepUpPreviewRequest.model_validate(data).payload.evidence_note is None
+    assert StepUpPreview.model_validate({k: data[k] for k in ("action", "resource_id")} | {"action_hash": "0" * 64})
+    with pytest.raises(ValidationError):
+        StepUpPreviewRequest.model_validate({**data, "action": "create_vendor"})
+    with pytest.raises(ValidationError):
+        StepUpPreviewRequest.model_validate({**data, "payload": {"callback_result": "confirmed"}})

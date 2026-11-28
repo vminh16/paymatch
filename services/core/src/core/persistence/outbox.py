@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
+
+from core.shared.ids import new_id
 
 _ALLOWED_OUTBOX_TABLES = frozenset({"core.outbox", "ledger.outbox"})
 
@@ -51,3 +55,35 @@ def record_receipt(conn: psycopg.Connection, *, source: str, event_id: str) -> b
         (source, event_id),
     ).fetchone()
     return row is not None
+
+
+def emit_invoice_status_changed(
+    conn: psycopg.Connection,
+    *,
+    previous_status: str,
+    inv: dict[str, Any],
+    now: datetime,
+    trace_id: str | None,
+) -> None:
+    evt_id = new_id("evt")
+    tenant_id = inv["tenant_id"]
+    data = Jsonb({
+        "invoice_id": inv["invoice_id"],
+        "from": previous_status,
+        "to": inv["status"],
+        "severity": inv["severity"],
+    })
+    conn.execute(
+        """
+        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+        VALUES (%s, 'invoice.status_changed', 1, %s, %s, %s, %s)
+        """,
+        (evt_id, now, tenant_id, trace_id, data),
+    )
+    conn.execute(
+        """
+        INSERT INTO core.sse_events (event_id, stream_type, stream_key, tenant_id, store_id, event_type, data, created_at)
+        VALUES (%s, 'tenant', %s, %s, %s, 'invoice.status_changed', %s, %s)
+        """,
+        (evt_id, tenant_id, tenant_id, inv["store_id"], data, now),
+    )
