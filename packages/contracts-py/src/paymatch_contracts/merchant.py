@@ -704,6 +704,71 @@ class GoodsReceipt(BaseModel):
     confirmed_at: Timestamp
 
 
+class GateDecision(StrEnum):
+    ALLOW = 'ALLOW'
+    REQUIRE_APPROVAL = 'REQUIRE_APPROVAL'
+    DENY = 'DENY'
+
+
+class Code(StrEnum):
+    BLOCKED_INVOICE = 'BLOCKED_INVOICE'
+    PAYEE_NOT_VERIFIED = 'PAYEE_NOT_VERIFIED'
+    ABOVE_PER_INVOICE_LIMIT = 'ABOVE_PER_INVOICE_LIMIT'
+    ABOVE_DAILY_LIMIT = 'ABOVE_DAILY_LIMIT'
+    CROSS_ALERT_UNVERIFIED = 'CROSS_ALERT_UNVERIFIED'
+    OFFICIAL_FRAUD_LIST = 'OFFICIAL_FRAUD_LIST'
+    KILL_SWITCH = 'KILL_SWITCH'
+    POLICY_UNAVAILABLE = 'POLICY_UNAVAILABLE'
+    CHANNEL_NOT_ALLOWED = 'CHANNEL_NOT_ALLOWED'
+    ALREADY_PAID = 'ALREADY_PAID'
+    OUTSIDE_TIME_WINDOW = 'OUTSIDE_TIME_WINDOW'
+    MANDATE_NOT_AUTO_PAY = 'MANDATE_NOT_AUTO_PAY'
+    VENDOR_NOT_IN_AUTO_PAY = 'VENDOR_NOT_IN_AUTO_PAY'
+    VENDOR_SUSPENDED = 'VENDOR_SUSPENDED'
+    APPROVAL_MISSING = 'APPROVAL_MISSING'
+    APPROVAL_STALE = 'APPROVAL_STALE'
+    ESCROW_MISMATCH = 'ESCROW_MISMATCH'
+    NON_POSITIVE_AMOUNT = 'NON_POSITIVE_AMOUNT'
+
+
+class Layer(StrEnum):
+    hard_rule = 'hard_rule'
+    platform_policy = 'platform_policy'
+    mandate = 'mandate'
+
+
+class GateReason(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    code: Code
+    layer: Layer
+    detail: str
+
+
+type VendorAccountId = Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type AmountVnd = MoneyVnd
+
+
+type ExpiresOn = LocalDate
+
+
+type SourceInvoiceId = Annotated[
+    str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')
+]
+
+
+class EscrowStatus(StrEnum):
+    pending = 'pending'
+    held = 'held'
+    released = 'released'
+    refunded = 'refunded'
+    failed = 'failed'
+
+
 class PurchaseOrder(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1031,6 +1096,47 @@ class PurchaseOrderDetail(BaseModel):
     invoices: list[InvoiceSummary]
 
 
+type GateReasons = list[GateReason]
+
+
+class CreateEscrowRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: PurchaseOrderId
+    vendor_account_id: VendorAccountId
+    amount_vnd: AmountVnd
+    expires_on: ExpiresOn
+    source_invoice_id: SourceInvoiceId | None = None
+    auth_proof: Annotated[str, Field(min_length=1)]
+
+
+class Escrow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    escrow_id: Annotated[str, Field(pattern='^esc_[0-9A-HJKMNP-TV-Z]{26}$')]
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
+    amount_vnd: MoneyVnd
+    status: EscrowStatus
+    source_invoice_id: Annotated[
+        str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    release_invoice_id: Annotated[
+        str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    goods_receipt_id: Annotated[
+        str | None, Field(pattern='^grn_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    expires_on: LocalDate
+    created_at: Timestamp
+    released_at: Timestamp | None
+    refunded_at: Timestamp | None
+
+
 class PurchaseOrderPage(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1097,6 +1203,27 @@ class ApproveInvoiceResponse(BaseModel):
     )
     approval: Approval
     invoice: InvoiceSummary
+
+
+class EscrowPreview(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    intent_hash: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    action_hash: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    gate_decision: GateDecision
+    gate_reasons: GateReasons
+    expires_at: Timestamp
+
+
+class EscrowPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[Escrow]
+    next_cursor: str | None
 
 
 class VendorDetail(BaseModel):

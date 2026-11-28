@@ -100,6 +100,21 @@ def build_invoice_summary(
     }
 
 
+def _invoice_escrow(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[str, Any] | None:
+    """Escrow this invoice led to (source) or is delivered against (same PO); status mirrors Gate."""
+    row = conn.execute(
+        """
+        SELECT l.escrow_id, l.status
+        FROM core.escrow_links l
+        JOIN core.approvals a ON a.approval_id = l.approval_id
+        WHERE l.tenant_id = %s AND (a.source_invoice_id = %s OR l.purchase_order_id = %s)
+        ORDER BY l.created_at DESC LIMIT 1
+        """,
+        (inv_row["tenant_id"], inv_row["invoice_id"], inv_row.get("purchase_order_id")),
+    ).fetchone()
+    return {"escrow_id": row["escrow_id"], "status": row["status"]} if row else None
+
+
 def build_full_invoice(
     conn: psycopg.Connection,
     inv_row: dict[str, Any],
@@ -306,7 +321,8 @@ def build_full_invoice(
             else None
         ),
         "payment": payment,
-        "escrow": None,
+        "purchase_order_id": inv_row.get("purchase_order_id"),
+        "escrow": _invoice_escrow(conn, inv_row),
         "allowed_actions": compute_allowed_actions(
             status=inv_row["status"],
             role=role,

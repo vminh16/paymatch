@@ -145,7 +145,7 @@ Phiếu nhập ghi số lượng thực nhận dương theo `pack_spec` cho SKU 
 | GET | `/m/escrows` | O A | lọc `status`, `vendor_id` |
 | GET | `/m/escrows/{escrow_id}` | O A | `Escrow` |
 
-Giải ngân: khi NCC gửi hóa đơn giao hàng cho PO, hóa đơn đó được điều tra bình thường và chủ chuỗi **duyệt nó** (`:approve`, kênh `escrow`). Khi có cả approval đó và phiếu nhập, core-worker gọi `POST /gate/escrows/{id}:release {approval_id, goods_receipt_id}`; hóa đơn giải ngân → `paid`. Nếu hóa đơn 🔴 ban đầu chính là hóa đơn giao hàng thì nó là hóa đơn giải ngân (sau khi gỡ nguyên nhân bằng escrow, F7); nếu khác, hóa đơn ban đầu → `rejected`. Hoàn cọc: core-worker khi quá `expires_on` hoặc PO bị hủy; hóa đơn ban đầu → `rejected`.
+Giải ngân: khi NCC gửi hóa đơn giao hàng cho PO, hóa đơn đó được điều tra bình thường và chủ chuỗi **duyệt nó** (`:approve`, kênh `escrow`). Khi có cả approval đó và phiếu nhập, core-worker gọi `POST /gate/escrows/{id}:release {approval_id, goods_receipt_id}`; hóa đơn giải ngân → `paid`. Nếu hóa đơn 🔴 ban đầu chính là hóa đơn giao hàng thì nó là hóa đơn giải ngân (sau khi gỡ nguyên nhân bằng escrow, F7); nếu khác, hóa đơn ban đầu → `rejected`. Hoàn cọc: core-worker khi quá `expires_on` hoặc PO bị hủy; hóa đơn ban đầu → `rejected`. Core-worker nhận biết bằng cách quét cọc `held` có PO `cancelled` hoặc `expires_on` đã qua mỗi vòng. `GET /m/escrows` đọc danh sách từ chỉ mục của core rồi lấy từng `Escrow` từ Gate; `GET /m/invoices/{id}` trả `escrow` của cọc mà hóa đơn dẫn tới hoặc cùng PO. `escrow-preview` kiểm số tiền và TK như `POST /m/escrows` (`400 VALIDATION_FAILED`) và tính `action_hash` với `action = create_escrow`, `resource_id = purchase_order_id`, `payload_hash` như duyệt hóa đơn không có `verification`.
 
 ## 9. Bot và skill (F5)
 

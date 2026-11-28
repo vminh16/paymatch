@@ -1569,3 +1569,225 @@ def test_status_changed_only_ignores_gate_invalid_state(problem_code, fixed_cloc
         with pytest.raises(UpstreamToolError):
             _handle_invoice_status_changed(None, event=event, gate_client=gate, now=fixed_clock.now())
         assert gate.cancelled == []
+
+
+class EscrowGate:
+    def __init__(self) -> None:
+        self.released: list[tuple[str, str, str]] = []
+        self.refunded: list[tuple[str, str]] = []
+
+    def release_escrow(self, *, escrow_id: str, approval_id: str, goods_receipt_id: str) -> dict[str, Any]:
+        self.released.append((escrow_id, approval_id, goods_receipt_id))
+        return {"escrow_id": escrow_id, "status": "released"}
+
+    def refund_escrow(self, *, escrow_id: str, reason: str) -> dict[str, Any]:
+        self.refunded.append((escrow_id, reason))
+        return {"escrow_id": escrow_id, "status": "refunded"}
+
+
+def _escrow_world(db: Database, clock: FixedClock, *, link_status: str = "held", expires_in_days: int = 30) -> dict[str, str]:
+    """PO + held escrow whose creation approval came from a blocked source invoice; plus a delivery invoice."""
+    ids = {k: new_id(p) for k, p in (
+        ("po", "po"), ("esc", "esc"), ("create_apv", "apv"), ("release_apv", "apv"), ("grn", "grn"),
+        ("source", "inv"), ("delivery", "inv"),
+    )}
+    with db.connect() as conn:
+        va = conn.execute(
+            "SELECT vendor_account_id, vendor_id FROM core.vendor_accounts WHERE tenant_id = %s AND status = 'verified' LIMIT 1",
+            (TENANT_A,),
+        ).fetchone()
+        store_id = conn.execute("SELECT store_id FROM core.stores WHERE tenant_id = %s LIMIT 1", (TENANT_A,)).fetchone()["store_id"]
+        ids.update(vendor_id=va["vendor_id"], account=va["vendor_account_id"], store=store_id)
+        conn.execute(
+            "INSERT INTO core.purchase_orders (purchase_order_id, tenant_id, vendor_id, store_id, lines, total_vnd, status, created_by, created_at) "
+            "VALUES (%s, %s, %s, %s, '[]', 10000, 'open', 'usr_x', %s)",
+            (ids["po"], TENANT_A, va["vendor_id"], store_id, clock.now()),
+        )
+        for key, status in (("source", "escrow_held"), ("delivery", "pending_approval")):
+            doc = new_id("doc")
+            conn.execute(
+                "INSERT INTO core.invoice_documents (document_id, tenant_id, format, sha256, raw_bytes, received_at) VALUES (%s, %s, 'xml', %s, %s, now())",
+                (doc, TENANT_A, doc, b"<t/>"),
+            )
+            conn.execute(
+                "INSERT INTO core.invoices (invoice_id, tenant_id, document_id, vendor_id, store_id, invoice_type, source, status, severity, reason_codes, untrusted, total_vnd, purchase_order_id) "
+                "VALUES (%s, %s, %s, %s, %s, 'goods', 'upload', %s, 'red', '{}', '{}', 10000, %s)",
+                (ids[key], TENANT_A, doc, va["vendor_id"], store_id, status, ids["po"]),
+            )
+        for key, invoice in (("create_apv", None), ("release_apv", ids["delivery"])):
+            conn.execute(
+                "INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, purchase_order_id, source_invoice_id, status, amount_vnd, payee_account_id, channel, intent_hash, approver_user_id, method, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, 'active', 10000, %s, 'escrow', %s, 'usr_x', 'single', %s)",
+                (ids[key], TENANT_A, invoice, None if invoice else ids["po"], None if invoice else ids["source"],
+                 va["vendor_account_id"], "a" * 64, clock.now()),
+            )
+        conn.execute(
+            "INSERT INTO core.escrow_links (escrow_id, tenant_id, purchase_order_id, vendor_id, approval_id, status, expires_on, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (ids["esc"], TENANT_A, ids["po"], va["vendor_id"], ids["create_apv"], link_status,
+             clock.today() + timedelta(days=expires_in_days), clock.now()),
+        )
+    return ids
+
+
+def _add_receipt(db: Database, clock: FixedClock, ids: dict[str, str]) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO core.goods_receipts (goods_receipt_id, tenant_id, purchase_order_id, store_id, lines, confirmed_by, confirmed_at) "
+            "VALUES (%s, %s, %s, %s, '[]', 'usr_x', %s)",
+            (ids["grn"], TENANT_A, ids["po"], ids["store"], clock.now()),
+        )
+
+
+def _core_event(db: Database, clock: FixedClock, event_type: str, data: dict[str, Any]) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, data) VALUES (%s, %s, 1, %s, %s, %s)",
+            (new_id("evt"), event_type, clock.now(), TENANT_A, Jsonb(data)),
+        )
+
+
+def _ledger_event(db: Database, clock: FixedClock, event_type: str, data: dict[str, Any]) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "INSERT INTO ledger.outbox (event_id, type, occurred_at, tenant_id, data) VALUES (%s, %s, %s, %s, %s)",
+            (new_id("evt"), event_type, clock.now(), TENANT_A, Jsonb(data)),
+        )
+
+
+def _status(db: Database, table: str, key: str, value: str) -> str:
+    with db.connect() as conn:
+        return conn.execute(f"SELECT status FROM core.{table} WHERE {key} = %s", (value,)).fetchone()["status"]
+
+
+@pytest.mark.db
+def test_escrow_held_released_refunded_events_move_invoices_and_approvals(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    _ensure_ledger_outbox(seeded_db)
+    gate = EscrowGate()
+    ids = _escrow_world(seeded_db, fixed_clock, link_status="pending")
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'blocked' WHERE invoice_id = %s", (ids["source"],))
+    _ledger_event(seeded_db, fixed_clock, "escrow.held", {
+        "escrow_id": ids["esc"], "purchase_order_id": ids["po"], "source_invoice_id": ids["source"],
+    })
+    with worker_db.connect() as conn:
+        process_ledger_outbox_once(conn, gate_client=gate, clock=fixed_clock)
+    assert _status(seeded_db, "invoices", "invoice_id", ids["source"]) == "escrow_held"
+    assert _status(seeded_db, "escrow_links", "escrow_id", ids["esc"]) == "held"
+
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'approved' WHERE invoice_id = %s", (ids["delivery"],))
+    _ledger_event(seeded_db, fixed_clock, "escrow.released", {
+        "escrow_id": ids["esc"], "release_invoice_id": ids["delivery"], "source_invoice_id": ids["source"],
+    })
+    with worker_db.connect() as conn:
+        process_ledger_outbox_once(conn, gate_client=gate, clock=fixed_clock)
+    assert _status(seeded_db, "invoices", "invoice_id", ids["delivery"]) == "paid"
+    assert _status(seeded_db, "invoices", "invoice_id", ids["source"]) == "rejected"
+    assert _status(seeded_db, "approvals", "approval_id", ids["release_apv"]) == "consumed"
+    assert _status(seeded_db, "escrow_links", "escrow_id", ids["esc"]) == "released"
+
+
+@pytest.mark.db
+def test_escrow_released_for_the_source_invoice_itself_pays_it(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    _ensure_ledger_outbox(seeded_db)
+    ids = _escrow_world(seeded_db, fixed_clock)
+    _ledger_event(seeded_db, fixed_clock, "escrow.released", {
+        "escrow_id": ids["esc"], "release_invoice_id": ids["source"], "source_invoice_id": ids["source"],
+    })
+    with worker_db.connect() as conn:
+        process_ledger_outbox_once(conn, gate_client=EscrowGate(), clock=fixed_clock)
+    assert _status(seeded_db, "invoices", "invoice_id", ids["source"]) == "paid"
+    assert _status(seeded_db, "invoices", "invoice_id", ids["delivery"]) == "pending_approval"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("event_type", ["escrow.refunded", "escrow.failed"])
+def test_escrow_refunded_or_failed_supersedes_creation_approval(
+    event_type: str, seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    _ensure_ledger_outbox(seeded_db)
+    ids = _escrow_world(seeded_db, fixed_clock)
+    data = {"escrow_id": ids["esc"], "source_invoice_id": ids["source"]}
+    _ledger_event(seeded_db, fixed_clock, event_type, data | ({"reason": "EXPIRED"} if event_type == "escrow.refunded" else {"failure_code": "X"}))
+    with worker_db.connect() as conn:
+        process_ledger_outbox_once(conn, gate_client=EscrowGate(), clock=fixed_clock)
+    assert _status(seeded_db, "approvals", "approval_id", ids["create_apv"]) == "superseded"
+    assert _status(seeded_db, "invoices", "invoice_id", ids["source"]) == ("rejected" if event_type == "escrow.refunded" else "escrow_held")
+    assert _status(seeded_db, "escrow_links", "escrow_id", ids["esc"]) == event_type.split(".")[1]
+
+
+@pytest.mark.db
+def test_escrow_release_triggers_from_receipt_and_from_approval_once(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    _ensure_ledger_outbox(seeded_db)
+    gate = EscrowGate()
+    ids = _escrow_world(seeded_db, fixed_clock)
+    expected = (ids["esc"], ids["release_apv"], ids["grn"])
+
+    # approval exists, receipt arrives later
+    _add_receipt(seeded_db, fixed_clock, ids)
+    _core_event(seeded_db, fixed_clock, "goods_receipt.confirmed", {"goods_receipt_id": ids["grn"], "purchase_order_id": ids["po"]})
+    with worker_db.connect() as conn:
+        process_core_outbox_once(conn, gate, clock=fixed_clock)
+        process_core_outbox_once(conn, gate, clock=fixed_clock)
+    assert gate.released == [expected]
+
+    # Gate reports the release; later triggers do not release again
+    _ledger_event(seeded_db, fixed_clock, "escrow.released", {
+        "escrow_id": ids["esc"], "release_invoice_id": ids["delivery"], "source_invoice_id": ids["source"],
+    })
+    _core_event(seeded_db, fixed_clock, "approval.created", {
+        "approval_id": ids["release_apv"], "invoice_id": ids["delivery"], "purchase_order_id": None, "method": "single", "reason": None,
+    })
+    with worker_db.connect() as conn:
+        process_ledger_outbox_once(conn, gate_client=gate, clock=fixed_clock)
+        process_core_outbox_once(conn, gate, clock=fixed_clock)
+    assert gate.released == [expected]
+
+
+@pytest.mark.db
+def test_escrow_release_triggers_when_approval_follows_receipt(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    gate = EscrowGate()
+    ids = _escrow_world(seeded_db, fixed_clock)
+    _add_receipt(seeded_db, fixed_clock, ids)
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.approvals SET status = 'superseded' WHERE approval_id = %s", (ids["release_apv"],))
+    _core_event(seeded_db, fixed_clock, "goods_receipt.confirmed", {"goods_receipt_id": ids["grn"], "purchase_order_id": ids["po"]})
+    with worker_db.connect() as conn:
+        process_core_outbox_once(conn, gate, clock=fixed_clock)
+    assert gate.released == []  # no active escrow-channel approval yet
+
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.approvals SET status = 'active' WHERE approval_id = %s", (ids["release_apv"],))
+    _core_event(seeded_db, fixed_clock, "approval.created", {
+        "approval_id": ids["release_apv"], "invoice_id": ids["delivery"], "purchase_order_id": None, "method": "single", "reason": None,
+    })
+    with worker_db.connect() as conn:
+        process_core_outbox_once(conn, gate, clock=fixed_clock)
+    assert gate.released == [(ids["esc"], ids["release_apv"], ids["grn"])]
+
+
+@pytest.mark.db
+def test_held_escrows_are_refunded_on_po_cancel_and_expiry_only(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock,
+) -> None:
+    from core.entrypoints.worker_escrow import refund_due_escrows_once
+
+    gate = EscrowGate()
+    cancelled = _escrow_world(seeded_db, fixed_clock)
+    expired = _escrow_world(seeded_db, fixed_clock, expires_in_days=-1)
+    _escrow_world(seeded_db, fixed_clock)  # healthy
+    _escrow_world(seeded_db, fixed_clock, link_status="released", expires_in_days=-1)  # already settled
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.purchase_orders SET status = 'cancelled' WHERE purchase_order_id = %s", (cancelled["po"],))
+    with worker_db.connect() as conn:
+        assert refund_due_escrows_once(conn, gate, clock=fixed_clock) == 2
+    assert sorted(gate.refunded) == sorted([(cancelled["esc"], "ORDER_CANCELLED"), (expired["esc"], "EXPIRED")])

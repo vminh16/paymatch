@@ -9,6 +9,7 @@
     "invoice_id",
     "store_id",
     "vendor_id",
+    "purchase_order_id",
     "vendor_name",
     "seller_tax_id",
     "symbol",
@@ -63,6 +64,13 @@
         "null"
       ],
       "pattern": "^ven_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "purchase_order_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^po_[0-9A-HJKMNP-TV-Z]{26}$"
     },
     "vendor_name": {
       "type": [

@@ -184,6 +184,9 @@ class Invoice(BaseModel):
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
     store_id: Annotated[str | None, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    purchase_order_id: Annotated[
+        str | None, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
     vendor_name: str | None
     seller_tax_id: str
     symbol: str

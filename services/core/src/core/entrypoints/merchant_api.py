@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 import psycopg
 import uvicorn
-from fastapi import Depends, FastAPI, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, Path, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.rows import dict_row
@@ -1122,10 +1122,221 @@ def create_merchant_app(
                 """,
                 (new_id("aud"), tenant_id, principal.user_id, purchase_order_id, Jsonb(body.model_dump()), now),
             )
-            # shortcut: T8b wires held escrow refunds through core-worker after PO cancellation.
+            # A held escrow on this PO is refunded by core-worker (ORDER_CANCELLED) on its next tick.
             result = _document_data({**po, "status": "cancelled"}, "created_at")
             _store_idempotency(conn, **idem, status_code=200, response_body=result, now=now)
         return JSONResponse(content=result)
+
+    # ---- Escrow (merchant-api.md §8) ----
+
+    def escrow_inputs(
+        conn: psycopg.Connection, tenant_id: str, purchase_order_id: str, vendor_account_id: str, amount_vnd: int,
+    ) -> dict[str, Any]:
+        po = purchase_order_row(conn, tenant_id, purchase_order_id)
+        account = conn.execute(
+            "SELECT status FROM core.vendor_accounts WHERE tenant_id = %s AND vendor_account_id = %s AND vendor_id = %s",
+            (tenant_id, vendor_account_id, po["vendor_id"]),
+        ).fetchone()
+        problems = []
+        if not 0 < amount_vnd <= int(po["total_vnd"]):
+            problems.append(("amount_vnd", "out_of_range"))
+        if account is None or account["status"] not in {"verified", "escrow_only"}:
+            problems.append(("vendor_account_id", "not_allowed"))
+        if problems:
+            raise ProblemError(
+                400, "VALIDATION_FAILED", "Invalid escrow request",
+                "Số tiền cọc phải dương và không vượt tổng PO; tài khoản phải thuộc NCC của PO và ở trạng thái verified hoặc escrow_only.",
+                errors=[{"field": field, "code": code} for field, code in problems],
+            )
+        return po
+
+    def evaluate_escrow_for_preview(
+        tenant_id: str, purchase_order_id: str, vendor_account_id: str, amount_vnd: int,
+    ) -> tuple[Any, str]:
+        try:
+            ev = gate_adapter.evaluate_escrow(
+                purchase_order_id=purchase_order_id, vendor_account_id=vendor_account_id,
+                amount_vnd=amount_vnd, tenant_id=tenant_id,
+            )
+        except UpstreamToolError as exc:
+            raise ProblemError(
+                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable",
+                f"Không kết nối được Payment Gate: {exc.detail}",
+            ) from exc
+        return ev, action_hash("create_escrow", purchase_order_id, payload_hash_approval(ev.intent_hash, None))
+
+    @app.get(
+        "/m/purchase-orders/{purchase_order_id}/escrow-preview", response_model=merchant_models.EscrowPreview,
+    )
+    def get_escrow_preview(
+        purchase_order_id: merchant_models.PurchaseOrderId,
+        vendor_account_id: str = Query(pattern=r"^vac_[0-9A-HJKMNP-TV-Z]{26}$"),
+        amount_vnd: int = Query(),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            escrow_inputs(conn, principal.tenant_id, purchase_order_id, vendor_account_id, amount_vnd)
+        ev, ah = evaluate_escrow_for_preview(principal.tenant_id, purchase_order_id, vendor_account_id, amount_vnd)
+        expires_at = sec_clk.now() + timedelta(seconds=cfg.approval_preview_ttl_seconds)
+        return {
+            "intent_hash": ev.intent_hash, "action_hash": ah, "gate_decision": ev.decision,
+            "gate_reasons": ev.reasons, "expires_at": fmt_ts(expires_at),
+        }
+
+    def insert_escrow_approval(
+        conn: psycopg.Connection, principal: SessionPrincipal, body: merchant_models.CreateEscrowRequest,
+        ev: Any, proof_jti: str, now: datetime, trace_id: str | None,
+    ) -> str:
+        if body.source_invoice_id and conn.execute(
+            "SELECT 1 FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s AND status = 'blocked'",
+            (principal.tenant_id, body.source_invoice_id),
+        ).fetchone() is None:
+            raise ProblemError(
+                409, "INVALID_STATE", "Source invoice not blocked", "Hóa đơn dẫn tới cọc phải đang ở trạng thái blocked.",
+            )
+        mandate = _require_payment_mandate(conn, tenant_id=principal.tenant_id, status="blocked")
+        approval_id = new_id("apv")
+        conn.execute(
+            """
+            INSERT INTO core.approvals (
+                approval_id, tenant_id, purchase_order_id, source_invoice_id, status, amount_vnd, payee_account_id,
+                channel, intent_hash, approver_user_id, method, mandate_version, auth_proof_jti, created_at
+            )
+            VALUES (%s, %s, %s, %s, 'active', %s, %s, 'escrow', %s, %s, 'single', %s, %s, %s)
+            """,
+            (
+                approval_id, principal.tenant_id, body.purchase_order_id, body.source_invoice_id, body.amount_vnd,
+                body.vendor_account_id, ev.intent_hash, principal.user_id, mandate["version"], proof_jti, now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+            VALUES (%s, 'approval.created', 1, %s, %s, %s, %s)
+            """,
+            (
+                new_id("evt"), now, principal.tenant_id, trace_id,
+                Jsonb({
+                    "approval_id": approval_id, "invoice_id": None, "purchase_order_id": body.purchase_order_id,
+                    "method": "single", "reason": None,
+                }),
+            ),
+        )
+        return approval_id
+
+    @app.post("/m/escrows", status_code=201, response_model=merchant_models.Escrow)
+    def create_escrow(
+        body: merchant_models.CreateEscrowRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        now = clk.now()
+        # Gate reads the approval from the DB, so it must be committed before Gate is called.
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            po = escrow_inputs(conn, tenant_id, body.purchase_order_id, body.vendor_account_id, body.amount_vnd)
+            ev, expected_ah = evaluate_escrow_for_preview(
+                tenant_id, body.purchase_order_id, body.vendor_account_id, body.amount_vnd,
+            )
+            if ev.decision == "DENY":
+                raise ProblemError(
+                    422, "GATE_DENIED", "Payment Gate denied escrow", "Payment Gate từ chối tạo cọc này.",
+                    gate_reasons=ev.reasons,
+                )
+            claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected_ah)
+            _consume_step_up_proof(conn, principal, claims["jti"], expected_ah, now)
+            approval_id = insert_escrow_approval(
+                conn, principal, body, ev, claims["jti"], now, _extract_trace_id(traceparent),
+            )
+
+        try:
+            escrow = gate_adapter.create_escrow(
+                approval_id=approval_id, expires_on=body.expires_on.isoformat(), tenant_id=tenant_id,
+            )
+        except UpstreamToolError as exc:
+            # shortcut: an ambiguous Gate timeout can leave an escrow without a link; add reconciliation by approval_id.
+            raise ProblemError(
+                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được Payment Gate: {exc.detail}",
+            ) from exc
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            if "escrow_id" not in escrow:
+                conn.execute(
+                    "UPDATE core.approvals SET status = 'superseded', superseded_at = %s WHERE approval_id = %s",
+                    (now, approval_id),
+                )
+                conn.commit()
+                raise ProblemError(
+                    422, "GATE_DENIED", "Payment Gate denied escrow", "Payment Gate từ chối tạo cọc này.",
+                    gate_reasons=escrow.get("gate_reasons", []),
+                )
+            conn.execute(
+                """
+                INSERT INTO core.escrow_links (
+                    escrow_id, tenant_id, purchase_order_id, vendor_id, approval_id, status, expires_on, created_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (escrow_id) DO NOTHING
+                """,
+                (
+                    escrow["escrow_id"], tenant_id, body.purchase_order_id, po["vendor_id"], approval_id,
+                    escrow["status"], body.expires_on, now,
+                ),
+            )
+            _store_idempotency(conn, **idem, status_code=201, response_body=escrow, now=now)
+        return JSONResponse(status_code=201, content=escrow)
+
+    def gate_escrow(escrow_id: str) -> dict[str, Any] | None:
+        try:
+            return gate_adapter.get_escrow(escrow_id=escrow_id)
+        except UpstreamToolError as exc:
+            raise ProblemError(
+                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được Payment Gate: {exc.detail}",
+            ) from exc
+
+    @app.get("/m/escrows", response_model=merchant_models.EscrowPage)
+    def list_escrows(
+        status: Literal["pending", "held", "released", "refunded", "failed"] | None = Query(default=None),
+        vendor_id: merchant_models.VendorId | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        offset = int(cursor) if cursor and cursor.isdigit() else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            links = conn.execute(
+                """
+                SELECT escrow_id FROM core.escrow_links
+                WHERE tenant_id = %s AND (%s::text IS NULL OR status = %s) AND (%s::text IS NULL OR vendor_id = %s)
+                ORDER BY created_at DESC, escrow_id DESC LIMIT %s OFFSET %s
+                """,
+                (principal.tenant_id, status, status, vendor_id, vendor_id, limit + 1, offset),
+            ).fetchall()
+        # shortcut: one Gate read per escrow; fine at demo volume, mirror Gate's fields into core if lists grow.
+        items = [gate_escrow(row["escrow_id"]) for row in links[:limit]]
+        return {
+            "items": [item for item in items if item is not None],
+            "next_cursor": str(offset + limit) if len(links) > limit else None,
+        }
+
+    @app.get("/m/escrows/{escrow_id}", response_model=merchant_models.Escrow)
+    def get_escrow(
+        escrow_id: str = Path(pattern=r"^esc_[0-9A-HJKMNP-TV-Z]{26}$"),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            link = conn.execute(
+                "SELECT 1 FROM core.escrow_links WHERE tenant_id = %s AND escrow_id = %s",
+                (principal.tenant_id, escrow_id),
+            ).fetchone()
+        escrow = gate_escrow(escrow_id) if link else None
+        if escrow is None:
+            raise ProblemError(404, "NOT_FOUND", "Escrow not found", "Không tìm thấy khoản cọc.")
+        return escrow
 
     @app.get("/m/goods-receipts", response_model=merchant_models.GoodsReceiptPage)
     def list_goods_receipts(

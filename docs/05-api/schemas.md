@@ -75,6 +75,7 @@ Invoice: InvoiceSummary +
   approval: ApprovalSummary | null
   payment: {payment_intent_id, status: PaymentIntentStatus, channel, settled_at | null} | null
   escrow: {escrow_id, status: EscrowStatus} | null
+  purchase_order_id: string | null    # PO mà hóa đơn gắn vào (cọc, đối chiếu phiếu nhập); null khi không có
   allowed_actions: [approve | reject | schedule | pay_now | cancel_payment | reinvestigate | enter_manual_fields | create_escrow | open_account_change]   # do core tính theo trạng thái + vai
   etag: string
 

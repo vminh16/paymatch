@@ -20,7 +20,7 @@ from core.entrypoints.merchant_api import create_merchant_app
 from core.persistence.db import Database, dsn_for_role
 from core.shared.clock import FixedClock
 from core.shared.config import CoreSettings
-from core.shared.hashing import action_hash, intent_hash_invoice, payload_hash_approval
+from core.shared.hashing import action_hash, intent_hash_escrow, intent_hash_invoice, payload_hash_approval
 from core.shared.ids import new_id
 from core.shared.jwt_tokens import Ed25519KeyManager, StaticJwksVerifier
 from core.tools.ports import GateEvaluation, UpstreamToolError
@@ -132,6 +132,7 @@ class StubGate:
         self.verification_required = verification_required
         self.unavailable = unavailable
         self.cancelled: list[tuple[str, str]] = []
+        self.escrows: dict[str, dict[str, Any]] = {}
 
     def evaluate_invoice(self, *, invoice_id: str, tenant_id: str) -> GateEvaluation:
         if self.unavailable:
@@ -204,6 +205,35 @@ class StubGate:
 
     def list_intents(self, *, tenant_id: str, invoice_id: str | None = None, status: str | None = None):
         return []
+
+    def evaluate_escrow(self, *, purchase_order_id: str, vendor_account_id: str, amount_vnd: int, tenant_id: str):
+        return GateEvaluation(
+            decision=self.decision,
+            allowed_methods=["single"],
+            verification_required=False,
+            intent_hash=intent_hash_escrow(purchase_order_id, vendor_account_id, amount_vnd),
+            payee_account_id=vendor_account_id,
+            amount_vnd=amount_vnd,
+            channel="escrow",
+            reasons=[],
+            evaluated_at="2026-11-26T09:00:00+07:00",
+        )
+
+    def create_escrow(self, *, approval_id: str, expires_on: str, tenant_id: str):
+        with self._db.connect() as conn:  # Gate reads the committed approval
+            apv = conn.execute("SELECT * FROM core.approvals WHERE approval_id = %s", (approval_id,)).fetchone()
+        assert apv["status"] == "active" and apv["channel"] == "escrow"
+        escrow = {
+            "escrow_id": new_id("esc"), "purchase_order_id": apv["purchase_order_id"],
+            "vendor_account_id": apv["payee_account_id"], "amount_vnd": apv["amount_vnd"], "status": "held",
+            "source_invoice_id": apv["source_invoice_id"], "release_invoice_id": None, "goods_receipt_id": None,
+            "expires_on": expires_on, "created_at": "2026-11-26T09:00:00+07:00", "released_at": None, "refunded_at": None,
+        }
+        self.escrows[escrow["escrow_id"]] = escrow
+        return escrow
+
+    def get_escrow(self, *, escrow_id: str):
+        return self.escrows.get(escrow_id)
 
 
 class StubSim:
@@ -2165,3 +2195,116 @@ def test_purchase_order_cancel_is_owner_or_accountant_and_requires_open_order(ve
             (po_id,),
         ).fetchall()
     assert audit == [{"actor_id": ACCOUNTANT_A, "data": reason}]
+
+
+@pytest.fixture
+def escrow_case(vendor_actions, purchase_orders, seeded_db, fixed_clock):
+    client, headers, vendor_id, identity = vendor_actions
+    body, _ = purchase_orders
+    po = _vendor_post(vendor_actions, "/m/purchase-orders", body).json()
+    good, retired, _ = _add_vendor_accounts(seeded_db, vendor_id, fixed_clock.now())
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.vendor_accounts SET status = 'retired' WHERE vendor_account_id = %s", (retired,))
+        foreign = conn.execute(
+            "SELECT vendor_account_id FROM core.vendor_accounts WHERE tenant_id = %s AND vendor_id <> %s AND status = 'verified' LIMIT 1",
+            (TENANT_A, vendor_id),
+        ).fetchone()["vendor_account_id"]
+        source = _insert_vendor_test_invoice(conn, vendor_id, "UNKNOWN_VENDOR")
+    return {"po": po, "good": good, "retired": retired, "foreign": foreign, "source": source}
+
+
+def _escrow_preview(actions, po_id, account, amount):
+    client, headers, _, _ = actions
+    return client.get(
+        f"/m/purchase-orders/{po_id}/escrow-preview",
+        params={"vendor_account_id": account, "amount_vnd": amount}, headers=headers["owner"],
+    )
+
+
+def _create_escrow(actions, case, *, account=None, amount=None, proof_for_amount=None, source=True, jti=None, role="owner"):
+    account = account or case["good"]
+    amount = amount or case["po"]["total_vnd"]
+    po_id = case["po"]["purchase_order_id"]
+    preview = _escrow_preview(actions, po_id, account, proof_for_amount or amount)
+    action_hash_ = preview.json()["action_hash"] if preview.status_code == 200 else "0" * 64  # invalid input has no preview
+    body = {
+        "purchase_order_id": po_id, "vendor_account_id": account, "amount_vnd": amount, "expires_on": "2026-12-31",
+        "source_invoice_id": case["source"] if source else None,
+        "auth_proof": actions[3].issue_auth_proof(OWNER_A, action_hash_, jti=jti),
+    }
+    return _vendor_post(actions, "/m/escrows", body, role=role)
+
+
+def _count_escrow_approvals(db):
+    with db.connect() as conn:
+        return conn.execute("SELECT count(*) AS n FROM core.approvals WHERE channel = 'escrow'").fetchone()["n"]
+
+
+@pytest.mark.db
+def test_escrow_preview_create_read_and_invoice_summary(vendor_actions, escrow_case, seeded_db):
+    from paymatch_contracts.merchant import Escrow, EscrowPage, EscrowPreview
+
+    client, headers, vendor_id, _ = vendor_actions
+    po_id = escrow_case["po"]["purchase_order_id"]
+    preview = _escrow_preview(vendor_actions, po_id, escrow_case["good"], escrow_case["po"]["total_vnd"])
+    assert EscrowPreview.model_validate(preview.json()).gate_decision == "REQUIRE_APPROVAL"
+
+    created = _create_escrow(vendor_actions, escrow_case)
+    assert created.status_code == 201, created.text
+    escrow = Escrow.model_validate(created.json())
+    assert (escrow.status, escrow.amount_vnd, escrow.source_invoice_id) == ("held", 6751, escrow_case["source"])
+    with seeded_db.connect() as conn:
+        apv = conn.execute("SELECT * FROM core.approvals WHERE channel = 'escrow'").fetchone()
+        link = conn.execute("SELECT * FROM core.escrow_links WHERE escrow_id = %s", (escrow.escrow_id,)).fetchone()
+        outbox = conn.execute("SELECT data FROM core.outbox WHERE type = 'approval.created'").fetchall()
+    assert (apv["method"], apv["status"], apv["purchase_order_id"], apv["amount_vnd"], apv["payee_account_id"]) == (
+        "single", "active", po_id, 6751, escrow_case["good"],
+    )
+    assert link["approval_id"] == apv["approval_id"] and link["vendor_id"] == vendor_id
+    assert {"approval_id": apv["approval_id"], "invoice_id": None, "purchase_order_id": po_id, "method": "single", "reason": None} in [
+        row["data"] for row in outbox
+    ]
+
+    assert Escrow.model_validate(client.get(f"/m/escrows/{escrow.escrow_id}", headers=headers["accountant"]).json()) == escrow
+    page = client.get("/m/escrows", params={"status": "held", "vendor_id": vendor_id}, headers=headers["accountant"])
+    assert EscrowPage.model_validate(page.json()).items == [escrow]
+    assert client.get("/m/escrows", params={"status": "refunded"}, headers=headers["owner"]).json()["items"] == []
+    assert client.get(f"/m/escrows/{escrow.escrow_id}", headers=headers["store_manager"]).status_code == 403
+
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET purchase_order_id = %s WHERE invoice_id = %s", (po_id, escrow_case["source"]))
+    detail = client.get(f"/m/invoices/{escrow_case['source']}", headers=headers["owner"])
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["escrow"] == {"escrow_id": escrow.escrow_id, "status": "held"}
+    assert detail.json()["purchase_order_id"] == po_id
+
+
+@pytest.mark.db
+def test_escrow_create_rejects_bad_amount_account_proof_and_role(vendor_actions, escrow_case, seeded_db):
+    total = escrow_case["po"]["total_vnd"]
+    for kwargs in (
+        {"amount": total + 1},
+        {"account": escrow_case["foreign"]},
+        {"account": escrow_case["retired"]},
+    ):
+        response = _create_escrow(vendor_actions, escrow_case, **kwargs)
+        assert response.status_code == 400, (kwargs, response.text)
+        assert response.json()["code"] == "VALIDATION_FAILED"
+    wrong_proof = _create_escrow(vendor_actions, escrow_case, amount=total - 1, proof_for_amount=total)
+    assert (wrong_proof.status_code, wrong_proof.json()["code"]) == (403, "STEP_UP_INVALID")
+    assert _create_escrow(vendor_actions, escrow_case, role="accountant").status_code == 403
+    assert _count_escrow_approvals(seeded_db) == 0
+
+    assert _create_escrow(vendor_actions, escrow_case, jti="jti_escrow_once").status_code == 201
+    replay = _create_escrow(vendor_actions, escrow_case, jti="jti_escrow_once")
+    assert (replay.status_code, replay.json()["code"]) == (403, "STEP_UP_INVALID")
+    assert _count_escrow_approvals(seeded_db) == 1
+
+
+@pytest.mark.db
+def test_escrow_create_surfaces_gate_deny_without_approval(vendor_actions, escrow_case, seeded_db):
+    client = vendor_actions[0]
+    client.app.state.gate.decision = "DENY"
+    response = _create_escrow(vendor_actions, escrow_case)
+    assert (response.status_code, response.json()["code"]) == (422, "GATE_DENIED")
+    assert _count_escrow_approvals(seeded_db) == 0

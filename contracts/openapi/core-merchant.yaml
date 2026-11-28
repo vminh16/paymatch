@@ -600,6 +600,7 @@ paths:
                     invoice_id: inv_01M882P8NTCDKGE2KVFMBTS5RK
                     store_id: sto_01M88EX5B609CFYQKTCYCCN3XN
                     vendor_id: ven_01M8876N5RKZ3A9GRME2NFSMH0
+                    purchase_order_id: null
                     vendor_name: CÔNG TY TNHH BAO BÌ NHỰA XANH VIỆT
                     seller_tax_id: '0999010003'
                     symbol: 1C26TNX
@@ -753,6 +754,7 @@ paths:
                     invoice_id: inv_01M8808XXD8017SJ9NTGTNC48Y
                     store_id: sto_01M88EX5B609CFYQKTCYCCN3XN
                     vendor_id: ven_01M88CGAPGH0KRTMDHYVB4JF3C
+                    purchase_order_id: null
                     vendor_name: CÔNG TY TNHH CÀ PHÊ RANG MỘC TÂY NGUYÊN
                     seller_tax_id: '0999010001'
                     symbol: 1C26TTN
@@ -906,6 +908,7 @@ paths:
                     invoice_id: inv_01M883YAYXMNBVDV7CSN4MH4C4
                     store_id: sto_01M88EX5B609CFYQKTCYCCN3XN
                     vendor_id: null
+                    purchase_order_id: null
                     vendor_name: null
                     seller_tax_id: '0999090001'
                     symbol: 1C26TAC
@@ -3146,6 +3149,127 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /m/purchase-orders/{purchase_order_id}/escrow-preview:
+    get:
+      operationId: getEscrowPreview
+      summary: Xem trước cọc tạm giữ, trả action_hash cho step-up (O)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/PurchaseOrderId'
+        - name: vendor_account_id
+          in: query
+          required: true
+          schema:
+            $ref: '../schemas/escrow.schema.json#/properties/vendor_account_id'
+        - name: amount_vnd
+          in: query
+          required: true
+          schema:
+            $ref: '../schemas/money-vnd.schema.json'
+      responses:
+        '200':
+          description: Kết quả Gate đánh giá dạng escrow và action_hash của thao tác create_escrow
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EscrowPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/escrows:
+    get:
+      operationId: listEscrows
+      summary: Danh sách cọc tạm giữ (O A)
+      tags: [Operations]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '../schemas/escrow-status.schema.json'
+        - $ref: '#/components/parameters/VendorFilter'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Danh sách cọc tạm giữ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EscrowPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createEscrow
+      summary: Tạo cọc tạm giữ cho NCC mới (O, step-up)
+      tags: [Operations]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEscrowRequest'
+      responses:
+        '201':
+          description: Cọc đã tạo (`held` hoặc `pending`)
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/escrow.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: Payment Gate từ chối (`GATE_DENIED`, kèm `gate_reasons[]`)
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/escrows/{escrow_id}:
+    get:
+      operationId: getEscrow
+      summary: Chi tiết cọc tạm giữ (O A)
+      tags: [Operations]
+      parameters:
+        - name: escrow_id
+          in: path
+          required: true
+          schema:
+            $ref: '../schemas/escrow.schema.json#/properties/escrow_id'
+      responses:
+        '200':
+          description: Cọc tạm giữ
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/escrow.schema.json'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /m/goods-receipts:
     get:
       operationId: listGoodsReceipts
@@ -4155,6 +4279,55 @@ components:
           type: array
           items:
             $ref: '../schemas/invoice-summary.schema.json'
+    EscrowPreview:
+      type: object
+      additionalProperties: false
+      required: [intent_hash, action_hash, gate_decision, gate_reasons, expires_at]
+      properties:
+        intent_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        action_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        gate_decision:
+          $ref: '../schemas/approval-preview.schema.json#/properties/gate_decision'
+        gate_reasons:
+          $ref: '../schemas/approval-preview.schema.json#/properties/gate_reasons'
+        expires_at:
+          $ref: '../schemas/timestamp.schema.json'
+    CreateEscrowRequest:
+      type: object
+      additionalProperties: false
+      required: [purchase_order_id, vendor_account_id, amount_vnd, expires_on, auth_proof]
+      properties:
+        purchase_order_id:
+          $ref: '../schemas/escrow.schema.json#/properties/purchase_order_id'
+        vendor_account_id:
+          $ref: '../schemas/escrow.schema.json#/properties/vendor_account_id'
+        amount_vnd:
+          $ref: '../schemas/escrow.schema.json#/properties/amount_vnd'
+        expires_on:
+          $ref: '../schemas/escrow.schema.json#/properties/expires_on'
+        source_invoice_id:
+          anyOf:
+            - $ref: '../schemas/escrow.schema.json#/properties/source_invoice_id'
+            - type: 'null'
+          default: null
+        auth_proof:
+          type: string
+          minLength: 1
+    EscrowPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '../schemas/escrow.schema.json'
+        next_cursor:
+          type: [string, 'null']
     PurchaseOrderPage:
       type: object
       additionalProperties: false

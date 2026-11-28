@@ -59,6 +59,9 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/purchase-orders",
     "/m/purchase-orders/{purchase_order_id}",
     "/m/purchase-orders/{purchase_order_id}:cancel",
+    "/m/purchase-orders/{purchase_order_id}/escrow-preview",
+    "/m/escrows",
+    "/m/escrows/{escrow_id}",
     "/m/goods-receipts",
     "/m/vendors",
     "/m/vendors/{vendor_id}",
@@ -1430,3 +1433,24 @@ def test_operational_document_create_contracts():
     assert CreateGoodsReceiptRequest.model_validate(receipt).model_dump() == receipt
     with pytest.raises(ValidationError):
         CreateGoodsReceiptRequest.model_validate({**receipt, "lines": []})
+
+
+def test_escrow_merchant_contracts():
+    from paymatch_contracts import Invoice
+    from paymatch_contracts.merchant import CreateEscrowRequest, EscrowPage, EscrowPreview
+
+    request = {
+        "purchase_order_id": "po_" + "1" * 26,
+        "vendor_account_id": "vac_" + "2" * 26,
+        "amount_vnd": 1000,
+        "expires_on": "2026-12-31",
+        "auth_proof": "proof",
+    }
+    assert CreateEscrowRequest.model_validate(request).source_invoice_id is None
+    with pytest.raises(ValidationError):
+        CreateEscrowRequest.model_validate({**request, "auth_proof": ""})
+    preview = {"intent_hash": "0" * 64, "action_hash": "1" * 64, "gate_decision": "ALLOW", "gate_reasons": [],
+               "expires_at": "2026-11-26T09:00:00+07:00"}
+    assert EscrowPreview.model_validate(preview)
+    assert EscrowPage.model_validate({"items": [], "next_cursor": None})
+    assert "purchase_order_id" in Invoice.model_fields

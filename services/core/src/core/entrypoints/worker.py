@@ -15,6 +15,12 @@ from core.ingest.adapters.sim_world_sources import SimWorldInvoiceSourceAdapter
 from core.ingest.application.ingest_invoice import queue_invoice_investigation
 from core.ingest.application.poller import InvoiceSourcePort, poll_sources_once
 from core.persistence.db import Database
+from core.entrypoints.worker_escrow import (
+    handle_approval_created,
+    handle_escrow_event,
+    refund_due_escrows_once,
+    release_held_escrow,
+)
 from core.persistence.outbox import emit_invoice_status_changed, fetch_unacknowledged_events, record_receipt
 from core.risk.domain.aggregation import (
     FRAUD_INDICATOR_REASON_CODES,
@@ -978,7 +984,9 @@ def _handle_vendor_account_changed(conn: psycopg.Connection, *, event: dict[str,
         )
 
 
-def _handle_goods_receipt_confirmed(conn: psycopg.Connection, *, event: dict[str, Any], now: datetime) -> None:
+def _handle_goods_receipt_confirmed(
+    conn: psycopg.Connection, *, event: dict[str, Any], gate_client: GateClientPort, now: datetime,
+) -> None:
     tenant_id = event["tenant_id"]
     invoices = conn.execute(
         """
@@ -995,7 +1003,9 @@ def _handle_goods_receipt_confirmed(conn: psycopg.Connection, *, event: dict[str
         emit_invoice_status_changed(
             conn, previous_status="pending_approval", inv=invoice, now=now, trace_id=event.get("trace_id"),
         )
-    # shortcut: T8b wires Gate release when the PO has held escrow and an active escrow approval.
+    release_held_escrow(
+        conn, gate_client, tenant_id=tenant_id, purchase_order_id=event["data"]["purchase_order_id"],
+    )
 
 
 def process_core_outbox_once(
@@ -1028,7 +1038,9 @@ def process_core_outbox_once(
                 elif ev_type == "vendor_account.changed":
                     _handle_vendor_account_changed(conn, event=ev, now=now)
                 elif ev_type == "goods_receipt.confirmed":
-                    _handle_goods_receipt_confirmed(conn, event=ev, now=now)
+                    _handle_goods_receipt_confirmed(conn, event=ev, gate_client=gate_client, now=now)
+                elif ev_type == "approval.created":
+                    handle_approval_created(conn, gate_client, event=ev)
                 elif ev_type == "indicator.flagged":
                     _handle_indicator_flagged(conn, event=ev, now=now)
                 elif ev_type == "cross_alert.published":
@@ -1538,6 +1550,8 @@ def process_ledger_outbox_once(
                 else:
                     if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
                         continue
+                    if ev_type.startswith("escrow.") and gate_client is not None:
+                        handle_escrow_event(conn, gate_client, event=ev, now=now)
                 processed += 1
 
         if len(rows) < batch_size:
@@ -1659,6 +1673,7 @@ def run_worker_tick(
         core_events += process_core_outbox_once(conn, gate_client, clock=clk)
         ledger_events = process_ledger_outbox_once(conn, gate_client=gate_client, clock=clk)
         scheduled_runs = len(execute_scheduled_payments_once(conn, gate_client, clock=clk))
+        refund_due_escrows_once(conn, gate_client, clock=clk)
         # Nit 1: prune expired approval_previews
         try:
             with conn.transaction():

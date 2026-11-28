@@ -9,6 +9,20 @@ import httpx
 from core.tools.ports import GateEvaluation, UpstreamToolError
 
 
+def _parse_evaluation(d: dict[str, Any]) -> GateEvaluation:
+    return GateEvaluation(
+        decision=d["decision"],
+        allowed_methods=list(d.get("allowed_methods", [])),
+        verification_required=bool(d.get("verification_required", False)),
+        intent_hash=d["intent_hash"],
+        payee_account_id=d.get("payee_account_id"),
+        amount_vnd=int(d["amount_vnd"]),
+        channel=d["channel"],
+        reasons=list(d.get("reasons", [])),
+        evaluated_at=d["evaluated_at"],
+    )
+
+
 class HttpGateAdapter:
     def __init__(
         self,
@@ -62,18 +76,60 @@ class HttpGateAdapter:
         if resp.status_code >= 500:
             raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /evaluate HTTP {resp.status_code}")
         resp.raise_for_status()
-        d = resp.json()
-        return GateEvaluation(
-            decision=d["decision"],
-            allowed_methods=list(d.get("allowed_methods", [])),
-            verification_required=bool(d.get("verification_required", False)),
-            intent_hash=d["intent_hash"],
-            payee_account_id=d.get("payee_account_id"),
-            amount_vnd=int(d["amount_vnd"]),
-            channel=d["channel"],
-            reasons=list(d.get("reasons", [])),
-            evaluated_at=d["evaluated_at"],
+        return _parse_evaluation(resp.json())
+
+    def evaluate_escrow(
+        self, *, purchase_order_id: str, vendor_account_id: str, amount_vnd: int, tenant_id: str
+    ) -> GateEvaluation:
+        resp = self._request(
+            "POST",
+            "/evaluate",
+            json_body={
+                "purchase_order_id": purchase_order_id,
+                "vendor_account_id": vendor_account_id,
+                "amount_vnd": amount_vnd,
+                "tenant_id": tenant_id,
+            },
         )
+        if resp.status_code >= 500:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /evaluate HTTP {resp.status_code}")
+        resp.raise_for_status()
+        return _parse_evaluation(resp.json())
+
+    def create_escrow(self, *, approval_id: str, expires_on: str, tenant_id: str) -> dict[str, Any]:
+        resp = self._request(
+            "POST",
+            "/escrows",
+            json_body={"approval_id": approval_id, "expires_on": expires_on, "tenant_id": tenant_id},
+            timeout_s=self._execute_timeout_s,
+        )
+        if resp.status_code in {200, 201, 422}:
+            return resp.json()
+        raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /escrows HTTP {resp.status_code}")
+
+    def get_escrow(self, *, escrow_id: str) -> dict[str, Any] | None:
+        resp = self._request("GET", f"/escrows/{escrow_id}")
+        if resp.status_code == 200:
+            return resp.json()
+        if resp.status_code == 404:
+            return None
+        raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate GET /escrows/{escrow_id} HTTP {resp.status_code}")
+
+    def release_escrow(self, *, escrow_id: str, approval_id: str, goods_receipt_id: str) -> dict[str, Any]:
+        return self._escrow_action(
+            escrow_id, "release", {"approval_id": approval_id, "goods_receipt_id": goods_receipt_id}
+        )
+
+    def refund_escrow(self, *, escrow_id: str, reason: str) -> dict[str, Any]:
+        return self._escrow_action(escrow_id, "refund", {"reason": reason})
+
+    def _escrow_action(self, escrow_id: str, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        resp = self._request(
+            "POST", f"/escrows/{escrow_id}:{action}", json_body=body, timeout_s=self._execute_timeout_s
+        )
+        if resp.status_code in {200, 409, 422}:
+            return resp.json()
+        raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate :{action} HTTP {resp.status_code}")
 
     def get_daily_budget(self, *, tenant_id: str, date_str: str) -> dict[str, Any]:
         resp = self._request(
