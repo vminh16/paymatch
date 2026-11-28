@@ -264,6 +264,22 @@ def _lookup_existing_by_sha(
     )
 
 
+def queue_invoice_investigation(
+    conn: psycopg.Connection, *, tenant_id: str, invoice_id: str, now: datetime,
+) -> str:
+    job_id = new_id("job")
+    conn.execute(
+        """
+        INSERT INTO core.jobs (
+            job_id, tenant_id, task_type, subject, invoice_id, status, attempt, created_at, updated_at
+        )
+        VALUES (%s, %s, 'investigate_invoice', %s, %s, 'queued', 0, %s, %s)
+        """,
+        (job_id, tenant_id, Jsonb({"invoice_id": invoice_id}), invoice_id, now, now),
+    )
+    return job_id
+
+
 def ingest_invoice(
     conn: psycopg.Connection,
     cmd: IngestCommand,
@@ -377,7 +393,6 @@ def ingest_invoice(
 
     document_id = new_id("doc")
     invoice_id = new_id("inv")
-    job_id = new_id("job")
     event_id = new_id("evt")
 
     # 3. Serialize business-key lookup + SHA conflict + atomic persistence inside ONE transaction (B5)
@@ -635,22 +650,7 @@ def ingest_invoice(
             )
 
         # Create job queued in same transaction
-        conn.execute(
-            """
-            INSERT INTO core.jobs (
-                job_id, tenant_id, task_type, subject, invoice_id, status, attempt, created_at, updated_at
-            )
-            VALUES (%s, %s, 'investigate_invoice', %s, %s, 'queued', 0, %s, %s)
-            """,
-            (
-                job_id,
-                cmd.tenant_id,
-                Jsonb({"invoice_id": invoice_id}),
-                invoice_id,
-                now,
-                now,
-            ),
-        )
+        job_id = queue_invoice_investigation(conn, tenant_id=cmd.tenant_id, invoice_id=invoice_id, now=now)
 
         # Store ingest system findings linked to this invoice & job
         for rc, sev, reason_txt in ingest_findings:

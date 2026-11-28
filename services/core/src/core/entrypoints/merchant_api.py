@@ -17,8 +17,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from pydantic import field_validator
 
-from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice
+from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
 from core.merchant.application.serializers import (
     build_full_invoice,
     build_invoice_summary,
@@ -75,6 +76,18 @@ class SessionPrincipal:
     store_ids: tuple[str, ...]
     name: str
     session_exp: int = 0
+
+
+class ScheduleInvoicePaymentRequest(merchant_models.ScheduleInvoicePaymentRequest):
+    @field_validator("scheduled_for", mode="before")
+    @classmethod
+    def validate_local_date(cls, value: Any) -> date:
+        # Generated LocalDate uses a coercing date type without the contract's pattern.
+        if isinstance(value, str):
+            parsed = date.fromisoformat(value)
+            if parsed.isoformat() == value:
+                return parsed
+        raise ValueError("Ngày phải có định dạng YYYY-MM-DD.")
 
 
 class _BodyLimitExceeded(Exception):
@@ -231,6 +244,70 @@ def _store_idempotency(
         ON CONFLICT (tenant_id, method, path, idempotency_key) DO NOTHING
         """,
         (tenant_id, method, path, key, request_hash, status_code, Jsonb(response_body), now),
+    )
+
+
+def _require_payment_mandate(
+    conn: psycopg.Connection, *, tenant_id: str, status: str,
+) -> dict[str, Any]:
+    mandate = conn.execute(
+        "SELECT version, mode FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
+        (tenant_id,),
+    ).fetchone()
+    if mandate is None or mandate["mode"] == "review_only":
+        raise ProblemError(
+            409,
+            "INVALID_STATE",
+            "Action not allowed in current state",
+            "Mandate hiện tại đang ở chế độ review_only; PayMatch chỉ đối soát, không phát lệnh chi.",
+            current_status=status,
+            errors=[{"field": "mandate", "code": "MANDATE_REVIEW_ONLY"}],
+        )
+    return mandate
+
+
+def _supersede_invoice_approval(
+    conn: psycopg.Connection, *, inv: dict[str, Any], now: datetime, reason: str,
+) -> None:
+    conn.execute(
+        """
+        UPDATE core.approvals
+        SET status = 'superseded', superseded_at = %s, superseded_reason = %s
+        WHERE tenant_id = %s AND invoice_id = %s AND status = 'active'
+        """,
+        (now, reason, inv["tenant_id"], inv["invoice_id"]),
+    )
+
+
+def _emit_invoice_status_changed(
+    conn: psycopg.Connection,
+    *,
+    previous_status: str,
+    inv: dict[str, Any],
+    now: datetime,
+    trace_id: str | None,
+) -> None:
+    evt_id = new_id("evt")
+    tenant_id = inv["tenant_id"]
+    data = Jsonb({
+        "invoice_id": inv["invoice_id"],
+        "from": previous_status,
+        "to": inv["status"],
+        "severity": inv["severity"],
+    })
+    conn.execute(
+        """
+        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+        VALUES (%s, 'invoice.status_changed', 1, %s, %s, %s, %s)
+        """,
+        (evt_id, now, tenant_id, trace_id, data),
+    )
+    conn.execute(
+        """
+        INSERT INTO core.sse_events (event_id, stream_type, stream_key, tenant_id, store_id, event_type, data, created_at)
+        VALUES (%s, 'tenant', %s, %s, %s, 'invoice.status_changed', %s, %s)
+        """,
+        (evt_id, tenant_id, tenant_id, inv["store_id"], data, now),
     )
 
 
@@ -886,19 +963,7 @@ def create_merchant_app(
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
 
-            mandate = conn.execute(
-                "SELECT version, mode FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
-                (principal.tenant_id,),
-            ).fetchone()
-            if mandate is None or mandate["mode"] == "review_only":
-                raise ProblemError(
-                    409,
-                    "INVALID_STATE",
-                    "Action not allowed in current state",
-                    "Mandate hiện tại đang ở chế độ review_only; PayMatch chỉ đối soát, không phát lệnh chi.",
-                    current_status=inv["status"],
-                    errors=[{"field": "mandate", "code": "MANDATE_REVIEW_ONLY"}],
-                )
+            mandate = _require_payment_mandate(conn, tenant_id=principal.tenant_id, status=inv["status"])
 
             if inv["status"] not in {"pending_approval", "escrow_held"}:
                 raise ProblemError(
@@ -1470,28 +1535,7 @@ def create_merchant_app(
                     current_status=inv["status"],
                 )
 
-            # Cancel authorized intents if rejecting from approved/scheduled
-            if inv["status"] in {"approved", "scheduled"}:
-                try:
-                    intents = gate_adapter.list_intents(
-                        tenant_id=principal.tenant_id, invoice_id=invoice_id, status="authorized"
-                    )
-                    for it in intents:
-                        gate_adapter.cancel_intent(
-                            payment_intent_id=it["payment_intent_id"], reason="OWNER_CANCELLED"
-                        )
-                except UpstreamToolError:
-                    pass
-
             with conn.transaction():
-                conn.execute(
-                    """
-                    UPDATE core.approvals
-                    SET status = 'superseded', superseded_at = %s, superseded_reason = 'OWNER_CANCELLED'
-                    WHERE tenant_id = %s AND invoice_id = %s AND status = 'active'
-                    """,
-                    (now, principal.tenant_id, invoice_id),
-                )
                 updated_inv = conn.execute(
                     """
                     UPDATE core.invoices
@@ -1503,6 +1547,8 @@ def create_merchant_app(
                 ).fetchone()
                 if updated_inv is None:
                     raise ProblemError(409, "INVALID_STATE", "Concurrent state change", "Trạng thái hóa đơn đã đổi.")
+
+                _supersede_invoice_approval(conn, inv=inv, now=now, reason="OWNER_CANCELLED")
 
                 adj = None
                 if updated_inv.get("vendor_id"):
@@ -1516,26 +1562,8 @@ def create_merchant_app(
                         persist=True,
                     )
 
-                sc_evt_id = new_id("evt")
-                sc_data = {
-                    "invoice_id": invoice_id,
-                    "from": inv["status"],
-                    "to": "rejected",
-                    "severity": updated_inv["severity"],
-                }
-                conn.execute(
-                    """
-                    INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
-                    VALUES (%s, 'invoice.status_changed', 1, %s, %s, %s, %s)
-                    """,
-                    (sc_evt_id, now, principal.tenant_id, trace_id, Jsonb(sc_data)),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO core.sse_events (event_id, stream_type, stream_key, tenant_id, store_id, event_type, data, created_at)
-                    VALUES (%s, 'tenant', %s, %s, %s, 'invoice.status_changed', %s, %s)
-                    """,
-                    (sc_evt_id, principal.tenant_id, principal.tenant_id, updated_inv.get("store_id"), Jsonb(sc_data), now),
+                _emit_invoice_status_changed(
+                    conn, previous_status=inv["status"], inv=updated_inv, now=now, trace_id=trace_id,
                 )
 
                 vname = None
@@ -1562,6 +1590,145 @@ def create_merchant_app(
                     now=now,
                 )
         return JSONResponse(status_code=200, content=resp_body)
+
+    def update_invoice_action(
+        invoice_id: str,
+        body: merchant_models.ScheduleInvoicePaymentRequest | merchant_models.EmptyInvoiceActionRequest,
+        request: Request,
+        idempotency_key: str | None,
+        traceparent: str | None,
+        principal: SessionPrincipal,
+        *,
+        allowed_states: set[str],
+        target_status: str,
+        status_code: int,
+        scheduled_for: date | None = None,
+        superseded_reason: str | None = None,
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        req_hash = _hash_request(body.model_dump_json())
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            # Serialize invoice actions and their idempotency lookups with concurrent changes.
+            inv = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE",
+                (tenant_id, invoice_id),
+            ).fetchone()
+            cached = _check_idempotency(
+                conn, tenant_id=tenant_id, method="POST", path=request.url.path,
+                key=idempotency_key, request_hash=req_hash,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+
+            if target_status == "scheduled":
+                _require_payment_mandate(conn, tenant_id=tenant_id, status=inv["status"])
+            if inv["status"] not in allowed_states:
+                raise ProblemError(
+                    409, "INVALID_STATE", "Action not allowed in current state",
+                    "Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.",
+                    current_status=inv["status"],
+                )
+
+            now = clk.now()
+            updated_inv = conn.execute(
+                """
+                UPDATE core.invoices
+                SET status = %s, scheduled_for = %s, version = version + 1, updated_at = %s
+                WHERE tenant_id = %s AND invoice_id = %s AND status = %s
+                RETURNING *
+                """,
+                (target_status, scheduled_for, now, tenant_id, invoice_id, inv["status"]),
+            ).fetchone()
+            if updated_inv is None:
+                raise ProblemError(
+                    409, "INVALID_STATE", "Concurrent state change", "Trạng thái hóa đơn đã đổi.",
+                    current_status=inv["status"],
+                )
+
+            if superseded_reason is not None:
+                _supersede_invoice_approval(conn, inv=inv, now=now, reason=superseded_reason)
+            if target_status == "investigating":
+                job_id = queue_invoice_investigation(conn, tenant_id=tenant_id, invoice_id=invoice_id, now=now)
+                response = {"job_id": job_id}
+            else:
+                vendor = conn.execute(
+                    "SELECT name FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s",
+                    (tenant_id, updated_inv["vendor_id"]),
+                ).fetchone()
+                response = build_invoice_summary(updated_inv, vendor_name=vendor["name"] if vendor else None)
+
+            _emit_invoice_status_changed(
+                conn, previous_status=inv["status"], inv=updated_inv, now=now,
+                trace_id=_extract_trace_id(traceparent),
+            )
+            _store_idempotency(
+                conn, tenant_id=tenant_id, method="POST", path=request.url.path,
+                key=idempotency_key or "", request_hash=req_hash, status_code=status_code,
+                response_body=response, now=now,
+            )
+        return JSONResponse(status_code=status_code, content=response)
+
+    @app.post("/m/invoices/{invoice_id}:schedule", status_code=200)
+    def schedule_invoice_payment(
+        invoice_id: str,
+        body: ScheduleInvoicePaymentRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        return update_invoice_action(
+            invoice_id, body, request, idempotency_key, traceparent, principal,
+            allowed_states={"approved", "scheduled"}, target_status="scheduled", status_code=200,
+            scheduled_for=body.scheduled_for,
+        )
+
+    @app.post("/m/invoices/{invoice_id}:pay-now", status_code=202)
+    def pay_invoice_now(
+        invoice_id: str,
+        body: merchant_models.EmptyInvoiceActionRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        return update_invoice_action(
+            invoice_id, body, request, idempotency_key, traceparent, principal,
+            allowed_states={"approved", "scheduled"}, target_status="scheduled", status_code=202,
+            scheduled_for=clk.today(),
+        )
+
+    @app.post("/m/invoices/{invoice_id}:cancel-payment", status_code=200)
+    def cancel_invoice_payment(
+        invoice_id: str,
+        body: merchant_models.EmptyInvoiceActionRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        return update_invoice_action(
+            invoice_id, body, request, idempotency_key, traceparent, principal,
+            allowed_states={"approved", "scheduled"}, target_status="pending_approval", status_code=200,
+            superseded_reason="OWNER_CANCELLED",
+        )
+
+    @app.post("/m/invoices/{invoice_id}:reinvestigate", status_code=202)
+    def reinvestigate_invoice(
+        invoice_id: str,
+        body: merchant_models.EmptyInvoiceActionRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        return update_invoice_action(
+            invoice_id, body, request, idempotency_key, traceparent, principal,
+            allowed_states={"pending_approval", "blocked", "approved", "scheduled", "payment_failed"},
+            target_status="investigating", status_code=202, superseded_reason="NEW_JOB",
+        )
 
     @app.get("/m/invoices/{invoice_id}/adjustment-request")
     def get_adjustment_request(

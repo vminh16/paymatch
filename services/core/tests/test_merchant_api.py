@@ -1274,3 +1274,206 @@ def test_i2_i6_sse_reverse_commit_store_filter_session_expiry_and_asgi_upload_li
     assert sm_sse.status_code == 200
     assert ev_mine in sm_sse.text
     assert ev_other not in sm_sse.text
+
+
+@pytest.fixture
+def invoice_actions(seeded_db, merchant_db, fixed_clock, monkeypatch):
+    identity = FakeIdentityProvider()
+    gate = StubGate(db=seeded_db)
+    client = TestClient(
+        create_merchant_app(
+            CoreSettings(database_url=merchant_db.dsn),
+            db=merchant_db,
+            sim_world=StubSim(),
+            gate_client=gate,
+            jwks_verifier=StaticJwksVerifier(identity.jwks()),
+            clock=fixed_clock,
+        )
+    )
+    with seeded_db.connect() as conn:
+        manager = conn.execute(
+            "SELECT user_id FROM core.users WHERE tenant_id = %s AND role = 'store_manager' LIMIT 1",
+            (TENANT_A,),
+        ).fetchone()
+
+    headers = {}
+    for role, user_id in (
+        ("owner", OWNER_A),
+        ("accountant", ACCOUNTANT_A),
+        ("store_manager", manager["user_id"]),
+    ):
+        session = client.post(
+            "/m/auth/session", json={"momo_token": identity.issue_momo_token(user_id, TENANT_A)}
+        )
+        assert session.status_code == 200
+        headers[role] = {"Authorization": f"Bearer {session.json()['session_jwt']}"}
+
+    filename = "1C26TNX_00000744.xml"
+    xml = (DEMO_DATA_DIR / "inbox/attachments" / filename).read_bytes()
+    upload = client.post(
+        "/m/invoices:upload",
+        files={"file": (filename, xml, "application/xml")},
+        headers={**headers["owner"], "Idempotency-Key": "action-test-upload"},
+    )
+    assert upload.status_code == 202
+    invoice_id = upload.json()["invoice_id"]
+
+    def forbidden_gate_call(**kwargs):
+        pytest.fail(f"Merchant invoice action called a Gate intent endpoint: {kwargs}")
+
+    for method in ("create_intent", "execute_intent", "cancel_intent", "list_intents"):
+        monkeypatch.setattr(gate, method, forbidden_gate_call)
+    return client, invoice_id, headers
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("action", "role", "before", "after", "http_status", "approval_reason"),
+    [
+        ("schedule", "accountant", "approved", "scheduled", 200, None),
+        ("schedule", "owner", "scheduled", "scheduled", 200, None),
+        ("pay-now", "owner", "scheduled", "scheduled", 202, None),
+        ("pay-now", "owner", "approved", "scheduled", 202, None),
+        ("cancel-payment", "owner", "scheduled", "pending_approval", 200, "OWNER_CANCELLED"),
+        ("reinvestigate", "accountant", "blocked", "investigating", 202, None),
+        ("reinvestigate", "owner", "scheduled", "investigating", 202, "NEW_JOB"),
+        ("reject", "owner", "scheduled", "rejected", 200, "OWNER_CANCELLED"),
+    ],
+)
+def test_invoice_action_commits_state_and_event(
+    invoice_actions, seeded_db, fixed_clock, action, role, before, after, http_status, approval_reason,
+):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute(
+            """
+            UPDATE core.invoices SET status = %s, severity = 'yellow', scheduled_for = %s
+            WHERE invoice_id = %s
+            """,
+            (before, "2026-12-03" if before == "scheduled" else None, invoice_id),
+        )
+        if before in {"approved", "scheduled"}:
+            approval = conn.execute(
+                """
+                INSERT INTO core.approvals (
+                    approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+                    channel, intent_hash, method, approver_user_id
+                )
+                SELECT %s, i.tenant_id, i.invoice_id, 'active', i.total_vnd, va.vendor_account_id,
+                       'bank_transfer', %s, 'single', %s
+                FROM core.invoices i JOIN core.vendor_accounts va
+                  ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+                WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1
+                RETURNING approval_id
+                """,
+                (new_id("apv"), "a" * 64, OWNER_A, invoice_id),
+            ).fetchone()
+            assert approval is not None
+
+    body = {"scheduled_for": "2026-12-04"} if action == "schedule" else {}
+    if action == "reject":
+        body = {"reason_code": "OTHER"}
+    path = f"/m/invoices/{invoice_id}:{action}"
+    request_headers = {**headers[role], "Idempotency-Key": "invoice-action"}
+    result = client.post(path, json=body, headers=request_headers)
+    assert result.status_code == http_status, result.text
+    replay = client.post(path, json=body, headers=request_headers)
+    assert (replay.status_code, replay.json()) == (http_status, result.json())
+
+    with seeded_db.connect() as conn:
+        invoice = conn.execute(
+            "SELECT status, scheduled_for FROM core.invoices WHERE invoice_id = %s", (invoice_id,),
+        ).fetchone()
+        (event,) = conn.execute(
+            """
+            SELECT o.data, s.data AS sse_data FROM core.outbox o
+            JOIN core.sse_events s USING (event_id)
+            WHERE o.type = 'invoice.status_changed' AND o.data->>'invoice_id' = %s
+            """,
+            (invoice_id,),
+        ).fetchall()
+        assert event["data"] == event["sse_data"] == {
+            "invoice_id": invoice_id, "from": before, "to": after, "severity": "yellow",
+        }
+        assert invoice["status"] == after
+        if before in {"approved", "scheduled"}:
+            approval = conn.execute(
+                "SELECT status, superseded_reason FROM core.approvals WHERE invoice_id = %s", (invoice_id,),
+            ).fetchone()
+            assert approval == {
+                "status": "superseded" if approval_reason else "active",
+                "superseded_reason": approval_reason,
+            }
+
+        if action == "reinvestigate":
+            new_job_id = result.json()["job_id"]
+            assert result.json() == {"job_id": new_job_id}
+            jobs = conn.execute(
+                "SELECT job_id, status, task_type, subject FROM core.jobs WHERE invoice_id = %s",
+                (invoice_id,),
+            ).fetchall()
+            assert len(jobs) == 2
+            assert {
+                "job_id": new_job_id, "status": "queued", "task_type": "investigate_invoice",
+                "subject": {"invoice_id": invoice_id},
+            } in jobs
+        elif after == "scheduled":
+            expected_date = body.get("scheduled_for", fixed_clock.today().isoformat())
+            assert result.json()["status"] == after
+            assert result.json()["scheduled_for"] == invoice["scheduled_for"].isoformat() == expected_date
+        elif action == "cancel-payment":
+            assert result.json()["status"] == after
+            assert result.json()["scheduled_for"] is invoice["scheduled_for"] is None
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("action", "role", "state", "review_only", "expected"),
+    [
+        ("schedule", "owner", "pending_approval", False, 409),
+        ("schedule", "store_manager", "approved", False, 403),
+        ("schedule", "owner", "approved", True, 409),
+        ("pay-now", "accountant", "scheduled", False, 403),
+        ("pay-now", "owner", "scheduled", True, 409),
+        ("cancel-payment", "owner", "paying", False, 409),
+        ("reinvestigate", "owner", "paid", False, 409),
+        ("reinvestigate", "store_manager", "blocked", False, 403),
+        ("schedule", "owner", None, False, 404),
+    ],
+)
+def test_invoice_action_rejects_invalid_requests(invoice_actions, seeded_db, action, role, state, review_only, expected):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        if state is not None:
+            conn.execute("UPDATE core.invoices SET status = %s WHERE invoice_id = %s", (state, invoice_id))
+        else:
+            invoice_id = new_id("inv")
+        if review_only:
+            conn.execute("UPDATE core.mandates SET mode = 'review_only' WHERE tenant_id = %s", (TENANT_A,))
+
+    body = {"scheduled_for": "2026-12-04"} if action == "schedule" else {}
+    response = client.post(
+        f"/m/invoices/{invoice_id}:{action}", json=body,
+        headers={**headers[role], "Idempotency-Key": "invalid-action"},
+    )
+    assert response.status_code == expected, response.text
+    if expected == 409:
+        assert response.json()["code"] == "INVALID_STATE"
+        assert response.json()["current_status"] == state
+    if review_only:
+        assert response.json()["errors"] == [{"field": "mandate", "code": "MANDATE_REVIEW_ONLY"}]
+    if expected == 404:
+        assert response.json()["code"] == "NOT_FOUND"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("value", ["2026-11-28T00:00:00", 1795824000])
+def test_schedule_requires_local_date(invoice_actions, value):
+    client, invoice_id, headers = invoice_actions
+    response = client.post(
+        f"/m/invoices/{invoice_id}:schedule",
+        json={"scheduled_for": value},
+        headers={**headers["owner"], "Idempotency-Key": "invalid-schedule-date"},
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "VALIDATION_FAILED"

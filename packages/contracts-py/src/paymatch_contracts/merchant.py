@@ -201,6 +201,29 @@ class InvoiceUploadResponse(BaseModel):
     status: InvoiceStatus
 
 
+class ScheduleInvoicePaymentRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    scheduled_for: LocalDate
+
+
+class EmptyInvoiceActionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+
+
+class ReinvestigateInvoiceResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
 class Result(StrEnum):
     confirmed = 'confirmed'
     not_reachable = 'not_reachable'

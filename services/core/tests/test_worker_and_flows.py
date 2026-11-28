@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from core.entrypoints.internal_api import create_internal_app
 from core.entrypoints.worker import (
+    _handle_invoice_status_changed,
     execute_scheduled_payments_once,
     process_core_outbox_once,
     process_ledger_outbox_once,
@@ -24,7 +25,7 @@ from core.shared.clock import FixedClock
 from core.shared.config import CoreSettings
 from core.shared.hashing import hash_tax_id_indicator, intent_hash_invoice
 from core.shared.ids import new_id
-from core.tools.ports import GateEvaluation
+from core.tools.ports import GateEvaluation, UpstreamToolError
 
 VN_TZ = timezone(timedelta(hours=7))
 DEMO_DATA_DIR = pathlib.Path(__file__).resolve().parents[3] / "services" / "sim-world" / "data" / "demo"
@@ -1516,3 +1517,55 @@ def test_no_payment_due_status_is_accepted_by_db_and_kept_out_of_queue(
         ).fetchone()
     assert row["status"] == "no_payment_due"
     assert row["total_vnd"] == -1_620_000
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "cancel_reason"),
+    [
+        ("scheduled", "pending_approval", "OWNER_CANCELLED"),
+        ("scheduled", "investigating", "INVOICE_REINVESTIGATED"),
+        ("approved", "rejected", "OWNER_CANCELLED"),
+        ("auto_pay_eligible", "blocked", "OWNER_CANCELLED"),
+        ("blocked", "investigating", None),
+        ("scheduled", "scheduled", None),
+    ],
+)
+def test_status_changed_cancels_authorized_intents(before, after, cancel_reason, fixed_clock):
+    gate = RecordingGate()
+    invoice_id = new_id("inv")
+    pi_id = new_id("pi")
+    gate.authorized_by_invoice[invoice_id] = [{"payment_intent_id": pi_id, "status": "authorized"}]
+    event = {"tenant_id": TENANT_A, "data": {"invoice_id": invoice_id, "from": before, "to": after}}
+    _handle_invoice_status_changed(None, event=event, gate_client=gate, now=fixed_clock.now())
+    assert gate.cancelled == ([(pi_id, cancel_reason)] if cancel_reason else [])
+
+
+@pytest.mark.parametrize("problem_code", ["INVALID_STATE", "OTHER_CONFLICT", "UPSTREAM_UNAVAILABLE"])
+def test_status_changed_only_ignores_gate_invalid_state(problem_code, fixed_clock, caplog):
+    class FailingGate(RecordingGate):
+        def cancel_intent(self, *, payment_intent_id: str, reason: str) -> dict[str, Any]:
+            if payment_intent_id == first_id:
+                if problem_code == "UPSTREAM_UNAVAILABLE":
+                    raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Gate down")
+                return {"status": 409, "code": problem_code}
+            return super().cancel_intent(payment_intent_id=payment_intent_id, reason=reason)
+
+    gate = FailingGate()
+    invoice_id = new_id("inv")
+    first_id, second_id = new_id("pi"), new_id("pi")
+    gate.authorized_by_invoice[invoice_id] = [
+        {"payment_intent_id": first_id, "status": "authorized"},
+        {"payment_intent_id": second_id, "status": "authorized"},
+    ]
+    event = {
+        "tenant_id": TENANT_A,
+        "data": {"invoice_id": invoice_id, "from": "scheduled", "to": "pending_approval"},
+    }
+    if problem_code == "INVALID_STATE":
+        _handle_invoice_status_changed(None, event=event, gate_client=gate, now=fixed_clock.now())
+        assert first_id in caplog.text
+        assert gate.cancelled == [(second_id, "OWNER_CANCELLED")]
+    else:
+        with pytest.raises(UpstreamToolError):
+            _handle_invoice_status_changed(None, event=event, gate_client=gate, now=fixed_clock.now())
+        assert gate.cancelled == []

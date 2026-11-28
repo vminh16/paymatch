@@ -1718,7 +1718,7 @@ paths:
       description: |
         Vai được phép — **chỉ `owner`**, bắt buộc `Idempotency-Key`.
         Hợp lệ từ các trạng thái `pending_approval`, `blocked`, `approved`, `scheduled`
-        (với `approved`/`scheduled`, core hủy PaymentIntent `authorized` trước).
+        core-worker hủy PaymentIntent `authorized` khi xử lý `invoice.status_changed`.
       tags: [Invoices]
       parameters:
         - $ref: '#/components/parameters/InvoiceId'
@@ -1789,6 +1789,250 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+
+  /m/invoices/{invoice_id}:schedule:
+    post:
+      operationId: scheduleInvoicePayment
+      summary: Đặt hoặc đổi lịch chi hóa đơn
+      description: |
+        Vai được phép — `owner`, `accountant`, bắt buộc `Idempotency-Key`.
+        Chỉ khi `approved` hoặc `scheduled`.
+        Mandate `review_only` trả `409 INVALID_STATE` với `MANDATE_REVIEW_ONLY`.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInvoicePaymentRequest'
+      responses:
+        '200':
+          description: Đã đặt lịch chi
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/invoice-summary.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Trạng thái không hợp lệ hoặc tái dùng Idempotency-Key
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
+              examples:
+                invalid_state:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.
+                    current_status: pending_approval
+                mandate_review_only:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Mandate hiện tại đang ở chế độ review_only; PayMatch chỉ đối soát, không phát lệnh chi.
+                    current_status: approved
+                    errors:
+                      - field: mandate
+                        code: MANDATE_REVIEW_ONLY
+
+  /m/invoices/{invoice_id}:pay-now:
+    post:
+      operationId: payInvoiceNow
+      summary: Đặt lịch chi hóa đơn hôm nay
+      description: |
+        Vai được phép — `owner`, bắt buộc `Idempotency-Key`.
+        Chỉ khi `approved` hoặc `scheduled`. Core-worker chi ở lượt kế tiếp.
+        Mandate `review_only` trả `409 INVALID_STATE` với `MANDATE_REVIEW_ONLY`.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyInvoiceActionRequest'
+      responses:
+        '202':
+          description: Đã đặt lịch chi hôm nay
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/invoice-summary.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Trạng thái không hợp lệ hoặc tái dùng Idempotency-Key
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
+              examples:
+                invalid_state:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.
+                    current_status: pending_approval
+                mandate_review_only:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Mandate hiện tại đang ở chế độ review_only; PayMatch chỉ đối soát, không phát lệnh chi.
+                    current_status: approved
+                    errors:
+                      - field: mandate
+                        code: MANDATE_REVIEW_ONLY
+
+  /m/invoices/{invoice_id}:cancel-payment:
+    post:
+      operationId: cancelInvoicePayment
+      summary: Hủy lịch chi hóa đơn
+      description: |
+        Vai được phép — `owner`, bắt buộc `Idempotency-Key`.
+        Từ `approved` hoặc `scheduled` về `pending_approval`; approval chuyển `superseded`. Core-worker hủy intent `authorized` khi xử lý `invoice.status_changed`.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyInvoiceActionRequest'
+      responses:
+        '200':
+          description: Đã hủy lịch chi
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/invoice-summary.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Trạng thái không hợp lệ hoặc tái dùng Idempotency-Key
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
+              examples:
+                invalid_state:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.
+                    current_status: paying
+
+  /m/invoices/{invoice_id}:reinvestigate:
+    post:
+      operationId: reinvestigateInvoice
+      summary: Yêu cầu điều tra lại hóa đơn
+      description: |
+        Vai được phép — `owner`, `accountant`, bắt buộc `Idempotency-Key`.
+        Chỉ khi `pending_approval`, `blocked`, `approved`, `scheduled` hoặc `payment_failed`. Hóa đơn chuyển `investigating`, approval chuyển `superseded` và core-worker hủy intent `authorized` khi xử lý `invoice.status_changed`.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyInvoiceActionRequest'
+      responses:
+        '202':
+          description: Đã xếp hàng điều tra lại
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReinvestigateInvoiceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Trạng thái không hợp lệ hoặc tái dùng Idempotency-Key
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
+              examples:
+                invalid_state:
+                  value:
+                    type: https://paymatch.dev/problems/invalid-state
+                    title: Action not allowed in current state
+                    status: 409
+                    code: INVALID_STATE
+                    detail: Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.
+                    current_status: paid
 
   /m/invoices/{invoice_id}/adjustment-request:
     get:
@@ -2849,6 +3093,27 @@ components:
           pattern: '^job_[0-9A-HJKMNP-TV-Z]{26}$'
         status:
           $ref: '../schemas/invoice-status.schema.json'
+
+    ScheduleInvoicePaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [scheduled_for]
+      properties:
+        scheduled_for:
+          $ref: '../schemas/local-date.schema.json'
+
+    EmptyInvoiceActionRequest:
+      type: object
+      additionalProperties: false
+
+    ReinvestigateInvoiceResponse:
+      type: object
+      additionalProperties: false
+      required: [job_id]
+      properties:
+        job_id:
+          type: string
+          pattern: '^job_[0-9A-HJKMNP-TV-Z]{26}$'
 
     ApprovalPreviewRequest:
       type: object

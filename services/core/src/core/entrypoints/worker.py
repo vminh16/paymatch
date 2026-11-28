@@ -544,16 +544,42 @@ def _handle_job_completed(
             )
 
 
+def _cancel_authorized_intents(
+    gate_client: GateClientPort, *, tenant_id: str, invoice_id: str, reason: str,
+) -> None:
+    for intent in gate_client.list_intents(tenant_id=tenant_id, invoice_id=invoice_id, status="authorized"):
+        intent_id = intent["payment_intent_id"]
+        result = gate_client.cancel_intent(payment_intent_id=intent_id, reason=reason)
+        if result.get("status") == 409:
+            if result.get("code") != "INVALID_STATE":
+                raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"Gate :cancel conflict for {intent_id}")
+            logger.warning("Gate intent %s is no longer cancellable", intent_id)
+
+
 def _handle_invoice_status_changed(
     conn: psycopg.Connection,
     *,
     event: dict[str, Any],
+    gate_client: GateClientPort,
     now: datetime,
 ) -> None:
     data = event["data"]
-    if data.get("to") != "approved":
-        return
+    target = data.get("to")
     tid = event["tenant_id"]
+
+    if (
+        data.get("from") in {"approved", "scheduled", "auto_pay_eligible"}
+        and target in {"pending_approval", "investigating", "rejected", "blocked"}
+    ):
+        _cancel_authorized_intents(
+            gate_client,
+            tenant_id=tid,
+            invoice_id=data["invoice_id"],
+            reason="INVOICE_REINVESTIGATED" if target == "investigating" else "OWNER_CANCELLED",
+        )
+    if target != "approved":
+        return
+
     invoice_id = data["invoice_id"]
     inv = conn.execute(
         "SELECT invoice_id, store_id, status, severity, due_on, scheduled_for FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
@@ -748,13 +774,9 @@ def _handle_cross_alert_published(
         # Cancel any authorized payment intent in Gate if invoice is currently approved/scheduled (read under lock)
         if old_status in {"approved", "scheduled"}:
             try:
-                intents = gate_client.list_intents(
-                    tenant_id=tid, invoice_id=invoice_id, status="authorized"
+                _cancel_authorized_intents(
+                    gate_client, tenant_id=tid, invoice_id=invoice_id, reason="CROSS_ALERT",
                 )
-                for it in intents:
-                    gate_client.cancel_intent(
-                        payment_intent_id=it["payment_intent_id"], reason="CROSS_ALERT"
-                    )
             except UpstreamToolError:
                 logger.warning("Failed to cancel Gate intent for %s during cross_alert", invoice_id)
 
@@ -959,7 +981,7 @@ def process_core_outbox_once(
                 if ev_type == "job.completed":
                     _handle_job_completed(conn, event=ev, now=now)
                 elif ev_type == "invoice.status_changed":
-                    _handle_invoice_status_changed(conn, event=ev, now=now)
+                    _handle_invoice_status_changed(conn, event=ev, gate_client=gate_client, now=now)
                 elif ev_type == "indicator.flagged":
                     _handle_indicator_flagged(conn, event=ev, now=now)
                 elif ev_type == "cross_alert.published":
