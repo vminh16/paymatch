@@ -6,7 +6,7 @@ test.describe.configure({ timeout: 120_000 })
 
 // Baseline F7 (sandbox-demo.md §2): Si-rô Hương Việt, red (personal account, hidden instruction, tax risk, no goods receipt).
 // Only way out besides rejecting: record the company account as escrow_only -> deposit -> store confirms receipt -> release.
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 8.
+// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
 test.fixme('F7 syrup: red -> record company account -> escrow deposit -> goods receipt -> approve release -> paid', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
@@ -61,7 +61,7 @@ test.fixme('F7 syrup: red -> record company account -> escrow deposit -> goods r
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 8.
+// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
 test.fixme('F7 syrup: purchasing pane shows the PO waiting for goods and links to the invoice', async ({ page }) => {
   await signIn(page)
   const panel = await railPanel(page, 'Nhập hàng')
@@ -74,7 +74,7 @@ test.fixme('F7 syrup: purchasing pane shows the PO waiting for goods and links t
   await expect(rightPane(page, 'Hóa đơn')).toContainText('Bị khóa')
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 8.
+// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
 test.fixme('F7 syrup: reject path (note: default reason is NO_GOODS_RECEIPT and a letter IS drafted; OTHER drafts none)', async ({ page }) => {
   await signIn(page)
   const pane = await openInvoice(page, 'Si-rô', '0000007')

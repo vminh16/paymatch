@@ -23,8 +23,10 @@ export type ApiInvoice = ApiInvoiceSummary & {
   brief: { job_id: string; lines: Untrusted[] } | null
   approval: {
     approval_id: string; method: 'single' | 'bulk' | 'mandate'; status: 'active' | 'superseded' | 'consumed'
-    approver_user_id: string | null; created_at: string
+    approver_user_id: string | null; created_at: string; channel?: Channel
   } | null
+  escrow: { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed' } | null
+  purchase_order_id: string | null
   payment: {
     payment_intent_id: string; status: 'created' | 'authorized' | 'executing' | 'settled' | 'failed' | 'expired' | 'denied'
     channel: Channel; settled_at: string | null
@@ -105,7 +107,7 @@ function toFinding(f: ApiFinding, inv: ApiInvoice): Finding {
 const num = (v: string | number) => Number(v)
 
 // The screen components were built on the sandbox record; this maps the API onto it so their markup and motion stay as they are.
-export type MerchantInvoiceView = Invoice & Pick<ApiInvoice, 'allowed_actions' | 'approval' | 'payment'>
+export type MerchantInvoiceView = Invoice & Pick<ApiInvoice, 'allowed_actions' | 'approval' | 'payment' | 'escrow'>
 
 export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): MerchantInvoiceView {
   return {
@@ -125,11 +127,11 @@ export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Merchant
     manual_fields: null,
     messages: inv.untrusted.messages.map((m) => ({ channel: m.channel, from: m.from ?? '', received_at: m.received_at, body: m.body.text })),
     status: inv.status, severity: inv.severity, reason_codes: inv.reason_codes, allowed_actions: inv.allowed_actions,
-    approval: inv.approval, payment: inv.payment,
+    approval: inv.approval, payment: inv.payment, escrow: inv.escrow ?? null,
     findings: findings.map((f) => toFinding(f, inv)),
     brief: inv.brief?.lines.map((l) => l.text) ?? [],
     job_id: inv.brief?.job_id ?? null, due_on: inv.due_on, scheduled_for: inv.scheduled_for,
-    purchase_order_id: null, duplicate_of: inv.duplicate_of, verification_required: inv.verification_required,
+    purchase_order_id: inv.purchase_order_id ?? null, duplicate_of: inv.duplicate_of, verification_required: inv.verification_required,
     utility: null, rejected: null, updated_at: inv.updated_at,
   }
 }

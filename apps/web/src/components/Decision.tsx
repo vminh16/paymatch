@@ -3,12 +3,14 @@ import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'l
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
 import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
+import { createEscrow, getEscrow, getEscrowPreview } from '../api/escrows'
 import { ApiError } from '../api/http'
-import type { MerchantInvoiceView } from '../api/invoices'
+import { listStores, type MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
+import { confirmGoodsReceipt, getPurchaseOrder, type PurchaseOrderDetail } from '../api/purchase-orders'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
-import { approveVendorVerification, createAccountChange, getLatestAccountChange, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount } from '../api/vendors'
+import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
 import { reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
@@ -73,7 +75,10 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
           invoice={invoice}
           renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined}
           accountChange={invoice.vendor_id && <RealAccountChange key={invoice.vendor_id} vendorId={invoice.vendor_id} invoiceId={invoiceId} onAsk={onAsk} />}
+          escrow={<RealEscrowSetup invoice={invoice} />}
         />
+      case 'escrow_held':
+        return <RealEscrowHeld key={invoiceId} invoice={invoice} />
       case 'approved':
       case 'scheduled':
       case 'paying':
@@ -101,7 +106,7 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
     case 'auto_pay_eligible':
       return <SandboxPaymentProgress invoice={inv} />
     case 'escrow_held':
-      return <EscrowHeld invoice={inv} />
+      return <SandboxEscrowHeld invoice={inv} />
     case 'paid':
       return <SandboxReceipt invoice={inv} />
     case 'rejected':
@@ -713,7 +718,7 @@ function SandboxUnlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: Bot
     invoice={invoice}
     renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
     accountChange={<SandboxAccountChange invoice={invoice} onAsk={onAsk} />}
-    escrow={<EscrowSetup invoice={invoice} />}
+    escrow={<SandboxEscrowSetup invoice={invoice} />}
   />
 }
 
@@ -781,7 +786,7 @@ function RealAccountChange({ vendorId, invoiceId, onAsk }: { vendorId: string; i
     ]),
   })
   const preview = useMutation({
-    mutationFn: previewVendorVerification,
+    mutationFn: (id: string) => previewVendorVerification(id),
     onSuccess: ({ action_hash }, id) => setSigning({ id, actionHash: action_hash }),
   })
   const error = write.error ?? preview.error ?? vendor.error ?? verification.error
@@ -823,6 +828,33 @@ function RealAccountChange({ vendorId, invoiceId, onAsk }: { vendorId: string; i
   />
 }
 
+function ProposedAccountForm({ busy, submitLabel, onSubmit }: { busy?: boolean; submitLabel: string; onSubmit: (account: ProposedAccount) => void }) {
+  return (
+    <form className="space-y-2" onSubmit={(event) => {
+      event.preventDefault()
+      const fields = new FormData(event.currentTarget)
+      const bank_code = String(fields.get('bank_code')).trim()
+      const account_number = String(fields.get('account_number')).trim()
+      const account_name = String(fields.get('account_name')).trim()
+      if (!busy && bank_code && account_number && account_name) onSubmit({ bank_code, account_number, account_name })
+    }}>
+      <label className="block">
+        <span className="text-xs text-muted">Mã ngân hàng</span>
+        <input name="bank_code" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+      </label>
+      <label className="block">
+        <span className="text-xs text-muted">Số tài khoản</span>
+        <input name="account_number" inputMode="numeric" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+      </label>
+      <label className="block">
+        <span className="text-xs text-muted">Tên chủ tài khoản</span>
+        <input name="account_name" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+      </label>
+      <Button type="submit" variant="primary" className="w-full" disabled={busy}>{submitLabel}</Button>
+    </form>
+  )
+}
+
 function AccountChange({ vendorName, phone, current, verification: v, error, busy, onAsk, onCreate, onRecord, onReject, onApprove, renderSigning }: {
   vendorName: string
   phone: string
@@ -843,30 +875,7 @@ function AccountChange({ vendorName, phone, current, verification: v, error, bus
 }) {
   if (!v) return <>
     <p className="text-[13px] text-muted">Chưa có yêu cầu đổi tài khoản nào được ghi nhận cho người bán này.</p>
-    {onCreate && (
-      <form className="space-y-2" onSubmit={(event) => {
-        event.preventDefault()
-        const fields = new FormData(event.currentTarget)
-        const bank_code = String(fields.get('bank_code')).trim()
-        const account_number = String(fields.get('account_number')).trim()
-        const account_name = String(fields.get('account_name')).trim()
-        if (!busy && bank_code && account_number && account_name) onCreate({ bank_code, account_number, account_name })
-      }}>
-        <label className="block">
-          <span className="text-xs text-muted">Mã ngân hàng</span>
-          <input name="bank_code" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
-        </label>
-        <label className="block">
-          <span className="text-xs text-muted">Số tài khoản</span>
-          <input name="account_number" inputMode="numeric" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
-        </label>
-        <label className="block">
-          <span className="text-xs text-muted">Tên chủ tài khoản</span>
-          <input name="account_name" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
-        </label>
-        <Button type="submit" variant="primary" className="w-full" disabled={busy}>Ghi nhận yêu cầu đổi tài khoản</Button>
-      </form>
-    )}
+    {onCreate && <ProposedAccountForm busy={busy} submitLabel="Ghi nhận yêu cầu đổi tài khoản" onSubmit={onCreate} />}
     <ErrorLine error={error} />
   </>
   if (v.status === 'rejected')
@@ -915,54 +924,180 @@ function AccountChange({ vendorName, phone, current, verification: v, error, bus
   )
 }
 
-function EscrowSetup({ invoice }: { invoice: Invoice }) {
+const NO_VENDOR_TEXT = 'Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.'
+const NO_PO_TEXT = 'Cần một đơn đặt hàng để đặt cọc tạm giữ; hóa đơn này không gắn đơn đặt nào.'
+
+function SandboxEscrowSetup({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
   const [signing, setSigning] = useState<'account' | 'escrow' | null>(null)
-  const [note, setNote] = useState('')
   const { error, run } = useRun()
   const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
   const account = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && ['escrow_only', 'verified'].includes(a.status))
   const pending = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'escrow_only' && x.status === 'pending')
-  if (invoice.reason_codes.includes('UNKNOWN_VENDOR') || !invoice.vendor_id) return <p className="text-[13px] text-muted">Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.</p>
-  if (!po) return <p className="text-[13px] text-muted">Cần một đơn đặt hàng để đặt cọc tạm giữ; hóa đơn này không gắn đơn đặt nào.</p>
+  if (invoice.reason_codes.includes('UNKNOWN_VENDOR') || !invoice.vendor_id) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
+  if (!po) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
   const preview = account ? core.escrowPreview(po.purchase_order_id, account.vendor_account_id) : null
+  return <EscrowSetup
+    po={{ total_vnd: po.total_vnd, item: po.lines[0]?.name.toLowerCase() }}
+    account={account && `${account.bank_name} ${account.account_number}, ${account.account_name}`}
+    pending={pending && `${pending.proposed_account.bank_name} ${pending.proposed_account.account_number}, ${pending.proposed_account.account_name}`}
+    expiresOn={preview?.expires_on ?? undefined}
+    preview={preview}
+    error={error}
+    onStartAccount={() => setSigning('account')}
+    onStartEscrow={() => setSigning('escrow')}
+    renderAccountSigning={pending && signing === 'account' ? (note) => <StepUp
+      actionHash={core.verificationActionHash(pending.verification_id)}
+      summary={`ghi nhận ${pending.proposed_account.bank_name} ${pending.proposed_account.account_number} chỉ để nhận cọc`}
+      onCancel={() => setSigning(null)}
+      onProof={(proof) => run(() => core.approveVerification(pending.verification_id, proof, note)) ?? setSigning(null)}
+    /> : undefined}
+    renderEscrowSigning={account && preview && signing === 'escrow' ? () => <StepUp
+      actionHash={preview.action_hash}
+      summary={`đặt cọc ${vnd(preview.amount_vnd)} vào ${account.bank_name} ${account.account_number}`}
+      onCancel={() => setSigning(null)}
+      onProof={(proof) => run(() => core.createEscrow({ purchase_order_id: po.purchase_order_id, vendor_account_id: account.vendor_account_id, source_invoice_id: invoice.invoice_id, auth_proof: proof })) ?? setSigning(null)}
+    /> : undefined}
+  />
+}
+
+function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
+  const qc = useQueryClient()
+  const owner = readSession()?.user.role === 'owner'
+  const { vendor_id: vendorId, purchase_order_id: poId } = invoice
+  const known = !!vendorId && !invoice.reason_codes.includes('UNKNOWN_VENDOR')
+  const [today] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const [expiresOn, setExpiresOn] = useState('')
+  const [accountSigning, setAccountSigning] = useState<{ id: string; note: string; actionHash: string } | null>(null)
+  const [escrowSigning, setEscrowSigning] = useState(false)
+  const po = useQuery({ queryKey: ['purchase-order', poId], queryFn: () => getPurchaseOrder(poId!), enabled: known && !!poId, retry: false })
+  const vendor = useQuery({ queryKey: ['vendor', vendorId], queryFn: () => getVendor(vendorId!), enabled: known, retry: false })
+  const pending = useQuery({ queryKey: ['vendor-verifications', vendorId, 'escrow_only'], queryFn: () => getPendingEscrowAccount(vendorId!), enabled: known, retry: false })
+  const account = vendor.data?.accounts.find((a) => a.kind === 'bank_account' && (a.status === 'escrow_only' || a.status === 'verified'))
+  const amount = po.data?.total_vnd
+  const preview = useQuery({
+    queryKey: ['escrow-preview', poId, account?.vendor_account_id, amount],
+    queryFn: () => getEscrowPreview(poId!, account!.vendor_account_id, amount!),
+    enabled: owner && !!account && amount !== undefined,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  const write = useMutation({
+    mutationFn: (execute: () => Promise<unknown>) => execute(),
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['vendor', vendorId] }),
+      qc.invalidateQueries({ queryKey: ['vendor-verifications', vendorId] }),
+      qc.invalidateQueries({ queryKey: ['purchase-order', poId] }),
+      qc.invalidateQueries({ queryKey: ['escrow-preview'] }),
+      qc.invalidateQueries({ queryKey: ['escrow'] }),
+      invalidateInvoice(qc, invoice.invoice_id),
+    ]),
+  })
+  const previewAccount = useMutation({
+    mutationFn: ({ id, note }: { id: string; note: string }) => previewVendorVerification(id, note),
+    onSuccess: ({ action_hash }, { id, note }) => setAccountSigning({ id, note, actionHash: action_hash }),
+  })
+  if (!known) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
+  if (!poId) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
+  const error = write.error ?? previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error
+  if (!po.data || !vendor.data || pending.data === undefined) return <ErrorLine error={error ? actionError(error) : null} />
+
+  const label = (a: VendorAccount) => `${a.bank_name ?? a.bank_code ?? ''} ${a.account_number_masked ?? ''}, ${a.account_name}`.trim()
+  const p = pending.data
+  const busy = write.isPending || previewAccount.isPending
+  return <EscrowSetup
+    po={{ total_vnd: po.data.total_vnd }}
+    account={account && label(account)}
+    pending={p ? `${p.proposed_account.bank_code} ${p.proposed_account.account_number}, ${p.proposed_account.account_name}` : undefined}
+    expiresOn={expiresOn || undefined}
+    preview={preview.data && { ...preview.data, amount_vnd: po.data.total_vnd }}
+    busy={busy}
+    error={error ? actionError(error) : null}
+    accountForm={<ProposedAccountForm busy={busy} submitLabel="Ghi nhận tài khoản công ty (chỉ nhận cọc)" onSubmit={(proposed) => write.mutate(() => createAccountChange(vendorId!, invoice.invoice_id, proposed, 'escrow_only'))} />}
+    expiryField={<label className="block">
+      <span className="text-xs text-muted">Ngày hết hạn cọc, quá hạn tự hoàn về ví</span>
+      <input type="date" min={today} value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
+    </label>}
+    onStartAccount={p && owner ? (note) => {
+      write.reset()
+      previewAccount.mutate({ id: p.verification_id, note })
+    } : undefined}
+    onStartEscrow={owner && expiresOn && preview.data ? () => {
+      write.reset()
+      setEscrowSigning(true)
+    } : undefined}
+    renderAccountSigning={p && accountSigning?.id === p.verification_id ? () => <RealStepUp
+      actionHash={accountSigning.actionHash}
+      summary={`ghi nhận ${p.proposed_account.bank_code} ${p.proposed_account.account_number} chỉ để nhận cọc`}
+      onCancel={() => setAccountSigning(null)}
+      onProof={async (proof) => {
+        try {
+          await write.mutateAsync(() => approveVendorVerification(accountSigning.id, proof, accountSigning.note))
+        } finally {
+          setAccountSigning(null)
+        }
+      }}
+    /> : undefined}
+    renderEscrowSigning={account && preview.data && escrowSigning ? () => <RealStepUp
+      actionHash={preview.data.action_hash}
+      summary={`đặt cọc ${vnd(po.data.total_vnd)} vào ${label(account)}`}
+      onCancel={() => setEscrowSigning(false)}
+      onProof={async (proof) => {
+        try {
+          await write.mutateAsync(() => createEscrow({
+            purchase_order_id: po.data.purchase_order_id, vendor_account_id: account.vendor_account_id, amount_vnd: po.data.total_vnd,
+            expires_on: expiresOn, source_invoice_id: invoice.invoice_id, auth_proof: proof,
+          }))
+        } finally {
+          setEscrowSigning(false)
+        }
+      }}
+    /> : undefined}
+  />
+}
+
+function EscrowSetup({ po, account, pending, expiresOn, preview, busy, error, accountForm, expiryField, onStartAccount, onStartEscrow, renderAccountSigning, renderEscrowSigning }: {
+  po: { total_vnd: number; item?: string }
+  account?: string
+  pending?: string
+  expiresOn?: string
+  preview?: { amount_vnd: number; gate_decision: string; gate_reasons: { code: string; detail: string }[] } | null
+  busy?: boolean
+  error: string | null
+  accountForm?: ReactNode
+  expiryField?: ReactNode
+  onStartAccount?: (note: string) => void
+  onStartEscrow?: () => void
+  renderAccountSigning?: (note: string) => ReactNode
+  renderEscrowSigning?: () => ReactNode
+}) {
+  const [note, setNote] = useState('')
   return (
     <div className="space-y-3 text-[13px]">
       <p className="leading-relaxed text-muted">Cọc nằm ở MoMo, không tới tay người bán. Chỉ giải ngân khi quán xác nhận nhận đủ hàng và bạn duyệt; quá hạn thì tự hoàn về ví.</p>
       <Steps
         steps={[
-          { label: 'Ghi nhận tài khoản công ty của người bán (chỉ nhận cọc)', meta: account ? `${account.bank_name} ${account.account_number}, ${account.account_name}` : pending ? `${pending.proposed_account.bank_name} ${pending.proposed_account.account_number}, ${pending.proposed_account.account_name}` : 'Chưa có, xin người bán tài khoản đứng tên công ty', state: account ? 'done' : 'running' },
-          { label: `Đặt cọc ${vnd(po.total_vnd)} cho đơn đặt ${po.lines[0]?.name.toLowerCase()}`, meta: preview ? `Hết hạn ${dayLabel(preview.expires_on)}` : undefined, state: account ? 'running' : 'todo' },
+          { label: 'Ghi nhận tài khoản công ty của người bán (chỉ nhận cọc)', meta: account ?? pending ?? 'Chưa có, xin người bán tài khoản đứng tên công ty', state: account ? 'done' : 'running' },
+          { label: `Đặt cọc ${vnd(po.total_vnd)} cho đơn đặt ${po.item ?? 'hàng'}`, meta: expiresOn ? `Hết hạn ${dayLabel(expiresOn)}` : undefined, state: account ? 'running' : 'todo' },
           { label: 'Quán xác nhận nhận hàng, bạn duyệt giải ngân', state: 'todo' },
         ]}
       />
-      {!account && pending && (signing === 'account' ? (
-        <StepUp
-          actionHash={core.verificationActionHash(pending.verification_id)}
-          summary={`ghi nhận ${pending.proposed_account.bank_name} ${pending.proposed_account.account_number} chỉ để nhận cọc`}
-          onCancel={() => setSigning(null)}
-          onProof={(proof) => run(() => core.approveVerification(pending.verification_id, proof, note)) ?? setSigning(null)}
-        />
-      ) : (
+      {!account && !pending && accountForm}
+      {!account && pending && (renderAccountSigning?.(note) ?? (
         <div className="space-y-2">
           <label className="block">
             <span className="text-xs text-muted">Bằng chứng tài khoản đứng tên công ty</span>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ví dụ: đã đối chiếu giấy phép kinh doanh và sao kê" className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
           </label>
-          <Button variant="primary" className="w-full" disabled={!note.trim()} onClick={() => setSigning('account')}>Xác thực ghi nhận tài khoản</Button>
+          <Button variant="primary" className="w-full" disabled={!note.trim() || busy || !onStartAccount} onClick={() => onStartAccount?.(note.trim())}>Xác thực ghi nhận tài khoản</Button>
         </div>
       ))}
-      {account && preview && (signing === 'escrow' ? (
-        <StepUp
-          actionHash={preview.action_hash}
-          summary={`đặt cọc ${vnd(preview.amount_vnd)} vào ${account.bank_name} ${account.account_number}`}
-          onCancel={() => setSigning(null)}
-          onProof={(proof) => run(() => core.createEscrow({ purchase_order_id: po.purchase_order_id, vendor_account_id: account.vendor_account_id, source_invoice_id: invoice.invoice_id, auth_proof: proof })) ?? setSigning(null)}
-        />
-      ) : (
+      {account && preview && (renderEscrowSigning?.() ?? (
         <>
           {preview.gate_decision === 'DENY' && <Notice tone="red">{preview.gate_reasons.map((r) => r.detail).join(' ')}</Notice>}
-          <Button variant="primary" className="w-full" disabled={preview.gate_decision === 'DENY'} onClick={() => setSigning('escrow')}>
+          {expiryField}
+          <Button variant="primary" className="w-full" disabled={preview.gate_decision === 'DENY' || busy || !onStartEscrow} onClick={onStartEscrow}>
             <Landmark size={15} aria-hidden /> Đặt cọc tạm giữ {vnd(preview.amount_vnd)}
           </Button>
         </>
@@ -972,9 +1107,8 @@ function EscrowSetup({ invoice }: { invoice: Invoice }) {
   )
 }
 
-function EscrowHeld({ invoice }: { invoice: Invoice }) {
+function SandboxEscrowHeld({ invoice }: { invoice: Invoice }) {
   const s = useSandbox()
-  const [approving, setApproving] = useState(false)
   const { error, run } = useRun()
   const escrow = s.escrows.find((e) => e.purchase_order_id === invoice.purchase_order_id && e.status === 'held')
   const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
@@ -982,25 +1116,110 @@ function EscrowHeld({ invoice }: { invoice: Invoice }) {
   const approved = s.approvals.some((a) => a.invoice_id === invoice.invoice_id && a.status === 'active' && a.channel === 'escrow')
   const store = s.stores.find((x) => x.store_id === po?.store_id)?.name
   if (!escrow || !po) return null
+  return <EscrowHeld
+    amount_vnd={escrow.amount_vnd}
+    expiresOn={escrow.expires_on}
+    store={store}
+    receipt={gr && { meta: `${gr.confirmed_by}, ${shortTime(gr.confirmed_at)}` }}
+    approved={approved}
+    goods={po.lines.map((l) => `${l.quantity} ${l.name.toLowerCase()}`).join(', ')}
+    error={error}
+    onConfirm={() => run(() => core.confirmGoodsReceipt(po.purchase_order_id, po.lines.map((l) => ({ sku: l.sku, quantity_received: l.quantity })), `Quản lý ${store}`))}
+    renderApprove={(onCancel) => <ApproveFlow invoice={invoice} onCancel={onCancel} />}
+  />
+}
+
+function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
+  const qc = useQueryClient()
+  const owner = readSession()?.user.role === 'owner'
+  const id = invoice.invoice_id
+  const poId = invoice.purchase_order_id
+  const escrowId = invoice.escrow?.escrow_id
+  const [staleError, setStaleError] = useState<string | null>(null)
+  const escrow = useQuery({ queryKey: ['escrow', escrowId], queryFn: () => getEscrow(escrowId!), enabled: !!escrowId, retry: false })
+  const po = useQuery({ queryKey: ['purchase-order', poId], queryFn: () => getPurchaseOrder(poId!), enabled: !!poId, retry: false })
+  const stores = useQuery({ queryKey: ['stores'], queryFn: listStores, staleTime: Infinity })
+  // ApprovalSummary may not carry the channel; an escrow_held invoice can only be approved on the escrow channel.
+  const approved = invoice.approval?.status === 'active' && (invoice.approval.channel ?? 'escrow') === 'escrow'
+  const preview = useQuery({
+    queryKey: ['approval-preview', id],
+    queryFn: () => getApprovalPreview(id),
+    enabled: owner && !approved,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  const receive = useMutation({
+    mutationFn: (order: PurchaseOrderDetail) => confirmGoodsReceipt(order),
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['purchase-order', poId] }),
+      qc.invalidateQueries({ queryKey: ['escrow'] }),
+      invalidateInvoice(qc, id),
+    ]),
+  })
+  const error = receive.error ?? escrow.error ?? po.error ?? preview.error
+  if (!escrow.data || !po.data) return <ErrorLine error={error ? actionError(error) : null} />
+
+  const order = po.data
+  const receipt = order.goods_receipts[0]
+  return <EscrowHeld
+    amount_vnd={escrow.data.amount_vnd}
+    expiresOn={escrow.data.expires_on}
+    store={stores.data?.find((x) => x.store_id === order.store_id)?.name}
+    // confirmed_by is a user id with no name to show.
+    receipt={receipt && { meta: shortTime(receipt.confirmed_at) }}
+    approved={approved}
+    goods={order.lines.map((l) => `${Number(l.quantity)} ${l.sku}`).join(', ')}
+    busy={receive.isPending}
+    approveLoading={preview.isFetching || preview.isError}
+    error={staleError ?? (error ? actionError(error) : null)}
+    onConfirm={owner ? () => receive.mutate(order) : undefined}
+    renderApprove={owner ? (onCancel) => preview.data && <RealApproveFlow
+      invoice={invoice}
+      preview={preview.data}
+      onCancel={onCancel}
+      onStale={(stale) => {
+        setStaleError(stale.message)
+        onCancel()
+        void preview.refetch()
+      }}
+    /> : undefined}
+  />
+}
+
+function EscrowHeld({ amount_vnd, expiresOn, store, receipt, approved, goods, busy, approveLoading, error, onConfirm, renderApprove }: {
+  amount_vnd: number
+  expiresOn: string
+  store?: string
+  receipt?: { meta: string } | null
+  approved: boolean
+  goods: string
+  busy?: boolean
+  approveLoading?: boolean
+  error: string | null
+  onConfirm?: () => void
+  renderApprove?: RenderFlow
+}) {
+  const [approving, setApproving] = useState(false)
   return (
     <div className="space-y-3 text-[13px]">
       <Steps
         steps={[
-          { label: `Đang giữ cọc ${vnd(escrow.amount_vnd)} tại MoMo`, meta: `Hết hạn ${dayLabel(escrow.expires_on)}, quá hạn tự hoàn về ví`, state: 'done' },
-          { label: `${store} xác nhận nhận hàng`, meta: gr ? `${gr.confirmed_by}, ${shortTime(gr.confirmed_at)}` : undefined, state: gr ? 'done' : 'running' },
-          { label: 'Bạn duyệt giải ngân', state: approved ? 'done' : gr ? 'running' : 'todo' },
+          { label: `Đang giữ cọc ${vnd(amount_vnd)} tại MoMo`, meta: `Hết hạn ${dayLabel(expiresOn)}, quá hạn tự hoàn về ví`, state: 'done' },
+          { label: `${store} xác nhận nhận hàng`, meta: receipt?.meta, state: receipt ? 'done' : 'running' },
+          { label: 'Bạn duyệt giải ngân', state: approved ? 'done' : receipt ? 'running' : 'todo' },
         ]}
       />
-      {!gr && (
+      {!receipt && onConfirm && (
         <div className="rounded-xl border border-dashed border-line px-3 py-2.5">
           <p className="mb-2 text-xs text-muted">Môi trường thử: đóng vai quản lý {store}</p>
-          <Button variant="outline" size="sm" className="w-full" onClick={() => run(() => core.confirmGoodsReceipt(po.purchase_order_id, po.lines.map((l) => ({ sku: l.sku, quantity_received: l.quantity })), `Quản lý ${store}`))}>
-            <PackageCheck size={15} aria-hidden /> Xác nhận đã nhận đủ {po.lines.map((l) => `${l.quantity} ${l.name.toLowerCase()}`).join(', ')}
+          <Button variant="outline" size="sm" className="w-full" disabled={busy} onClick={onConfirm}>
+            <PackageCheck size={15} aria-hidden /> Xác nhận đã nhận đủ {goods}
           </Button>
         </div>
       )}
-      {!approved && (approving ? <ApproveFlow invoice={invoice} onCancel={() => setApproving(false)} /> : <Button variant="primary" className="w-full" onClick={() => setApproving(true)}>Duyệt giải ngân {vnd(escrow.amount_vnd)}</Button>)}
-      {approved && !gr && <Notice tone="muted">Đã duyệt. MoMo tự giải ngân ngay khi quán xác nhận nhận hàng.</Notice>}
+      {!approved && renderApprove && (approving ? renderApprove(() => setApproving(false)) : <Button variant="primary" className="w-full" disabled={approveLoading} onClick={() => setApproving(true)}>Duyệt giải ngân {vnd(amount_vnd)}</Button>)}
+      {approved && !receipt && <Notice tone="muted">Đã duyệt. MoMo tự giải ngân ngay khi quán xác nhận nhận hàng.</Notice>}
       <ErrorLine error={error} />
     </div>
   )

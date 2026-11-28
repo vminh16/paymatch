@@ -26,7 +26,7 @@ function invoice(id: string, over: Partial<ApiInvoice>): ApiInvoice {
     subtotal_vnd: 31_000_000, vat_total_vnd: 2_480_000,
     lines: [{ line_id: 'lin_1', position: 1, item_code: null, name: u('Sữa tươi 1L'), unit: u('thùng'), quantity: '100', unit_price: '310000', amount_vnd: 31_000_000, vat_rate: '8%' }],
     untrusted: { seller_name: u('CÔNG TY SỮA MẪU'), seller_address: u('Quận 7'), seller_bank_account: { number: '0123456789', bank_name: 'ACB' }, other_info: [], messages: [] },
-    brief: { job_id: 'job_1', lines: [u('Tờ trình dòng 1')] }, approval: null, payment: null, allowed_actions: [],
+    brief: { job_id: 'job_1', lines: [u('Tờ trình dòng 1')] }, approval: null, payment: null, escrow: null, purchase_order_id: null, allowed_actions: [],
     ...over,
   }
 }
@@ -213,6 +213,61 @@ export function accountChangeFetch({ callback, stale = false, acceptAccount = fa
     if (url === `${VERIFICATION_API}:reject`) {
       verification = { ...verification, status: 'rejected' }
       return reply(200, verification)
+    }
+    return fallback(url, init)
+  }
+}
+
+export const ESCROW_INVOICE_ID = 'inv_escrow_fixture'
+export const PO_API = '/m/purchase-orders/po_fixture'
+export const ESCROW_PREVIEW_API = `${PO_API}/escrow-preview?vendor_account_id=vac_fixture&amount_vnd=8424000`
+export const ESCROW_NOTE = 'Đã đối chiếu giấy phép kinh doanh'
+
+// F7 on one red invoice; `stage` picks where the flow starts.
+export function escrowFetch({ stage, withPo = true, unknownVendor = false, deny = false }: {
+  stage: 'no_account' | 'pending_account' | 'account' | 'held'; withPo?: boolean; unknownVendor?: boolean; deny?: boolean
+}) {
+  const held = stage === 'held'
+  let hasAccount = stage === 'account' || held
+  let receipts: unknown[] = []
+  const detail = invoice(ESCROW_INVOICE_ID, {
+    status: held ? 'escrow_held' : 'blocked', severity: 'red', reason_codes: unknownVendor ? ['PERSONAL_ACCOUNT', 'UNKNOWN_VENDOR'] : ['PERSONAL_ACCOUNT'],
+    allowed_actions: ['reject'], purchase_order_id: withPo ? 'po_fixture' : null, escrow: held ? { escrow_id: 'esc_fixture', status: 'held' } : null,
+  })
+  const verification = {
+    verification_id: 'vvf_fixture', vendor_id: 'ven_1', target_status: 'escrow_only', status: 'pending',
+    proposed_account: { bank_code: 'BIDV', account_number: '31410009988776', account_name: 'Công ty Hương Việt' }, callback: null,
+  }
+  const fallback = decisionFetch()
+  return (url: string, init?: RequestInit) => {
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}`) return reply(200, detail)
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}/findings`) return reply(200, [])
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}/approval-preview`) {
+      return reply(200, { invoice_id: ESCROW_INVOICE_ID, job_id: 'job_1', intent_hash: 'i', payee: null, amount_vnd: 8_424_000, channel: 'escrow', gate_decision: 'REQUIRE_APPROVAL', allowed_methods: ['single'], verification_required: false, phone_on_file_masked: null, gate_reasons: [], action_hash: 'h', expires_at: '2099-12-01T00:00:00Z' })
+    }
+    if (url === PO_API) {
+      return reply(200, { purchase_order_id: 'po_fixture', vendor_id: 'ven_1', store_id: STORE.store_id, lines: [{ sku: 'SUG-LIQ', quantity: '120.000000', unit_price: '65000' }], total_vnd: 8_424_000, status: 'open', goods_receipts: receipts })
+    }
+    if (url === VENDOR_API) {
+      return reply(200, {
+        name: 'Công ty Hương Việt', phone_on_file_masked: '090***432',
+        accounts: hasAccount ? [{ vendor_account_id: 'vac_fixture', account_name: 'Công ty Hương Việt', kind: 'bank_account', status: 'escrow_only', bank_code: 'BIDV', bank_name: 'BIDV', account_number_masked: '••••8776' }] : [],
+      })
+    }
+    if (url === VERIFICATIONS_API) return reply(200, { items: stage === 'pending_account' ? [verification] : [], next_cursor: null })
+    if (url === STEP_UP_PREVIEW_API) return reply(200, { action_hash: 'verification_preview_hash' })
+    if (url === `${VERIFICATION_API}:approve`) {
+      hasAccount = true
+      return reply(200, { verification: { ...verification, status: 'approved' } })
+    }
+    if (url === ESCROW_PREVIEW_API) {
+      return reply(200, { action_hash: 'escrow_preview_hash', gate_decision: deny ? 'DENY' : 'REQUIRE_APPROVAL', gate_reasons: deny ? [{ code: 'LOW_BALANCE', detail: 'Ví không đủ số dư để đặt cọc.' }] : [] })
+    }
+    if (url === '/m/escrows') return reply(201, { escrow_id: 'esc_fixture', status: 'held', amount_vnd: 8_424_000, expires_on: '2026-12-12' })
+    if (url === '/m/escrows/esc_fixture') return reply(200, { escrow_id: 'esc_fixture', status: 'held', amount_vnd: 8_424_000, expires_on: '2026-12-12' })
+    if (url === '/m/goods-receipts') {
+      receipts = [{ goods_receipt_id: 'grn_fixture', confirmed_by: 'usr_fixture', confirmed_at: ts }]
+      return reply(201, receipts[0])
     }
     return fallback(url, init)
   }

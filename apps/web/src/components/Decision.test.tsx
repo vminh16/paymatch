@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveSession } from '../lib/session'
-import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, investigationFetch } from '../test/api-fixtures'
+import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch } from '../test/api-fixtures'
 import { DecisionArea } from './Decision'
 
 let closeStream: (() => void) | undefined
@@ -186,3 +186,89 @@ it.each([['confirmed', confirmedButton, approveButton], ['denied_by_vendor', den
     expect(posts()).toEqual([[`${VERIFICATION_API}:record-callback`, { result }]])
   },
 )
+
+function showEscrow(options: Parameters<typeof escrowFetch>[0], role: 'owner' | 'accountant' = 'owner') {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: [] }, momo_token: 'momo-token' })
+  const fetch = vi.fn(escrowFetch(options))
+  vi.stubGlobal('fetch', fetch)
+  render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={ESCROW_INVOICE_ID} /></QueryClientProvider>)
+  return { fetch, posts: () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [url, JSON.parse(String(init?.body))]) }
+}
+
+async function signWithOtp() {
+  expect(await screen.findByText(/Môi trường thử: mã là/)).toHaveTextContent('654321')
+  fireEvent.change(screen.getByLabelText(/Mã OTP/), { target: { value: '654321' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }))
+}
+
+it('records the escrow_only evidence note, previews it, signs and approves the verification', async () => {
+  const { posts } = showEscrow({ stage: 'pending_account' })
+  expect(await screen.findByText('BIDV 31410009988776, Công ty Hương Việt')).toBeVisible()
+  const button = screen.getByRole('button', { name: 'Xác thực ghi nhận tài khoản' })
+  expect(button).toBeDisabled()
+  fireEvent.change(screen.getByPlaceholderText(/Ví dụ/), { target: { value: ESCROW_NOTE } })
+  fireEvent.click(button)
+  await signWithOtp()
+  await waitFor(() => expect(posts()).toEqual([
+    [STEP_UP_PREVIEW_API, { action: 'approve_vendor_verification', resource_id: 'vvf_fixture', payload: { evidence_note: ESCROW_NOTE } }],
+    [CHALLENGE_API, { momo_token: 'momo-token', action_hash: 'verification_preview_hash' }],
+    [VERIFY_API, { otp: '654321' }],
+    [`${VERIFICATION_API}:approve`, { auth_proof: 'proof_from_sim', evidence_note: ESCROW_NOTE }],
+  ]))
+  expect(await screen.findByRole('button', { name: /Đặt cọc tạm giữ/ })).toBeVisible()
+})
+
+it('offers the company-account form as escrow_only when no account or verification exists', async () => {
+  const { posts } = showEscrow({ stage: 'no_account' })
+  fireEvent.change(await screen.findByLabelText('Mã ngân hàng'), { target: { value: 'BIDV' } })
+  fireEvent.change(screen.getByLabelText('Số tài khoản'), { target: { value: '3141' } })
+  fireEvent.change(screen.getByLabelText('Tên chủ tài khoản'), { target: { value: 'Công ty Hương Việt' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận tài khoản công ty (chỉ nhận cọc)' }))
+  await waitFor(() => expect(posts()).toEqual([[`${VENDOR_API}/account-changes`, {
+    target_status: 'escrow_only',
+    proposed_account: { bank_code: 'BIDV', account_number: '3141', account_name: 'Công ty Hương Việt' },
+    origin: { kind: 'invoice', ref_id: ESCROW_INVOICE_ID },
+  }]]))
+})
+
+it('previews the escrow, signs with its action_hash and creates it with the chosen expiry', async () => {
+  const { posts } = showEscrow({ stage: 'account' })
+  const deposit = await screen.findByRole('button', { name: 'Đặt cọc tạm giữ 8.424.000đ' })
+  expect(deposit).toBeDisabled()
+  fireEvent.change(screen.getByLabelText(/Ngày hết hạn cọc/), { target: { value: '2099-12-12' } })
+  fireEvent.click(deposit)
+  await signWithOtp()
+  await waitFor(() => expect(posts()).toEqual([
+    [CHALLENGE_API, { momo_token: 'momo-token', action_hash: 'escrow_preview_hash' }],
+    [VERIFY_API, { otp: '654321' }],
+    ['/m/escrows', {
+      purchase_order_id: 'po_fixture', vendor_account_id: 'vac_fixture', amount_vnd: 8_424_000, expires_on: '2099-12-12',
+      source_invoice_id: ESCROW_INVOICE_ID, auth_proof: 'proof_from_sim',
+    }],
+  ]))
+})
+
+it('shows the Gate reason and blocks the deposit when the escrow preview is denied', async () => {
+  showEscrow({ stage: 'account', deny: true })
+  expect(await screen.findByText('Ví không đủ số dư để đặt cọc.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Đặt cọc tạm giữ 8.424.000đ' })).toBeDisabled()
+})
+
+it('explains a missing purchase order or an unregistered vendor instead of offering a deposit', async () => {
+  showEscrow({ stage: 'no_account', withPo: false })
+  expect(await screen.findByText(/Cần một đơn đặt hàng/)).toBeVisible()
+  cleanup()
+  showEscrow({ stage: 'no_account', unknownVendor: true })
+  expect(await screen.findByText(/Người bán chưa có trong danh bạ/)).toBeVisible()
+})
+
+it('confirms the goods receipt for the held escrow and enables the release approval', async () => {
+  const { posts } = showEscrow({ stage: 'held' })
+  expect(await screen.findByText(/Đang giữ cọc 8.424.000đ tại MoMo/)).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Duyệt giải ngân 8.424.000đ' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: /Xác nhận đã nhận đủ 120 SUG-LIQ/ }))
+  await waitFor(() => expect(posts()).toEqual([['/m/goods-receipts', {
+    purchase_order_id: 'po_fixture', store_id: 'sto_q1', lines: [{ sku: 'SUG-LIQ', quantity_received: '120.000000' }],
+  }]]))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Xác nhận đã nhận đủ/ })).toBeNull())
+})
