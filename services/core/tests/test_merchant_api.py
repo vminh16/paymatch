@@ -2418,3 +2418,211 @@ def test_stored_letter_is_hidden_without_vendor_or_stored_rejection_reason(invoi
     fetched = client.get(path + '/adjustment-request', params={'reason_code': 'DUPLICATE_INVOICE'}, headers=headers['accountant'])
     assert fetched.status_code == 404, fetched.text
     assert fetched.json()['code'] == 'NOT_FOUND'
+
+
+@pytest.mark.parametrize("limits, expected", [
+    ({"per_invoice_vnd": 700, "per_day_vnd": 900}, None),
+    ({"per_invoice_vnd": 701, "per_day_vnd": 900}, "MANDATE_ABOVE_PLATFORM_CEILING"),
+    ({"per_invoice_vnd": 700, "per_day_vnd": 901}, "MANDATE_ABOVE_PLATFORM_CEILING"),
+])
+def test_mandate_ceiling_checks_use_platform_policy(limits, expected):
+    from core.merchant.domain.mandates import mandate_validation_error
+
+    assert mandate_validation_error(
+        {"limits": limits, "bulk_approvable": []},
+        {"auto_pay_per_invoice_vnd": 700, "auto_pay_per_day_vnd": 900},
+    ) == expected
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("HIDDEN_INSTRUCTION", "VALIDATION_FAILED"),
+    ("PAYEE_CHANGE_REQUEST", "VALIDATION_FAILED"),
+    ("NON_XML_SOURCE", None),
+    ("CROSS_ALERT_HIT", None),
+])
+def test_mandate_rejects_red_reason_codes(code, expected):
+    from core.merchant.domain.mandates import mandate_validation_error
+
+    assert mandate_validation_error(
+        {"limits": {"per_invoice_vnd": 100, "per_day_vnd": 200},
+         "bulk_approvable": [{"reason_codes": [code], "max_amount_vnd": 100}]},
+        {"auto_pay_per_invoice_vnd": 700, "auto_pay_per_day_vnd": 900},
+    ) == expected
+
+
+def _mandate_payload():
+    return {
+        "mode": "auto_pay", "limits": {"per_invoice_vnd": 1000, "per_day_vnd": 2000},
+        "auto_pay_vendor_ids": [], "channel_rules": [{"invoice_type": "goods", "channel": "bank_transfer"}],
+        "bulk_approvable": [], "auto_pay_window": {"start": "08:00", "end": "18:00"},
+    }
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("path, body", [
+    ("/m/mandates", {**_mandate_payload(), "auth_proof": "proof"}),
+    ("/m/auto-pay-suspensions/ven_" + "1" * 26 + ":lift", {"auth_proof": "proof"}),
+])
+def test_mandate_and_suspension_writes_deny_accountant(vendor_actions, path, body):
+    response = _vendor_post(vendor_actions, path, body, role="accountant")
+    assert response.status_code == 403
+    assert response.json()["code"] == "ROLE_NOT_ALLOWED"
+
+
+@pytest.mark.db
+def test_sign_mandate_new_version_and_reads(vendor_actions):
+    from paymatch_contracts import Mandate, PlatformLimits
+
+    client, headers, _, identity = vendor_actions
+    previous = client.get("/m/mandate", headers=headers["owner"])
+    assert previous.status_code == 200
+    limits = client.get("/m/platform-limits", headers=headers["accountant"])
+    assert limits.status_code == 200
+    PlatformLimits.model_validate(limits.json())
+    payload = _mandate_payload()
+    preview = client.post("/m/step-up-previews", json={
+        "action": "sign_mandate", "resource_id": TENANT_A, "payload": payload,
+    }, headers=headers["owner"])
+    assert preview.status_code == 200, preview.text
+    body = {**payload, "auth_proof": identity.issue_auth_proof(OWNER_A, preview.json()["action_hash"])}
+    created = _vendor_post(vendor_actions, "/m/mandates", body, key="sign-mandate")
+    assert created.status_code == 201, created.text
+    mandate = Mandate.model_validate(created.json())
+    assert mandate.version == previous.json()["version"] + 1
+    assert mandate.signed.by_user_id == OWNER_A
+    assert mandate.signed.method == "otp"
+    assert client.get("/m/mandate", headers=headers["accountant"]).json() == created.json()
+    assert client.get("/m/mandates", headers=headers["owner"]).json()[0] == created.json()
+    assert client.get("/m/mandates", headers=headers["accountant"]).status_code == 403
+    assert _vendor_post(vendor_actions, "/m/mandates", body, key="sign-mandate").json() == created.json()
+    replay = _vendor_post(vendor_actions, "/m/mandates", body)
+    assert replay.status_code == 403
+    assert replay.json()["code"] == "STEP_UP_INVALID"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("field", ["per_invoice_vnd", "per_day_vnd", "red_code", "other_payload"])
+def test_sign_mandate_rejects_invalid_limits_rules_and_proof(vendor_actions, field):
+    client, headers, _, identity = vendor_actions
+    payload = _mandate_payload()
+    preview = client.post("/m/step-up-previews", json={
+        "action": "sign_mandate", "resource_id": TENANT_A, "payload": payload,
+    }, headers=headers["owner"])
+    assert preview.status_code == 200, preview.text
+    proof = identity.issue_auth_proof(OWNER_A, preview.json()["action_hash"])
+    if field in ("per_invoice_vnd", "per_day_vnd"):
+        limits = client.get("/m/platform-limits", headers=headers["owner"]).json()
+        payload["limits"][field] = limits["auto_pay_" + field] + 1
+        expected = (422, "MANDATE_ABOVE_PLATFORM_CEILING")
+    elif field == "red_code":
+        payload["bulk_approvable"] = [{"reason_codes": ["HIDDEN_INSTRUCTION"], "max_amount_vnd": 100}]
+        expected = (422, "VALIDATION_FAILED")
+    else:
+        payload["mode"] = "ask_first"
+        expected = (403, "STEP_UP_INVALID")
+    response = _vendor_post(vendor_actions, "/m/mandates", {**payload, "auth_proof": proof})
+    assert (response.status_code, response.json()["code"]) == expected
+
+
+@pytest.mark.db
+def test_get_mandate_before_signed_is_not_found(vendor_actions, seeded_db):
+    client, headers, _, _ = vendor_actions
+    with seeded_db.connect() as conn:
+        conn.execute("DELETE FROM core.mandates WHERE tenant_id = %s", (TENANT_A,))
+    response = client.get("/m/mandate", headers=headers["accountant"])
+    assert response.status_code == 404
+
+
+@pytest.mark.db
+def test_lift_auto_pay_suspension(vendor_actions, seeded_db, fixed_clock):
+    from paymatch_contracts import AutoPaySuspension
+
+    client, headers, vendor_id, identity = vendor_actions
+    with seeded_db.connect() as conn:
+        invoice_id = _insert_vendor_test_invoice(conn, vendor_id, "HIDDEN_INSTRUCTION")
+        conn.execute(
+            "INSERT INTO core.auto_pay_suspensions "
+            "(suspension_id, tenant_id, vendor_id, reason_codes, source_invoice_id, suspended_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (new_id("sus"), TENANT_A, vendor_id, ["HIDDEN_INSTRUCTION"], invoice_id, fixed_clock.now()),
+        )
+    path = f"/m/auto-pay-suspensions/{vendor_id}:lift"
+    assert any(s["vendor_id"] == vendor_id for s in client.get(
+        "/m/auto-pay-suspensions", headers=headers["accountant"],
+    ).json())
+    preview_body = {"action": "lift_auto_pay_suspension", "resource_id": vendor_id, "payload": {}}
+    preview = client.post("/m/step-up-previews", json=preview_body, headers=headers["owner"])
+    assert preview.status_code == 200, preview.text
+    proof = identity.issue_auth_proof(OWNER_A, preview.json()["action_hash"])
+    response = _vendor_post(vendor_actions, path, {"auth_proof": proof}, key="lift")
+    assert response.status_code == 200, response.text
+    lifted = AutoPaySuspension.model_validate(response.json())
+    assert lifted.lifted_by == OWNER_A
+    assert lifted.lifted_at == fixed_clock.now()
+    assert _vendor_post(vendor_actions, path, {"auth_proof": proof}, key="lift").json() == response.json()
+    assert all(s["vendor_id"] != vendor_id for s in client.get(
+        "/m/auto-pay-suspensions", headers=headers["owner"],
+    ).json())
+    assert client.post("/m/step-up-previews", json=preview_body, headers=headers["owner"]).status_code == 404
+    assert _vendor_post(vendor_actions, path, {"auth_proof": proof}).status_code == 404
+
+
+@pytest.mark.db
+def test_lift_without_active_suspension_is_not_found(vendor_actions):
+    client, headers, vendor_id, _ = vendor_actions
+    path = f"/m/auto-pay-suspensions/{vendor_id}:lift"
+    assert _vendor_post(vendor_actions, path, {"auth_proof": "proof"}).status_code == 404
+    response = client.post("/m/step-up-previews", json={
+        "action": "lift_auto_pay_suspension", "resource_id": vendor_id, "payload": {},
+    }, headers=headers["owner"])
+    assert response.status_code == 404
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("action, resource, payload", [
+    ("sign_mandate", TENANT_A, {}),
+    ("sign_mandate", TENANT_A, {**_mandate_payload(), "limits": {"per_invoice_vnd": 9007199254740991, "per_day_vnd": 2000}}),
+    ("lift_auto_pay_suspension", "ven_" + "1" * 26, {"evidence_note": "unexpected"}),
+])
+def test_mandate_step_up_preview_rejects_invalid_payload(vendor_actions, action, resource, payload):
+    client, headers, _, _ = vendor_actions
+    response = client.post("/m/step-up-previews", json={
+        "action": action, "resource_id": resource, "payload": payload,
+    }, headers=headers["owner"])
+    assert response.status_code == 400
+    assert response.json()["code"] == "VALIDATION_FAILED"
+
+
+@pytest.mark.db
+def test_mandate_and_suspension_reads_and_previews_are_tenant_scoped(vendor_actions, seeded_db):
+    client, headers, _, _ = vendor_actions
+    with seeded_db.connect() as conn:
+        other = conn.execute(
+            "SELECT vendor_id, tenant_id FROM core.vendors WHERE tenant_id <> %s LIMIT 1", (TENANT_A,),
+        ).fetchone()
+    for path in ("/m/platform-limits", "/m/mandate", "/m/mandates", "/m/auto-pay-suspensions"):
+        assert client.get(path, headers=headers["store_manager"]).status_code == 403
+    response = client.post("/m/step-up-previews", json={
+        "action": "sign_mandate", "resource_id": other["tenant_id"], "payload": _mandate_payload(),
+    }, headers=headers["owner"])
+    assert response.status_code == 404
+    assert _vendor_post(vendor_actions, f"/m/auto-pay-suspensions/{other['vendor_id']}:lift", {
+        "auth_proof": "proof",
+    }).status_code == 404
+    mandate = client.get("/m/mandate", headers=headers["owner"]).json()
+    assert all(item["mandate_id"] == mandate["mandate_id"] for item in client.get(
+        "/m/mandates", headers=headers["owner"],
+    ).json())
+
+
+@pytest.mark.db
+def test_missing_platform_policy_fails_closed(vendor_actions, seeded_db):
+    client, headers, _, _ = vendor_actions
+    with seeded_db.connect() as conn:
+        conn.execute("DELETE FROM control.policies WHERE kind = 'platform_limits'")
+    for response in (
+        client.get("/m/platform-limits", headers=headers["accountant"]),
+        _vendor_post(vendor_actions, "/m/mandates", {**_mandate_payload(), "auth_proof": "proof"}),
+    ):
+        assert response.status_code == 503
+        assert response.json()["code"] == "UPSTREAM_UNAVAILABLE"

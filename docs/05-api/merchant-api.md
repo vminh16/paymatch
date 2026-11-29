@@ -89,9 +89,9 @@ Câu hỏi người dùng là `trusted` (người trong tenant viết) nhưng c�
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
-| GET | `/m/platform-limits` | O A | `PlatformLimits` |
+| GET | `/m/platform-limits` | O A | `PlatformLimits` từ policy đang active; không đọc được → `503 UPSTREAM_UNAVAILABLE` |
 | GET | `/m/mandate` | O A | `Mandate` hiện hành, hoặc `404` nếu chưa ký (mặc định `review_only`) |
-| GET | `/m/mandates` | O | lịch sử version |
+| GET | `/m/mandates` | O | `[Mandate]` lịch sử version, mới nhất trước |
 | POST | `/m/mandates` | O, step-up | `{mode, limits, auto_pay_vendor_ids, channel_rules, bulk_approvable, auto_pay_window, auth_proof}` → `201 Mandate` (version mới). Vượt trần → `422 MANDATE_ABOVE_PLATFORM_CEILING`; `bulk_approvable` chứa mã đỏ → `422 VALIDATION_FAILED` |
 | GET | `/m/auto-pay-suspensions` | O A | `[AutoPaySuspension]` đang hiệu lực (QT-03) |
 | POST | `/m/auto-pay-suspensions/{vendor_id}:lift` | O, step-up | `{auth_proof}` → `AutoPaySuspension` |

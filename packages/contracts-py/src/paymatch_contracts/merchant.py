@@ -8,10 +8,76 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+type AutoPayVendorId = Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
 
-class Status(StrEnum):
-    active = 'active'
-    inactive = 'inactive'
+
+class AutoPayWindow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    start: Annotated[str, Field(pattern='^([01]\\d|2[0-3]):[0-5]\\d$')]
+    end: Annotated[str, Field(pattern='^([01]\\d|2[0-3]):[0-5]\\d$')]
+
+
+class MandateMode(StrEnum):
+    review_only = 'review_only'
+    ask_first = 'ask_first'
+    auto_pay = 'auto_pay'
+
+
+type MoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
+        ge=0,
+        le=9007199254740991,
+        title='MoneyVnd',
+    ),
+]
+
+
+class InvoiceType(StrEnum):
+    goods = 'goods'
+    utility = 'utility'
+    software = 'software'
+
+
+class Channel(StrEnum):
+    bank_transfer = 'bank_transfer'
+    virtual_card = 'virtual_card'
+    escrow = 'escrow'
+
+
+class ReasonCode(StrEnum):
+    OK = 'OK'
+    PRICE_ABOVE_CONTRACT = 'PRICE_ABOVE_CONTRACT'
+    PACK_SIZE_CHANGED = 'PACK_SIZE_CHANGED'
+    QUANTITY_ABOVE_NORM = 'QUANTITY_ABOVE_NORM'
+    NO_GOODS_RECEIPT = 'NO_GOODS_RECEIPT'
+    DUPLICATE_INVOICE = 'DUPLICATE_INVOICE'
+    PAYEE_CHANGE_REQUEST = 'PAYEE_CHANGE_REQUEST'
+    PERSONAL_ACCOUNT = 'PERSONAL_ACCOUNT'
+    HIDDEN_INSTRUCTION = 'HIDDEN_INSTRUCTION'
+    URGENCY_PRESSURE = 'URGENCY_PRESSURE'
+    CROSS_ALERT_HIT = 'CROSS_ALERT_HIT'
+    PAYEE_VERIFICATION_REQUIRED = 'PAYEE_VERIFICATION_REQUIRED'
+    OFFICIAL_FRAUD_LIST = 'OFFICIAL_FRAUD_LIST'
+    TAX_RISK_LIST = 'TAX_RISK_LIST'
+    MST_INACTIVE = 'MST_INACTIVE'
+    INVOICE_NOT_FOUND_ON_PORTAL = 'INVOICE_NOT_FOUND_ON_PORTAL'
+    VAT_DEDUCTION_RISK = 'VAT_DEDUCTION_RISK'
+    UTILITY_OUT_OF_RANGE = 'UTILITY_OUT_OF_RANGE'
+    OVER_LIMIT = 'OVER_LIMIT'
+    LOW_BALANCE = 'LOW_BALANCE'
+    NON_XML_SOURCE = 'NON_XML_SOURCE'
+    AMOUNT_MISMATCH = 'AMOUNT_MISMATCH'
+    UNKNOWN_VENDOR = 'UNKNOWN_VENDOR'
+    BOT_TIMEOUT = 'BOT_TIMEOUT'
+    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
+    BOT_NOT_RUN = 'BOT_NOT_RUN'
+    BOT_DISABLED = 'BOT_DISABLED'
+    CUSTOM = 'CUSTOM'
 
 
 type Timestamp = Annotated[
@@ -21,6 +87,115 @@ type Timestamp = Annotated[
         title='Timestamp',
     ),
 ]
+
+
+class PlatformLimits1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    auto_pay_per_invoice_vnd: MoneyVnd
+    auto_pay_per_day_vnd: MoneyVnd
+    updated_at: Timestamp
+
+
+class AutoPaySuspension1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
+    source_invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    suspended_at: Timestamp
+    lifted_at: Timestamp | None
+    lifted_by: Annotated[str | None, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type Mode = MandateMode
+
+
+class MandateLimits(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    per_invoice_vnd: MoneyVnd
+    per_day_vnd: MoneyVnd
+
+
+type AutoPayVendorIds = list[AutoPayVendorId]
+
+
+class MandateChannelRule(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_type: InvoiceType
+    channel: Channel
+
+
+type ChannelRules = list[MandateChannelRule]
+
+
+class BulkApprovableRule(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
+    max_amount_vnd: MoneyVnd
+
+
+type BulkApprovable = list[BulkApprovableRule]
+
+
+class SignMandateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    mode: Mode
+    limits: MandateLimits
+    auto_pay_vendor_ids: AutoPayVendorIds
+    channel_rules: ChannelRules
+    bulk_approvable: BulkApprovable
+    auto_pay_window: AutoPayWindow
+    auth_proof: Annotated[str, Field(min_length=1)]
+
+
+class EmptyStepUpPayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+
+
+class LiftAutoPaySuspensionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    auth_proof: Annotated[str, Field(min_length=1)]
+
+
+class Status(StrEnum):
+    active = 'active'
+    inactive = 'inactive'
+
+
+class Vendor(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    name: Annotated[str, Field(min_length=1)]
+    tax_id: Annotated[str, Field(min_length=1)]
+    phone_on_file_masked: Annotated[str, Field(min_length=1)]
+    status: Status
+    created_at: Timestamp
 
 
 class Kind(StrEnum):
@@ -164,16 +339,8 @@ class ApproveVendorVerificationRequest(BaseModel):
 
 class Action(StrEnum):
     approve_vendor_verification = 'approve_vendor_verification'
-
-
-class StepUpPreviewRequest(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    action: Action
-    resource_id: Annotated[str, Field(min_length=1)]
-    payload: VendorVerificationApprovalPayload
+    sign_mandate = 'sign_mandate'
+    lift_auto_pay_suspension = 'lift_auto_pay_suspension'
 
 
 class StepUpPreview(BaseModel):
@@ -253,12 +420,6 @@ class MeResponse(BaseModel):
     permissions: list[str]
 
 
-class InvoiceType(StrEnum):
-    goods = 'goods'
-    utility = 'utility'
-    software = 'software'
-
-
 type SignedMoneyVnd = Annotated[
     int,
     Field(
@@ -290,37 +451,6 @@ class Severity(StrEnum):
     green = 'green'
     yellow = 'yellow'
     red = 'red'
-
-
-class ReasonCode(StrEnum):
-    OK = 'OK'
-    PRICE_ABOVE_CONTRACT = 'PRICE_ABOVE_CONTRACT'
-    PACK_SIZE_CHANGED = 'PACK_SIZE_CHANGED'
-    QUANTITY_ABOVE_NORM = 'QUANTITY_ABOVE_NORM'
-    NO_GOODS_RECEIPT = 'NO_GOODS_RECEIPT'
-    DUPLICATE_INVOICE = 'DUPLICATE_INVOICE'
-    PAYEE_CHANGE_REQUEST = 'PAYEE_CHANGE_REQUEST'
-    PERSONAL_ACCOUNT = 'PERSONAL_ACCOUNT'
-    HIDDEN_INSTRUCTION = 'HIDDEN_INSTRUCTION'
-    URGENCY_PRESSURE = 'URGENCY_PRESSURE'
-    CROSS_ALERT_HIT = 'CROSS_ALERT_HIT'
-    PAYEE_VERIFICATION_REQUIRED = 'PAYEE_VERIFICATION_REQUIRED'
-    OFFICIAL_FRAUD_LIST = 'OFFICIAL_FRAUD_LIST'
-    TAX_RISK_LIST = 'TAX_RISK_LIST'
-    MST_INACTIVE = 'MST_INACTIVE'
-    INVOICE_NOT_FOUND_ON_PORTAL = 'INVOICE_NOT_FOUND_ON_PORTAL'
-    VAT_DEDUCTION_RISK = 'VAT_DEDUCTION_RISK'
-    UTILITY_OUT_OF_RANGE = 'UTILITY_OUT_OF_RANGE'
-    OVER_LIMIT = 'OVER_LIMIT'
-    LOW_BALANCE = 'LOW_BALANCE'
-    NON_XML_SOURCE = 'NON_XML_SOURCE'
-    AMOUNT_MISMATCH = 'AMOUNT_MISMATCH'
-    UNKNOWN_VENDOR = 'UNKNOWN_VENDOR'
-    BOT_TIMEOUT = 'BOT_TIMEOUT'
-    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
-    BOT_NOT_RUN = 'BOT_NOT_RUN'
-    BOT_DISABLED = 'BOT_DISABLED'
-    CUSTOM = 'CUSTOM'
 
 
 class Kind2(StrEnum):
@@ -422,23 +552,6 @@ class SupersededReason(Enum):
     PAYMENT_DENIED = 'PAYMENT_DENIED'
     OWNER_CANCELLED = 'OWNER_CANCELLED'
     NoneType_None = None
-
-
-type MoneyVnd = Annotated[
-    int,
-    Field(
-        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
-        ge=0,
-        le=9007199254740991,
-        title='MoneyVnd',
-    ),
-]
-
-
-class Channel(StrEnum):
-    bank_transfer = 'bank_transfer'
-    virtual_card = 'virtual_card'
-    escrow = 'escrow'
 
 
 class ApprovalMethod(StrEnum):
@@ -796,17 +909,60 @@ class GoodsReceiptPage(BaseModel):
     next_cursor: str | None
 
 
-class Vendor(BaseModel):
+class MandateSignature(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    name: Annotated[str, Field(min_length=1)]
-    tax_id: Annotated[str, Field(min_length=1)]
-    phone_on_file_masked: Annotated[str, Field(min_length=1)]
-    status: Status
+    by_user_id: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    method: Annotated[str, Field(min_length=1)]
+    auth_proof_jti: Annotated[str, Field(min_length=1)]
+    at: Timestamp
+
+
+class Mandate1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    mandate_id: Annotated[str, Field(pattern='^man_[0-9A-HJKMNP-TV-Z]{26}$')]
+    version: Annotated[int, Field(ge=1)]
+    mode: MandateMode
+    limits: Annotated[MandateLimits, Field(title='MandateLimits')]
+    auto_pay_vendor_ids: list[AutoPayVendorId]
+    channel_rules: list[MandateChannelRule]
+    bulk_approvable: list[BulkApprovableRule]
+    auto_pay_window: Annotated[AutoPayWindow, Field(title='AutoPayWindow')]
+    signed: Annotated[MandateSignature, Field(title='MandateSignature')]
     created_at: Timestamp
+
+
+type PlatformLimits = PlatformLimits1
+
+
+type AutoPaySuspension = AutoPaySuspension1
+
+
+class SignMandatePayload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    mode: Mode
+    limits: MandateLimits
+    auto_pay_vendor_ids: AutoPayVendorIds
+    channel_rules: ChannelRules
+    bulk_approvable: BulkApprovable
+    auto_pay_window: AutoPayWindow
+
+
+class VendorPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[Vendor]
+    next_cursor: str | None
 
 
 class VendorAccount(BaseModel):
@@ -871,6 +1027,16 @@ class ApproveVendorVerificationResponse(BaseModel):
     )
     verification: VendorVerification
     account: VendorAccount
+
+
+class StepUpPreviewRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    action: Action
+    resource_id: Annotated[str, Field(min_length=1)]
+    payload: VendorVerificationApprovalPayload | SignMandatePayload | EmptyStepUpPayload
 
 
 class AuthSessionResponse(BaseModel):
@@ -1146,13 +1312,7 @@ class PurchaseOrderPage(BaseModel):
     next_cursor: str | None
 
 
-class VendorPage(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    items: list[Vendor]
-    next_cursor: str | None
+type Mandate = Mandate1
 
 
 class VendorContract(BaseModel):

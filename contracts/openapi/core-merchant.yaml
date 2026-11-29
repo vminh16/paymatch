@@ -9,7 +9,7 @@ info:
     (phiên đăng nhập, danh sách/chi tiết hóa đơn, tải lên hóa đơn, kết quả điều tra, xem trước duyệt,
     duyệt/từ chối hóa đơn, mẫu yêu cầu điều chỉnh, tiến trình job & SSE, hàng chờ duyệt, thông báo, reset demo).
     Các nhóm `/m/*` còn lại trong `docs/05-api/merchant-api.md` (hỏi đáp/báo cáo, duyệt hàng loạt,
-    mandate, thao tác ghi khác trên nhà cung cấp, cọc escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
+    thao tác ghi khác trên nhà cung cấp, cọc escrow, bot/skill tự tạo, lịch chi/trả ngay/hủy chi)
     chưa nằm trong bản hợp đồng này.
 
     **Quy ước chung:** JSON `snake_case`, tiền VND là `integer` (`_vnd`), số thập phân dạng chuỗi (`Decimal`),
@@ -44,7 +44,179 @@ tags:
   - name: Operations
     description: Đơn đặt hàng và phiếu nhập hàng
 
+  - name: Mandates
+    description: Ủy nhiệm chi và tạm ngưng tự chi theo nhà cung cấp
+
 paths:
+  /m/platform-limits:
+    get:
+      operationId: getPlatformLimits
+      summary: getPlatformLimits (O A)
+      tags:
+      - Mandates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformLimits'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/mandate:
+    get:
+      operationId: getMandate
+      summary: getMandate (O A)
+      tags:
+      - Mandates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/mandates:
+    get:
+      operationId: listMandates
+      summary: listMandates (O)
+      tags:
+      - Mandates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Mandate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: signMandate
+      summary: signMandate (O)
+      tags:
+      - Mandates
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mandate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: MANDATE_ABOVE_PLATFORM_CEILING or VALIDATION_FAILED (red reason
+            code)
+          content:
+            application/problem+json:
+              schema:
+                $ref: ../schemas/problem.schema.json
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignMandateRequest'
+      description: New mandate version; step-up sign_mandate with resource_id = tenant_id
+        and payload = body without auth_proof. Limits must not exceed active platform
+        ceilings; bulk_approvable must not contain red reason codes.
+  /m/auto-pay-suspensions:
+    get:
+      operationId: listAutoPaySuspensions
+      summary: listAutoPaySuspensions (O A)
+      tags:
+      - Mandates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AutoPaySuspension'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/auto-pay-suspensions/{vendor_id}:lift:
+    post:
+      operationId: liftAutoPaySuspension
+      summary: liftAutoPaySuspension (O)
+      tags:
+      - Mandates
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoPaySuspension'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      parameters:
+      - name: vendor_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LiftAutoPaySuspensionRequest'
   /m/healthz:
     get:
       operationId: healthz
@@ -2939,6 +3111,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /m/vendor-verifications/{verification_id}:record-callback:
     post:
       operationId: recordVendorVerificationCallback
@@ -3602,6 +3776,75 @@ components:
                 detail: Không kết nối được Payment Gate để xem trước điều kiện chi; nút Duyệt tạm khóa.
 
   schemas:
+    Mandate:
+      $ref: ../schemas/mandate.schema.json
+    PlatformLimits:
+      $ref: ../schemas/platform-limits.schema.json
+    AutoPaySuspension:
+      $ref: ../schemas/auto-pay-suspension.schema.json
+    SignMandatePayload:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - limits
+      - auto_pay_vendor_ids
+      - channel_rules
+      - bulk_approvable
+      - auto_pay_window
+      properties:
+        mode:
+          $ref: ../schemas/mandate.schema.json#/properties/mode
+        limits:
+          $ref: ../schemas/mandate.schema.json#/properties/limits
+        auto_pay_vendor_ids:
+          $ref: ../schemas/mandate.schema.json#/properties/auto_pay_vendor_ids
+        channel_rules:
+          $ref: ../schemas/mandate.schema.json#/properties/channel_rules
+        bulk_approvable:
+          $ref: ../schemas/mandate.schema.json#/properties/bulk_approvable
+        auto_pay_window:
+          $ref: ../schemas/mandate.schema.json#/properties/auto_pay_window
+    SignMandateRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - limits
+      - auto_pay_vendor_ids
+      - channel_rules
+      - bulk_approvable
+      - auto_pay_window
+      - auth_proof
+      properties:
+        mode:
+          $ref: ../schemas/mandate.schema.json#/properties/mode
+        limits:
+          $ref: ../schemas/mandate.schema.json#/properties/limits
+        auto_pay_vendor_ids:
+          $ref: ../schemas/mandate.schema.json#/properties/auto_pay_vendor_ids
+        channel_rules:
+          $ref: ../schemas/mandate.schema.json#/properties/channel_rules
+        bulk_approvable:
+          $ref: ../schemas/mandate.schema.json#/properties/bulk_approvable
+        auto_pay_window:
+          $ref: ../schemas/mandate.schema.json#/properties/auto_pay_window
+        auth_proof:
+          type: string
+          minLength: 1
+    EmptyStepUpPayload:
+      type: object
+      additionalProperties: false
+      properties: {}
+    LiftAutoPaySuspensionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - auth_proof
+      properties:
+        auth_proof:
+          type: string
+          minLength: 1
     VendorPage:
       type: object
       additionalProperties: false
@@ -3757,11 +4000,16 @@ components:
           type: string
           enum:
           - approve_vendor_verification
+          - sign_mandate
+          - lift_auto_pay_suspension
         resource_id:
           type: string
           minLength: 1
         payload:
-          $ref: '#/components/schemas/VendorVerificationApprovalPayload'
+          anyOf:
+          - $ref: '#/components/schemas/VendorVerificationApprovalPayload'
+          - $ref: '#/components/schemas/SignMandatePayload'
+          - $ref: '#/components/schemas/EmptyStepUpPayload'
     StepUpPreview:
       type: object
       additionalProperties: false
@@ -3774,6 +4022,8 @@ components:
           type: string
           enum:
           - approve_vendor_verification
+          - sign_mandate
+          - lift_auto_pay_suspension
         resource_id:
           type: string
         action_hash:

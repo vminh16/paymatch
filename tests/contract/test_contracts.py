@@ -72,6 +72,11 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/vendor-verifications/{verification_id}:approve",
     "/m/vendor-verifications/{verification_id}:reject",
     "/m/step-up-previews",
+    "/m/platform-limits",
+    "/m/mandate",
+    "/m/mandates",
+    "/m/auto-pay-suspensions",
+    "/m/auto-pay-suspensions/{vendor_id}:lift",
     "/m/demo:reset",
 }
 
@@ -1454,3 +1459,27 @@ def test_escrow_merchant_contracts():
     assert EscrowPreview.model_validate(preview)
     assert EscrowPage.model_validate({"items": [], "next_cursor": None})
     assert "purchase_order_id" in Invoice.model_fields
+
+
+def test_mandate_and_suspension_routes_and_step_up_contracts():
+    spec = yaml.safe_load(MERCHANT_SPEC_PATH.read_text())
+    for path, methods in {
+        "/m/platform-limits": ["get"], "/m/mandate": ["get"],
+        "/m/mandates": ["get", "post"], "/m/auto-pay-suspensions": ["get"],
+        "/m/auto-pay-suspensions/{vendor_id}:lift": ["post"],
+    }.items():
+        for method in methods:
+            assert method in spec["paths"].get(path, {}), path
+    from paymatch_contracts.merchant import SignMandatePayload, StepUpPreviewRequest
+
+    payload = {
+        "mode": "ask_first", "limits": {"per_invoice_vnd": 1000, "per_day_vnd": 2000},
+        "auto_pay_vendor_ids": [], "channel_rules": [], "bulk_approvable": [],
+        "auto_pay_window": {"start": "08:00", "end": "18:00"},
+    }
+    assert SignMandatePayload.model_validate(payload)
+    for action, resource, body in (
+        ("sign_mandate", "ten_" + "1" * 26, payload),
+        ("lift_auto_pay_suspension", "ven_" + "2" * 26, {}),
+    ):
+        assert StepUpPreviewRequest.model_validate({"action": action, "resource_id": resource, "payload": body})

@@ -31,6 +31,7 @@ from core.merchant.application.serializers import (
     serialize_job,
 )
 from core.merchant.domain.adjustment import adjustment_request_applies, build_adjustment_request_template
+from core.merchant.domain.mandates import mandate_validation_error
 from core.merchant.domain.operational_documents import price_purchase_order_lines
 from core.merchant.domain.vendor_verification import (
     account_name_matches_vendor,
@@ -50,6 +51,7 @@ from core.shared.jwt_tokens import ALLOWED_STRONG_AMR, Ed25519KeyManager, HttpJw
 from core.tools.adapters.http_gate import HttpGateAdapter
 from core.tools.adapters.http_sim_world import HttpSimWorldAdapter
 from core.tools.ports import GateClientPort, SimWorldToolPort, UpstreamToolError
+from paymatch_contracts import AutoPaySuspension, Mandate, PlatformLimits
 from paymatch_contracts import merchant as merchant_models
 
 logger = logging.getLogger(__name__)
@@ -947,18 +949,191 @@ def create_merchant_app(
             _store_idempotency(conn, **idem, status_code=200, response_body=response, now=now)
         return JSONResponse(status_code=200, content=response)
 
+    # ---- Mandates and auto-pay suspensions (merchant-api.md §5) ----
+
+    def platform_limits(conn: psycopg.Connection) -> dict[str, Any]:
+        policy = conn.execute(
+            "SELECT value, updated_at FROM control.policies "
+            "WHERE kind = 'platform_limits' AND status = 'active' LIMIT 1"
+        ).fetchone()
+        if policy is None:
+            raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Platform policy unavailable", "Không đọc được trần nền tảng.")
+        return PlatformLimits.model_validate({
+            **policy["value"], "updated_at": fmt_ts(policy["updated_at"]),
+        }).model_dump(mode="json")
+
+    def sign_mandate_payload(
+        conn: psycopg.Connection, payload: dict[str, Any], *, preview: bool = False,
+    ) -> dict[str, Any]:
+        validated = merchant_models.SignMandatePayload.model_validate(payload).model_dump(mode="json")
+        if code := mandate_validation_error(validated, platform_limits(conn)):
+            raise ProblemError(
+                400 if preview else 422, "VALIDATION_FAILED" if preview else code,
+                "Invalid mandate", "Hạn mức vượt trần nền tảng hoặc danh sách có mã lý do đỏ.",
+            )
+        return validated
+
+    def lift_suspension_payload(
+        conn: psycopg.Connection, tenant_id: str, vendor_id: str, payload: dict[str, Any], *, lock: bool = False,
+    ) -> dict[str, Any]:
+        merchant_models.EmptyStepUpPayload.model_validate(payload)
+        rows = conn.execute(
+            "SELECT suspension_id FROM core.auto_pay_suspensions "
+            "WHERE tenant_id = %s AND vendor_id = %s AND lifted_at IS NULL"
+            + (" FOR UPDATE" if lock else ""), (tenant_id, vendor_id),
+        ).fetchall()
+        if not rows:
+            raise ProblemError(404, "NOT_FOUND", "Active suspension not found", "Không có tạm ngưng tự chi đang hiệu lực.")
+        return {}
+
+    def mandate_data(row: dict[str, Any]) -> dict[str, Any]:
+        return Mandate.model_validate({
+            **{key: row[key] for key in Mandate.model_fields},
+            "created_at": fmt_ts(row["created_at"]),
+        }).model_dump(mode="json")
+
+    def suspension_data(row: dict[str, Any]) -> dict[str, Any]:
+        return AutoPaySuspension.model_validate({
+            key: row[key] for key in AutoPaySuspension.model_fields
+        }).model_dump(mode="json")
+
+    @app.get("/m/platform-limits", response_model=merchant_models.PlatformLimits)
+    def get_platform_limits(
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            return platform_limits(conn)
+
+    @app.get("/m/mandate", response_model=merchant_models.Mandate)
+    def get_mandate(
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            row = conn.execute(
+                "SELECT * FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
+                (principal.tenant_id,),
+            ).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Mandate not found", "Chưa có mandate được ký.")
+        return mandate_data(row)
+
+    @app.get("/m/mandates", response_model=list[merchant_models.Mandate])
+    def list_mandates(
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> list[dict[str, Any]]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                "SELECT * FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC", (principal.tenant_id,),
+            ).fetchall()
+        return [mandate_data(row) for row in rows]
+
+    @app.post("/m/mandates", status_code=201, response_model=merchant_models.Mandate)
+    def sign_mandate(
+        body: merchant_models.SignMandateRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            # Serialize version allocation even when the tenant has no signed mandate yet.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("mandate:" + principal.tenant_id,))
+            payload = sign_mandate_payload(conn, body.model_dump(mode="json", exclude={"auth_proof"}))
+            expected = action_hash("sign_mandate", principal.tenant_id, sha256_jcs(payload))
+            claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected)
+            _consume_step_up_proof(conn, principal, claims["jti"], expected, now)
+            latest = conn.execute(
+                "SELECT version FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
+                (principal.tenant_id,),
+            ).fetchone()
+            result = {
+                **payload, "mandate_id": new_id("man"), "version": latest["version"] + 1 if latest else 1,
+                "signed": {"by_user_id": principal.user_id,
+                           "method": next(method for method in claims["amr"] if method in ALLOWED_STRONG_AMR),
+                           "auth_proof_jti": claims["jti"], "at": fmt_ts(now)},
+                "created_at": fmt_ts(now),
+            }
+            conn.execute(
+                """
+                INSERT INTO core.mandates (
+                    mandate_id, tenant_id, version, mode, limits, auto_pay_vendor_ids,
+                    channel_rules, bulk_approvable, auto_pay_window, signed, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (result["mandate_id"], principal.tenant_id, result["version"], result["mode"],
+                 Jsonb(result["limits"]), result["auto_pay_vendor_ids"], Jsonb(result["channel_rules"]),
+                 Jsonb(result["bulk_approvable"]), Jsonb(result["auto_pay_window"]), Jsonb(result["signed"]), now),
+            )
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=now)
+        return JSONResponse(status_code=201, content=result)
+
+    @app.get("/m/auto-pay-suspensions", response_model=list[merchant_models.AutoPaySuspension])
+    def list_auto_pay_suspensions(
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> list[dict[str, Any]]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                "SELECT * FROM core.auto_pay_suspensions WHERE tenant_id = %s AND lifted_at IS NULL "
+                "ORDER BY suspended_at DESC, suspension_id DESC", (principal.tenant_id,),
+            ).fetchall()
+        return [suspension_data(row) for row in rows]
+
+    @app.post("/m/auto-pay-suspensions/{vendor_id}:lift", response_model=merchant_models.AutoPaySuspension)
+    def lift_auto_pay_suspension(
+        vendor_id: merchant_models.VendorId,
+        body: merchant_models.LiftAutoPaySuspensionRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            payload = lift_suspension_payload(conn, principal.tenant_id, vendor_id, {}, lock=True)
+            expected = action_hash("lift_auto_pay_suspension", vendor_id, sha256_jcs(payload))
+            claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected)
+            _consume_step_up_proof(conn, principal, claims["jti"], expected, now)
+            rows = conn.execute(
+                "UPDATE core.auto_pay_suspensions SET lifted_at = %s, lifted_by = %s "
+                "WHERE tenant_id = %s AND vendor_id = %s AND lifted_at IS NULL RETURNING *",
+                (now, principal.user_id, principal.tenant_id, vendor_id),
+            ).fetchall()
+            result = suspension_data(max(rows, key=lambda row: (row["suspended_at"], row["suspension_id"])))
+            _store_idempotency(conn, **idem, status_code=200, response_body=result, now=now)
+        return JSONResponse(status_code=200, content=result)
+
     @app.post("/m/step-up-previews", response_model=merchant_models.StepUpPreview)
     def create_step_up_preview(
         body: merchant_models.StepUpPreviewRequest,
         principal: SessionPrincipal = Depends(require_roles("owner")),
     ) -> dict[str, str]:
-        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
-            row = get_verification_row(conn, principal.tenant_id, body.resource_id)
-        payload = vendor_verification_approval_payload(row, body.payload.evidence_note)
+        action = body.action.value
+        try:
+            with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+                if action == "sign_mandate":
+                    if body.resource_id != principal.tenant_id:
+                        raise ProblemError(404, "NOT_FOUND", "Tenant not found", "Không tìm thấy tenant.")
+                    payload = sign_mandate_payload(conn, body.payload.model_dump(mode="json", exclude_unset=True), preview=True)
+                elif action == "lift_auto_pay_suspension":
+                    payload = lift_suspension_payload(
+                        conn, principal.tenant_id, body.resource_id, body.payload.model_dump(mode="json", exclude_unset=True),
+                    )
+                else:
+                    approval_body = merchant_models.VendorVerificationApprovalPayload.model_validate(
+                        body.payload.model_dump(mode="json", exclude_unset=True),
+                    )
+                    row = get_verification_row(conn, principal.tenant_id, body.resource_id)
+                    payload = vendor_verification_approval_payload(row, approval_body.evidence_note)
+        except ValidationError as exc:
+            raise ProblemError(400, "VALIDATION_FAILED", "Invalid preview payload", "Dữ liệu xem trước không hợp lệ.") from exc
         return {
-            "action": body.action.value,
-            "resource_id": body.resource_id,
-            "action_hash": action_hash(body.action.value, body.resource_id, sha256_jcs(payload)),
+            "action": action, "resource_id": body.resource_id,
+            "action_hash": action_hash(action, body.resource_id, sha256_jcs(payload)),
         }
 
     # ---- Operational documents (merchant-api.md §7) ----
