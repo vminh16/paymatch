@@ -3167,6 +3167,31 @@ def create_merchant_app(
 
     # ---- Conversations (merchant-api.md §3a) ----
 
+    @app.get("/m/bots", response_model=list[merchant_models.Bot])
+    def list_bots(
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant", "store_manager")),
+    ) -> list[dict[str, Any]]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT d.*, COALESCE(
+                    jsonb_agg(jsonb_build_object(
+                        'version', v.version, 'status', v.status, 'manifest', v.manifest,
+                        'created_by', v.created_by, 'created_at', v.created_at, 'reviewed_by', v.reviewed_by
+                    ) ORDER BY v.version DESC) FILTER (WHERE v.version IS NOT NULL), '[]'::jsonb
+                ) AS versions
+                FROM control.bot_definitions d
+                LEFT JOIN control.bot_versions v ON v.bot_id = d.bot_id AND v.tenant_id = d.tenant_id
+                WHERE (d.tenant_id = '' OR d.tenant_id = %s)
+                GROUP BY d.bot_id, d.tenant_id
+                ORDER BY d.bot_id, d.tenant_id
+                """,
+                (principal.tenant_id,),
+            ).fetchall()
+        return [{key: row[key] for key in (
+            "bot_id", "scope", "enabled", "archived", "active_version", "versions", "updated_at",
+        )} for row in rows]
+
     @app.post("/m/conversations", status_code=201)
     def create_conversation(
         body: merchant_models.CreateConversationRequest,

@@ -20,3 +20,9 @@ describe('splitCitations', () => {
     expect(splitCitations('xin chào', [])).toEqual([{ text: 'xin chào', cited: false }])
   })
 })
+
+it('does not cite numeric fragments inside integers or grouped decimals', () => {
+  expect(splitCitations('420042 42.000 1,42 42', ['42'])).toEqual([
+    { text: '420042 42.000 1,42 ', cited: false }, { text: '42', cited: true },
+  ])
+})

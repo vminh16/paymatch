@@ -14,7 +14,6 @@ export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHO
 
 // Collects browser console errors and uncaught page errors; call expectNoErrors at the end of a test.
 // `allow` lists console lines a test provokes on purpose (e.g. the browser's own log of an expected 401).
-const SANDBOX_INVOICE_URL = /\/m\/invoices\/inv_[a-z]+_[a-z0-9]+/
 
 export function watchErrors(page: Page, allow: RegExp[] = []) {
   const errors: string[] = []
@@ -25,8 +24,7 @@ export function watchErrors(page: Page, allow: RegExp[] = []) {
   page.on('response', (r) => {
     const url = r.url()
     if (r.request().method() === 'GET' && r.status() === 404 && /^\/m\/invoices\/[^/]+\/adjustment-request$/.test(new URL(url).pathname)) return
-    // shortcut: mock conversations still name sandbox invoice ids (inv_cups_0412), which the real API 404s; drop at wiring step 10.
-    if (r.status() >= 400 && !SANDBOX_INVOICE_URL.test(url) && ![...allow].some((x) => x.test(`${r.status()} ${url}`))) errors.push(`http ${r.status()} ${url}`)
+    if (r.status() >= 400 && ![...allow].some((x) => x.test(`${r.status()} ${url}`))) errors.push(`http ${r.status()} ${url}`)
   })
   return {
     errors,

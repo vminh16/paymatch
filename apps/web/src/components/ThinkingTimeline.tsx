@@ -1,15 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
-import { getJobEvents } from '../api/conversations'
+import { useJobProgress } from '../api/queries'
 import type { BotId, JobEvent } from '../api/types'
 import { BOT_IDS, BOTS } from '../bots'
 import { cn } from '../lib/cn'
 import { buildSteps, type Step } from '../lib/job-steps'
 import { BotAvatar } from './BotAvatar'
 
-const POLL_MS = 250
 const SPOTLIGHT_MS = 1100
 export const TOOL_LABEL: Record<string, string> = {
   invoices: 'đọc hóa đơn',
@@ -54,26 +52,27 @@ function stepText(step: Step): { who: BotId; running: string; done: string } {
   }
   const tool = step.tool_id
   const task = tool ? (Object.hasOwn(TOOL_LABEL, tool) ? TOOL_LABEL[tool] : 'tra cứu dữ liệu') : 'nhận việc'
-  const name = BOTS[step.bot_id].name
+  const name = (BOTS[step.bot_id]?.name ?? 'Trợ lý')
   return { who: step.bot_id, running: `${name} đang ${task}…`, done: `${name} ${task}` }
 }
 
 const seconds = (events: JobEvent[]) => {
-  if (events.length < 2) return null
-  const ms = Date.parse(events.at(-1)!.at) - Date.parse(events[0].at)
+  // Progress timestamps share the runtime clock; completion uses the demo clock.
+  const times = events.filter((e) => e.event !== 'job.completed').map((e) => Date.parse(e.at))
+  if (times.length < 2 || times.some((t, i) => !Number.isFinite(t) || (i > 0 && t < times[i - 1]))) return null
+  const ms = times.at(-1)! - times[0]
   return `${(ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giây`
 }
 
-export function ThinkingTimeline({ jobId, pending }: { jobId: string; pending: boolean }) {
-  const events = useQuery({
-    queryKey: ['job', jobId],
-    queryFn: () => getJobEvents(jobId),
-    refetchInterval: (q) => (q.state.data?.some((e) => e.event === 'job.completed') ? false : POLL_MS),
-  })
-  const steps = buildSteps(events.data ?? [])
-  if (pending) return <LiveStatus steps={steps} />
+export function ThinkingTimeline({ jobId, pending, conversationId }: { jobId: string; pending: boolean; conversationId?: string }) {
+  const progress = useJobProgress(jobId, conversationId, !pending)
+  const steps = buildSteps(progress.events)
+  if (pending) return <>
+    <LiveStatus steps={steps} />
+    {progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{progress.draft}</div>}
+  </>
   if (!steps.some((s) => s.kind === 'bot')) return null
-  return <Trace steps={steps} duration={seconds(events.data ?? [])} />
+  return <Trace steps={steps} duration={seconds(progress.events)} />
 }
 
 // While working: one line that hops between the bots currently running, so the team visibly takes turns.
@@ -120,7 +119,7 @@ function LiveStatus({ steps }: { steps: Step[] }) {
         {asked.length > 0 && (
           <div className="mt-1 flex items-center gap-1.5">
             {asked.map((s) => (
-              <span key={s.bot_id} title={BOTS[s.bot_id].name} className={cn('relative transition-opacity duration-300', s.status === 'running' ? 'opacity-100' : 'opacity-50')}>
+              <span key={s.bot_id} title={(BOTS[s.bot_id]?.name ?? 'Trợ lý')} className={cn('relative transition-opacity duration-300', s.status === 'running' ? 'opacity-100' : 'opacity-50')}>
                 <BotAvatar id={s.bot_id} size={22} animated={false} />
                 {s.status === 'done' && <Check size={10} strokeWidth={3.5} aria-hidden className="absolute -right-1 -bottom-0.5 rounded-full bg-green p-px text-surface" />}
               </span>
@@ -141,7 +140,7 @@ function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) 
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        title={bots.map((b) => BOTS[b].name).join(', ')}
+        title={bots.map((b) => (BOTS[b]?.name ?? 'Trợ lý')).join(', ')}
         className="-ml-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] text-muted hover:bg-hover hover:text-ink"
       >
         <span className="flex -space-x-1.5">
@@ -166,8 +165,8 @@ function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) 
                 <span className="relative z-10 rounded-full bg-canvas p-0.5">
                   <BotAvatar id={text.who} size={28} animated={false} />
                 </span>
-                <span className="text-sm text-muted">{text.done}</span>
-                {step.status === 'failed' ? <X size={15} aria-label="lỗi" className="text-red" /> : <Check size={15} aria-label="xong" className="text-green" />}
+                <span className="text-sm text-muted">{step.status === 'running' ? `${BOTS[text.who]?.name ?? 'Trợ lý'} · Chưa có xác nhận hoàn tất` : text.done}</span>
+                {step.status === 'failed' ? <X size={15} aria-label="lỗi" className="text-red" /> : step.status === 'done' ? <Check size={15} aria-label="xong" className="text-green" /> : null}
               </li>
             )
           })}

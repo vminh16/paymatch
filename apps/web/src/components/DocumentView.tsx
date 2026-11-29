@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { cn } from '../lib/cn'
 import { vnd } from '../lib/format'
+import { scrollWithin } from '../lib/scroll'
 import type { DocField, Evidence, Invoice } from '../sandbox/model'
 
 type Anchor = Evidence['anchor']
@@ -32,7 +33,7 @@ export function DocumentView({ invoice, highlight }: { invoice: Invoice; highlig
   const marks = { flagged, focus }
 
   useEffect(() => {
-    if (focus) root.current?.querySelector(`[data-anchor="${focus}"]`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    if (focus) scrollWithin(root.current?.querySelector(`[data-anchor="${focus}"]`) ?? null, 'center', undefined, 'smooth')
   }, [focus])
 
   const issued = `${p.issued_on.slice(8, 10)}/${p.issued_on.slice(5, 7)}/${p.issued_on.slice(0, 4)}`

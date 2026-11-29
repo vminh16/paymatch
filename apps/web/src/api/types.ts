@@ -1,17 +1,10 @@
 // Mirrors docs/05-api/schemas.md §9 (Conversation, Message). Replace with generated types once contracts/ exists.
-export type BotId =
-  | 'chief-accountant'
-  | 'procurement'
-  | 'accounts-payable'
-  | 'fraud-control'
-  | 'tax'
-  | 'branch-operations'
-  | 'treasury'
+export type BotId = string
 
 export type Conversation = {
   conversation_id: string
   user_id: string
-  title: string
+  title: string | null
   context: { invoice_id?: string; bot_id?: BotId } | null
   status: 'open' | 'archived'
   created_at: string
@@ -35,10 +28,10 @@ export type Message = {
   conversation_id: string
   role: 'user' | 'assistant'
   text: string
-  status?: 'pending' | 'completed' | 'failed'
+  status?: 'pending' | 'completed' | 'failed' | null
   citations: { tool_call_id: string; values: string[] }[]
   unverified_values: string[]
-  tables: { title: string; columns: string[]; rows: (string | number)[][]; tool_call_id: string }[]
+  tables: { title: string | null; columns: string[]; rows: (string | number)[][]; tool_call_id: string }[]
   proposed_actions: ProposedAction[]
   job_id: string | null
   created_at: string

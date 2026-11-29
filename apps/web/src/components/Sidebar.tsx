@@ -1,10 +1,11 @@
 import { listStores, listInvoices, toSummary } from '../api/invoices'
 import { AnimatePresence, motion } from 'motion/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Bell, Bot, Building2, Inbox, MessageSquare, PackageCheck, PanelLeft, Plus, ReceiptText, Search, SlidersHorizontal, Wallet, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bell, Bot, Building2, Inbox, MessageSquare, PackageCheck, PanelLeft, ReceiptText, Search, SlidersHorizontal, Wallet, type LucideIcon } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import type { BotId, Conversation, InvoiceSummary, Severity } from '../api/types'
-import { BOT_IDS, BOTS } from '../bots'
+import { BOTS } from '../bots'
+import { acceptsQuestions, activeManifest, useBots } from '../api/bots'
 import { GRADIENT } from '../landing/motion'
 import { cn } from '../lib/cn'
 import { dueByDay } from '../lib/cashflow'
@@ -43,11 +44,10 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon; bottom?: boolean
 
 const SEVERITY_DOT: Record<Severity, string> = { red: 'bg-red', yellow: 'bg-[#e0a100]', green: 'bg-green' }
 const ACCOUNT_LABEL = { verified: 'TK đã xác minh', escrow_only: 'Chỉ cọc tạm giữ', retired: 'TK đã ngừng' }
-const NOTIFICATION_BOT: Record<string, BotId> = { verification_needed: 'fraud-control', cross_alert_affected: 'fraud-control', escrow_expiring: 'treasury', payment_failed: 'treasury' }
 
-type Props = { conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (target: ChatTarget) => void; onPane: (pane: Pane) => void; footer?: ReactNode }
+type Props = { conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (target: ChatTarget) => void; onPane: (pane: Pane) => void; footer?: ReactNode; conversationsLoading?: boolean; conversationsError?: unknown; onRefresh?: () => unknown }
 
-export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, footer }: Props) {
+export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, footer, conversationsLoading, conversationsError, onRefresh }: Props) {
   const [hovered, setHovered] = useState<Section | null>(null)
   const [pinned, setPinned] = useState<Section | null>(null)
   const closeTimer = useRef<number | undefined>(undefined)
@@ -126,14 +126,15 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
           >
             <PanelHeader title={SECTIONS.find((s) => s.id === shown)!.label} pinned={pinned === shown} onPin={() => togglePin(shown)} />
             <div className="flex-1 overflow-y-auto px-2 pb-3">
-              {shown === 'chat' && <ChatPanel conversations={conversations} activeId={activeId} activeBot={activeBot} onOpen={open} />}
+              {(shown === 'chat' || shown === 'bots') && conversationsLoading && <p role="status" className="p-3 text-sm">Đang tải hội thoại…</p>}
+              {(shown === 'chat' || shown === 'bots') && !!conversationsError && <OperationError error={conversationsError} retry={onRefresh ?? (() => {})} />}
+              {(shown === 'chat' || shown === 'bots') && <ChatPanel emptyConfirmed={!conversationsLoading && !conversationsError} conversations={conversations} activeId={activeId} activeBot={activeBot} onOpen={open} />}
               {shown === 'queue' && <QueuePanel onOpen={open} onPane={showPane} />}
               {shown === 'cashflow' && <CashflowPanel onPane={showPane} onOpen={open} />}
               {shown === 'purchasing' && <PurchasingPanel onPane={showPane} />}
               {shown === 'invoices' && <InvoicesPanel onOpen={open} />}
               {shown === 'reports' && <ReportsPanel onPane={showPane} />}
               {shown === 'vendors' && <VendorsPanel onOpen={open} />}
-              {shown === 'bots' && <BotsPanel onOpen={open} />}
               {shown === 'mandate' && <MandatePanel onOpen={open} onPane={showPane} />}
               {shown === 'notifications' && <NotificationsPanel onOpen={open} onPane={showPane} />}
             </div>
@@ -181,11 +182,13 @@ function Row({ onClick, active, leading, title, meta, sub, children }: { onClick
 
 const Label = ({ children }: { children: ReactNode }) => <h3 className="px-2.5 pt-4 pb-1 text-xs font-medium text-muted">{children}</h3>
 
-function ChatPanel({ conversations, activeId, activeBot, onOpen }: { conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (t: ChatTarget) => void }) {
+function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed }: { emptyConfirmed: boolean; conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (t: ChatTarget) => void }) {
   const [query, setQuery] = useState('')
   const q = query.trim().toLowerCase()
-  const bots = BOT_IDS.filter((id) => BOTS[id].name.toLowerCase().includes(q))
-  const threads = conversations.filter((c) => c.title.toLowerCase().includes(q))
+  const catalog = useBots()
+  const available = [ { id: CHIEF, name: BOTS[CHIEF].name, role: BOTS[CHIEF].role }, ...(catalog.data ?? []).filter(acceptsQuestions).map((b) => ({ id: b.bot_id, name: activeManifest(b)!.name, role: activeManifest(b)!.description })) ]
+  const bots = available.filter((b) => b.name.toLowerCase().includes(q))
+  const threads = conversations.filter((c) => (c.title ?? 'Cuộc trò chuyện').toLowerCase().includes(q))
 
   return (
     <>
@@ -194,9 +197,11 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen }: { conversatio
         <span className="sr-only">Tìm bot hoặc cuộc trò chuyện</span>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm bot, cuộc trò chuyện" className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted" />
       </label>
+      {catalog.isPending && <p role="status" className="p-3 text-sm">Đang tải bot…</p>}
+      {catalog.error && <OperationError error={catalog.error} retry={catalog.refetch} />}
       <Label>Đội kế toán</Label>
       <ul>
-        {bots.map((id) => {
+        {bots.map(({ id, name, role }) => {
           const latest = conversations.find((c) => botOf(c) === id)
           return (
             <Row
@@ -204,17 +209,18 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen }: { conversatio
               active={activeBot === id}
               onClick={() => onOpen({ botId: id, conversationId: latest?.conversation_id })}
               leading={<BotAvatar id={id} size={44} />}
-              title={BOTS[id].name}
+              title={name}
               meta={latest && shortTime(latest.updated_at)}
-              sub={latest?.title ?? BOTS[id].role}
+              sub={latest?.title || role}
             />
           )
         })}
       </ul>
+      {emptyConfirmed && !conversations.length && <p className="px-3 py-2 text-sm text-muted">Chưa có cuộc trò chuyện nào.</p>}
       {threads.length > 0 && <Label>Cuộc trò chuyện gần đây</Label>}
       <ul>
         {threads.map((c) => (
-          <Row key={c.conversation_id} active={c.conversation_id === activeId} onClick={() => onOpen({ botId: botOf(c), conversationId: c.conversation_id })} leading={<BotAvatar id={botOf(c)} size={24} animated={false} />} title={<span className="font-normal">{c.title}</span>} />
+          <Row key={c.conversation_id} active={c.conversation_id === activeId} onClick={() => onOpen({ botId: botOf(c), conversationId: c.conversation_id })} leading={<BotAvatar id={botOf(c)} size={24} animated={false} />} title={<span className="font-normal">{c.title || 'Cuộc trò chuyện'}</span>} />
         ))}
       </ul>
     </>
@@ -292,30 +298,8 @@ function VendorsPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
   )
 }
 
-function BotsPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
-  return (
-    <>
-      <ul className="grid grid-cols-2 gap-2 px-1 pt-1">
-        {BOT_IDS.map((id) => (
-          <li key={id} className={cn(id === CHIEF && 'col-span-2')}>
-            <button onClick={() => onOpen({ botId: id })} className={cn('flex h-full w-full flex-col items-center gap-1.5 rounded-xl border border-line px-2 pt-3 pb-2.5 text-center hover:bg-hover', id === CHIEF && 'flex-row px-3 text-left')}>
-              <BotAvatar id={id} size={id === CHIEF ? 52 : 48} />
-              <span className="min-w-0">
-                <span className="block text-[13px] font-medium">{BOTS[id].name}</span>
-                <span className="block text-[11.5px] leading-snug text-muted">{BOTS[id].role}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button disabled title="Tạo bot qua form: sắp có" className="mx-1 mt-3 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-dashed border-line text-sm text-muted disabled:opacity-60">
-        <Plus size={16} aria-hidden /> Tạo bot mới
-      </button>
-    </>
-  )
-}
-
 function MandatePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPane: (p: Pane) => void }) {
+  const canAskTreasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
   const data = useMandateData()
   if (!data.enabled) return null
   if (data.error) return <OperationError error={data.error} retry={data.refetch} />
@@ -326,7 +310,7 @@ function MandatePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onP
       <button onClick={() => onPane({ kind: 'mandate' })} className="mx-1 mt-3 flex h-10 w-[calc(100%-8px)] items-center justify-center rounded-xl bg-accent text-sm font-medium text-on-accent hover:bg-accent/85">
         {readSession()?.user.role === 'owner' ? 'Sửa quy tắc, mở lại tự chi' : 'Xem quy tắc chi tiền'}
       </button>
-      <button onClick={() => onOpen({ botId: 'treasury', title: 'Hạn mức chi', fresh: true })} className="mx-1 mt-2 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-line text-sm font-medium hover:bg-hover">
+      <button disabled={!canAskTreasury} onClick={() => onOpen({ botId: 'treasury', title: 'Hạn mức chi', fresh: true })} className="mx-1 mt-2 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-line text-sm font-medium hover:bg-hover">
         <BotAvatar id="treasury" size={22} animated={false} /> Hỏi Thủ quỹ về hạn mức
       </button>
     </>
@@ -360,7 +344,7 @@ function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => voi
       {notifications.map((n) => (
         <Row
           key={n.notification_id}
-          onClick={() => (n.kind === 'daily_summary' ? onPane({ kind: 'summary' }) : n.invoice_ids[0] ? onOpen({ botId: NOTIFICATION_BOT[n.kind] ?? CHIEF, invoiceId: n.invoice_ids[0], title: n.title }) : onOpen({ botId: NOTIFICATION_BOT[n.kind] ?? CHIEF, title: n.title, fresh: true }))}
+          onClick={() => (n.kind === 'daily_summary' ? onPane({ kind: 'summary' }) : n.invoice_ids[0] ? onOpen({ botId: CHIEF, invoiceId: n.invoice_ids[0], title: n.title }) : onOpen({ botId: CHIEF, title: n.title, fresh: true }))}
           leading={<span aria-hidden className={cn('size-2 shrink-0 rounded-full', n.read_at ? 'bg-transparent' : 'bg-[#1c7ed6]')} />}
           title={n.title}
           meta={shortTime(n.created_at)}
@@ -372,6 +356,7 @@ function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => voi
 }
 
 function CashflowPanel({ onPane, onOpen }: { onPane: (p: Pane) => void; onOpen: (t: ChatTarget) => void }) {
+  const canAskTreasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
   const s = useSandbox()
   const WALLET = { balance_vnd: s.balance_vnd, as_of: core.nowIso() }
   const days = dueByDay(summaries(s), s.today, 7)
@@ -400,7 +385,7 @@ function CashflowPanel({ onPane, onOpen }: { onPane: (p: Pane) => void; onOpen: 
         <button onClick={() => onPane({ kind: 'summary' })} className="h-10 rounded-xl border border-line text-sm font-medium hover:bg-hover">Tóm tắt ngày</button>
         <button onClick={() => onPane({ kind: 'history' })} className="h-10 rounded-xl border border-line text-sm font-medium hover:bg-hover">Lịch sử chi</button>
       </div>
-      <button onClick={() => onOpen({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })} className="mx-1 mt-2 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-line text-sm font-medium hover:bg-hover">
+      <button disabled={!canAskTreasury} onClick={() => onOpen({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })} className="mx-1 mt-2 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-line text-sm font-medium hover:bg-hover">
         <BotAvatar id="treasury" size={22} animated={false} /> Hỏi Thủ quỹ
       </button>
     </>

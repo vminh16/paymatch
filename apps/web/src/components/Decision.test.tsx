@@ -1,5 +1,6 @@
+import * as scrolling from '../lib/scroll'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveSession } from '../lib/session'
 import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch, storeManagerFetch } from '../test/api-fixtures'
@@ -16,8 +17,9 @@ afterEach(() => {
 
 function showInvestigation(botStates: Parameters<typeof investigationFetch>[0]) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
-  const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
-  closeStream = () => stream.close()
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller }, cancel() { cancelled = true } })
+  closeStream = () => { if (!cancelled) stream.close() }
   const fetch = vi.fn(investigationFetch(botStates, body))
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient()
@@ -69,7 +71,7 @@ it('shows completed bot states when the stream has no events', async () => {
   ])
   expect(await screen.findByLabelText('Không có vấn đề')).toBeVisible()
   expect(screen.getAllByLabelText('Có điểm cần xem')).toHaveLength(2)
-  expect(screen.getByRole('img', { name: 'cold-chain' })).toBeVisible()
+  expect(screen.getByRole('img', { name: 'Trợ lý' })).toBeVisible()
   expect(screen.queryByText('chờ lượt')).toBeNull()
 })
 
@@ -300,11 +302,11 @@ it('lets a store manager confirm goods for their store without reading escrow or
 })
 
 it('T9d-scan vendor refusal feedback scrolls into view beside the verification action', async () => {
-  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  const scroll = vi.spyOn(scrolling, 'scrollWithin')
   showAccountChange('owner')
   await submitAccount('Nguyễn Văn A')
   const alert = await screen.findByRole('alert')
-  expect(scroll.mock.contexts).toContain(alert)
+  expect(scroll).toHaveBeenCalledWith(alert)
   scroll.mockRestore()
 })
 
@@ -320,3 +322,19 @@ it.each([['server error', () => Promise.resolve(new Response('{"code":"INTERNAL_
     expect(alert).not.toHaveTextContent(/kết quả thao tác|Failed to fetch|Internal Server Error/)
   },
 )
+
+
+it('A4 stops the invoice investigation stream when REST reports a terminal job', async () => {
+  const path = `/m/jobs/${INVESTIGATION_JOB_ID}`
+  const backend = investigationFetch([{ bot_id: 'tax', state: 'done', severity: 'green' }], new ReadableStream({ start(c) { c.close() } }))
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === path) return Promise.resolve(new Response(JSON.stringify({ job_id: INVESTIGATION_JOB_ID, status: 'completed', bot_states: [{ bot_id: 'tax', state: 'done', severity: 'green' }] })))
+    if (url === `${path}/events`) return Promise.resolve(new Response(''))
+    return backend(url, init)
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={INVESTIGATING_INVOICE_ID} /></QueryClientProvider>)
+  await screen.findByLabelText('Không có vấn đề')
+  await act(async () => { await new Promise((r) => setTimeout(r, 2300)) })
+  expect(fetch.mock.calls.filter(([url]) => url === `${path}/events`).length).toBeLessThanOrEqual(1)
+})

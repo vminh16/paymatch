@@ -164,7 +164,7 @@ Giải ngân: khi NCC gửi hóa đơn giao hàng cho PO, hóa đơn đó đư�
 | GET | `/m/skills` | O A | skill hệ thống + của tenant |
 | POST | `/m/skills` | O A | `{name, content_md}` → `201 Skill (version 1)` |
 | POST | `/m/skills/{skill_id}/versions` | O A | `{content_md}` → `201 Skill` |
-| GET | `/m/bots` | O A | bot hệ thống + của tenant, kèm `required_for`, trạng thái |
+| GET | `/m/bots` | O A S | `[Bot]` hệ thống + của tenant, kèm mọi `BotVersion` (manifest chứa `required_for`), trạng thái; mảng trực tiếp như `/m/tools` |
 | POST | `/m/bots` | O A | `{manifest: BotManifest}` → `201 Bot (draft)` |
 | GET | `/m/bots/{bot_id}` | O A | `Bot` + lịch sử version |
 | POST | `/m/bots/{bot_id}/versions` | O A | `{manifest}` → `201 Bot` (version mới ở `draft`; version đang `active` vẫn chạy) |

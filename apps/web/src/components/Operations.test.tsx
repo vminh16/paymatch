@@ -1,3 +1,4 @@
+import * as scrolling from '../lib/scroll'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -602,18 +603,18 @@ it.each([
 })
 
 it('T9d-3 signing preview errors stay beside the save action and scroll into view', async () => {
-  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  const scroll = vi.spyOn(scrolling, 'scrollWithin')
   setup('owner', <MandateView />, (url) => url === '/m/step-up-previews' ? response({ code: 'ROLE_NOT_ALLOWED' }, 403) : undefined)
   fireEvent.change(await screen.findByLabelText('Mỗi hóa đơn (triệu)'), { target: { value: '7' } })
   const save = screen.getByRole('button', { name: /Xác thực và lưu/ })
   fireEvent.click(save)
   const feedback = await screen.findByRole('alert')
   expect(save.parentElement).toContainElement(feedback)
-  expect(scroll.mock.contexts).toContain(feedback)
+  expect(scroll).toHaveBeenCalledWith(feedback)
   scroll.mockRestore()
 })
 it('T9d-3 a late suspension retains confirmed lift feedback beside its action and scrolls', async () => {
-  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  const scroll = vi.spyOn(scrolling, 'scrollWithin')
   let rows: typeof suspension[] = []
   const { client } = setup('owner', <MandateView />, (url) => {
     if (url === '/m/auto-pay-suspensions') return response(rows)
@@ -628,7 +629,7 @@ it('T9d-3 a late suspension retains confirmed lift feedback beside its action an
   await act(() => client.invalidateQueries({ queryKey: ['auto-pay-suspensions'] }))
   const feedback = await screen.findByText(/Đã mở lại tự chi cho/)
   expect(feedback.closest('li')).toHaveTextContent('NCC thật')
-  expect(scroll.mock.contexts).toContain(feedback)
+  expect(scroll).toHaveBeenCalledWith(feedback)
   scroll.mockRestore()
 })
 

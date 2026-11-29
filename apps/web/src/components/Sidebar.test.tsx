@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { seedConversations } from '../api/mock-data'
+import { conversations } from '../test/chat-fixtures'
 import { fakeFetch, NOTIFICATIONS } from '../test/api-fixtures'
 import { Sidebar } from './Sidebar'
 
-const conversations = seedConversations().map(({ messages: _m, ...c }) => c)
 beforeEach(() => vi.stubGlobal('fetch', vi.fn(fakeFetch)))
 afterEach(() => vi.unstubAllGlobals())
 const setup = (onOpen = vi.fn(), onPane = vi.fn()) => {
@@ -39,10 +38,10 @@ describe('Sidebar', () => {
     expect(panel('Hóa đơn')).toBeInTheDocument()
   })
 
-  it('opens a direct chat when a bot is picked', () => {
+  it('opens a direct chat when a bot is picked', async () => {
     const onOpen = setup()
     fireEvent.mouseEnter(railButton('Trò chuyện'))
-    fireEvent.click(screen.getByRole('button', { name: /Thuế/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Thuế/ }))
     expect(onOpen).toHaveBeenCalledWith({ botId: 'tax', conversationId: undefined })
   })
 
@@ -90,4 +89,19 @@ describe('Sidebar', () => {
       [`/m/notifications/${NOTIFICATIONS[0].notification_id}:read`, expect.objectContaining({ method: 'POST' })],
     ]))
   })
+})
+
+it('A5 shows real bot conversations and suppresses empty claims while loading or failed', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = (loading = false, error?: Error) => <QueryClientProvider client={qc}><Sidebar conversations={loading || error ? [] : conversations} conversationsLoading={loading} conversationsError={error} activeId={null} activeBot="tax" onOpen={vi.fn()} onPane={vi.fn()} onRefresh={vi.fn()} /></QueryClientProvider>
+  const r = render(view())
+  fireEvent.click(railButton('Đội bot'))
+  const bots = within(screen.getByRole('complementary', { name: 'Đội bot' }))
+  expect((await bots.findAllByRole('button', { name: new RegExp(conversations[0].title! + '$') })).length).toBeGreaterThan(0)
+  r.rerender(view(true))
+  expect(bots.getByText('Đang tải hội thoại…')).toBeInTheDocument()
+  expect(bots.queryByText('Chưa có cuộc trò chuyện nào.')).toBeNull()
+  r.rerender(view(false, new Error('offline')))
+  expect(bots.getByRole('alert')).toBeInTheDocument()
+  expect(bots.queryByText('Chưa có cuộc trò chuyện nào.')).toBeNull()
 })

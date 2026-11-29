@@ -211,7 +211,7 @@ export function BotAvatar({ id, size = 40, className, mood = 'idle', animated = 
     <svg
       ref={svgRef}
       role="img"
-      aria-label={known ? name : id}
+      aria-label={known ? name : 'Trợ lý'}
       width={size}
       height={size}
       viewBox="0 0 48 48"

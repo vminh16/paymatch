@@ -1,4 +1,4 @@
-import { readSession } from '../lib/session'
+import { expireSession, readSession } from '../lib/session'
 
 // Same-origin calls; Vite proxies /m/ to merchant-api and /sim/ to sim-world (vite.config.ts).
 export class ApiError extends Error {
@@ -22,13 +22,26 @@ export async function http<T>(path: string, { method, body, token, headers: extr
   const headers = { ...authHeaders(token), ...extraHeaders }
   const form = body instanceof FormData
   if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
-  const res = await fetch(path, {
-    method: method ?? (body === undefined ? 'GET' : 'POST'),
-    headers,
-    body: form ? body : JSON.stringify(body),
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Request timed out; outcome unknown'))
+      controller.abort()
+    }, Number(import.meta.env.VITE_HTTP_TIMEOUT_MS || 15000))
   })
-  const data = await res.json().catch(() => null)
-  // Errors are RFC 9457 problem+json with a `code` (docs/05-api/README.md).
-  if (!res.ok) throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.detail ?? data?.title ?? res.statusText, data?.errors ?? [])
-  return data as T
+  try {
+    return await Promise.race([timeout, (async () => {
+      const res = await fetch(path, {
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
+        headers,
+        body: form ? body : JSON.stringify(body),
+        signal: controller.signal,
+      })
+      if (res.status === 401) expireSession(headers.Authorization?.replace(/^Bearer /, ''))
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.detail ?? data?.title ?? res.statusText, data?.errors ?? [])
+      return data as T
+    })()])
+  } finally { clearTimeout(timer) }
 }

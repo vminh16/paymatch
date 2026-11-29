@@ -1,22 +1,25 @@
-import { useApprovalQueue } from '../api/operation-queries'
+import { useBotDisplay } from '../api/bots'
+import { operationMessage } from '../api/operation-errors'
+import { ActionFeedback } from './ui/action-feedback'
 import { ArrowUp, FileCode2, Paperclip, PanelRightOpen, SquarePen, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
 import type { BotId, ConversationDetail, InvoiceSummary, Message, ProposedAction } from '../api/types'
-import { BOTS } from '../bots'
 import { readSession } from '../lib/session'
-import { humanizeCodes, reasonLabel } from '../labels'
+import { reasonLabel } from '../labels'
 import { splitCitations } from '../lib/citations'
 import { cn } from '../lib/cn'
 import { vnd } from '../lib/format'
+import { scrollWithin } from '../lib/scroll'
 import { STATUS_LABEL } from '../labels'
-import * as core from '../sandbox/core'
+import { BOTS } from '../bots'
 import { SAMPLE_FILES } from '../demo/samples'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
 import { ThinkingTimeline } from './ThinkingTimeline'
 import { Button } from './ui/button'
-import { useInvoiceView } from '../api/queries'
+import { displayText } from '../lib/display-text'
+import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
 const SEVERITY_STYLE = {
   green: { label: 'Xanh', cls: 'bg-green-soft text-green' },
@@ -29,8 +32,15 @@ type Props = {
   bot: BotId
   invoiceId?: string
   draftTitle?: string
+  draftText?: string
+  onDraftChange?: (text: string) => void
   sending: boolean
-  onSend: (text: string) => void
+  blocked?: string | null
+  error?: string | null
+  onRefresh?: () => void
+  onArchive?: () => void
+  localNotice?: string
+  onSend: (text: string) => void | Promise<boolean>
   onNew: (bot: BotId) => void
   onAction: (action: ProposedAction) => void
   onUpload: (file: File | Blob, name: string) => Promise<string | null>
@@ -38,45 +48,56 @@ type Props = {
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, paneInvoiceId }: Props) {
+export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+  const display = useBotDisplay(bot)
   const messages = conversation?.messages ?? []
-  const invoice = useInvoiceView(conversation?.context?.invoice_id ?? invoiceId).summary ?? undefined
-  const endRef = useRef<HTMLDivElement>(null)
+  const pending = messages.some((m) => m.status === 'pending')
+  const invoiceView = useInvoiceView(conversation?.context?.invoice_id ?? invoiceId)
+  const inputBlocked = blocked ?? (conversation?.status === 'archived' ? 'Cuộc trò chuyện đã lưu trữ. Hãy mở cuộc trò chuyện mới.' : pending ? 'Đang chờ câu trả lời. Bạn có thể làm mới tiến trình.' : invoiceView.loading ? 'Đang tải bối cảnh hóa đơn…' : invoiceView.error ? 'Chưa tải được hóa đơn trong bối cảnh. Hãy làm mới.' : null)
+  const invoice = invoiceView.summary ?? undefined
   const scrollRef = useRef<HTMLDivElement>(null)
   const questions = messages.filter((m) => m.role === 'user')
+  // Show the latest message on open, send and answer; only this viewport moves, never the page.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, messages.at(-1)?.status])
+    const viewport = scrollRef.current
+    if (viewport) viewport.scrollTop = viewport.scrollHeight
+  }, [conversation?.conversation_id, messages.length, messages.at(-1)?.status])
 
   return (
-    <main className="@container flex min-w-0 flex-1 flex-col">
+    <main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-5">
         <BotAvatar id={bot} size={40} />
         <div className="min-w-0">
-          <h1 className="truncate text-[15px] leading-tight font-semibold">{BOTS[bot].name}</h1>
-          <p className="truncate text-xs text-muted">{conversation?.title ?? (draftTitle || BOTS[bot].role)}</p>
+          <h1 className="truncate text-[15px] leading-tight font-semibold">{display.name}</h1>
+          <p className="truncate text-xs text-muted">{conversation?.title ?? (draftTitle || display.role)}</p>
         </div>
+        {onArchive && conversation?.status === 'open' && <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={onArchive} disabled={sending}>Lưu trữ</Button>}
         {invoice && <InvoiceChip invoice={invoice} />}
-        <Button size="icon" aria-label={`Cuộc trò chuyện mới với ${BOTS[bot].name}`} title="Cuộc trò chuyện mới" onClick={() => onNew(bot)} className="ml-auto size-9 shrink-0 text-muted">
+        <Button size="icon" aria-label={`Cuộc trò chuyện mới với ${display.name}`} title="Cuộc trò chuyện mới" onClick={() => onNew(bot)} className="ml-auto size-9 shrink-0 text-muted">
           <SquarePen size={18} aria-hidden />
         </Button>
       </header>
 
+      {localNotice && <p role="status" className="px-6 py-2 text-sm">{localNotice} · Chỉ hiển thị trên thiết bị này, chưa lưu vào hội thoại.</p>}
+      {invoiceView.error && <div className="px-6 py-2"><ActionFeedback message={operationMessage(invoiceView.error, 'read')} /></div>}
+      {error && <div className="px-6 py-2"><ActionFeedback message={error} /></div>}
+      {inputBlocked && <div role="status" className="px-6 py-2 text-sm">{inputBlocked}</div>}
+      {onRefresh && <Button size="sm" onClick={onRefresh}>Làm mới hội thoại</Button>}
       {messages.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center px-6 pb-[10vh]">
-          <div className="w-full max-w-[680px]">
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-[10vh]">
+          <div className="my-auto w-full max-w-[680px] shrink-0">
             <div className="mb-6 flex flex-col items-center text-center">
               <BotAvatar id={bot} size={88} />
-              <h2 className="mt-3 text-2xl font-semibold tracking-tight">Nhắn {BOTS[bot].name}</h2>
+              <h2 className="mt-3 text-2xl font-semibold tracking-tight">Nhắn {display.name}</h2>
               <p className="text-sm text-muted">
-                {bot === 'chief-accountant' ? 'Kế toán trưởng sẽ hỏi cả đội và trả lời kèm nguồn số liệu.' : `${BOTS[bot].role}. Câu trả lời đi qua Kế toán trưởng và có nguồn số liệu.`}
+                {bot === 'chief-accountant' ? 'Kế toán trưởng sẽ hỏi cả đội và trả lời kèm nguồn số liệu.' : `${display.role.trim().replace(/[.!?]+$/, '')}. Câu trả lời đi qua Kế toán trưởng và có nguồn số liệu.`}
               </p>
             </div>
             {invoice && <ContextCard invoice={invoice} bot={bot} />}
-            <Composer bot={bot} sending={sending} onSend={onSend} onUpload={onUpload} autoFocus />
+            <Composer draftText={draftText} onDraftChange={onDraftChange} bot={bot} sending={sending || !!inputBlocked} onSend={onSend} onUpload={onUpload} autoFocus />
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {suggestionsFor(bot, invoice).map((s) => (
-                <button key={s} onClick={() => onSend(s)} className="rounded-xl border border-line bg-surface px-4 py-3 text-left text-sm hover:bg-hover">
+                <button key={s} disabled={sending || !!inputBlocked} onClick={() => onSend(s)} className="rounded-xl border border-line bg-surface px-4 py-3 text-left text-sm hover:bg-hover">
                   {s}
                 </button>
               ))}
@@ -90,7 +111,7 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
             <div ref={scrollRef} className="h-full overflow-y-auto">
               <ol className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-6 pb-10">
                 {messages.map((m) => (
-                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} bot={bot} onAction={onAction} />}</li>
+                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} bot={bot} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
                 {invoice && (
                   <li>
@@ -98,11 +119,10 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
                   </li>
                 )}
               </ol>
-              <div ref={endRef} />
             </div>
           </div>
           <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
-            <Composer bot={bot} sending={sending} onSend={onSend} onUpload={onUpload} />
+            <Composer draftText={draftText} onDraftChange={onDraftChange} bot={bot} sending={sending || !!inputBlocked} onSend={onSend} onUpload={onUpload} autoFocus />
           </div>
         </>
       )}
@@ -111,9 +131,11 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
 }
 
 function suggestionsFor(bot: BotId, invoice?: InvoiceSummary): string[] {
-  if (!invoice) return BOTS[bot].suggestions
-  if (bot === 'chief-accountant') return [`Vì sao hóa đơn ${invoice.number} có màu này?`, 'Có nên duyệt hóa đơn này không?']
-  return ['Bằng chứng cụ thể là gì?', 'Cần làm gì để gỡ vấn đề này?']
+  if (bot !== 'chief-accountant') return invoice ? ['Bot đã phát hiện gì trên hóa đơn này?'] : []
+  const questions = ['Mặt hàng nào tăng giá?']
+  if (readSession()?.user.role !== 'store_manager') questions.unshift('Tuần này cần chi những khoản nào?', 'Tháng này chi bao nhiêu cho từng nhà cung cấp?', 'Số dư có đủ trả các khoản đang chờ không?')
+  if (invoice) questions.unshift('Vì sao hóa đơn này bị cảnh báo?')
+  return questions
 }
 
 // What this chat is about: the invoice plus the findings (and evidence) of the bot being asked.
@@ -127,7 +149,7 @@ function ContextCard({ invoice, bot }: { invoice: InvoiceSummary; bot: BotId }) 
         <div key={f.bot_id} className="mt-3 border-t border-line pt-3">
           <p className="flex items-center gap-2 text-[13px]">
             {f.bot_id === 'system' ? <span aria-hidden className="grid size-[22px] place-items-center rounded-full bg-ground text-[9px] font-semibold text-muted">HT</span> : <BotAvatar id={f.bot_id} size={22} animated={false} />}
-            <span className="font-medium">{core.botName(f.bot_id)}</span>
+            <span className="font-medium">{(f.bot_id === 'system' ? 'Kiểm tra tự động' : BOTS[f.bot_id]?.name ?? 'Trợ lý')}</span>
             <span className={f.severity === 'red' ? 'text-red' : f.severity === 'yellow' ? 'text-amber' : 'text-muted'}>{f.reason_codes.map(reasonLabel).join(' · ')}</span>
           </p>
           {f.evidence.length > 0 && <div className="mt-2"><EvidenceList items={f.evidence} /></div>}
@@ -163,7 +185,7 @@ function QuestionNav({ questions, scrollRef }: { questions: Message[]; scrollRef
         {questions.map((q) => (
           <li key={q.message_id}>
             <button
-              onClick={() => document.getElementById(`q-${q.message_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onClick={() => scrollWithin(document.getElementById(`q-${q.message_id}`), 'start', scrollRef.current, 'smooth')}
               aria-current={active === q.message_id ? 'true' : undefined}
               className={cn(
                 '-ml-px line-clamp-2 w-full border-l-2 py-1.5 pr-2 pl-3 text-left text-[13px] leading-snug transition-colors',
@@ -182,13 +204,13 @@ function QuestionNav({ questions, scrollRef }: { questions: Message[]; scrollRef
 function InvoiceChip({ invoice }: { invoice: InvoiceSummary }) {
   const sev = invoice.severity ? SEVERITY_STYLE[invoice.severity] : null
   return (
-    <span className="ml-2 hidden min-w-0 items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-1 overflow-hidden text-xs whitespace-nowrap lg:inline-flex">
-      {sev && <span className={cn('rounded-full px-2 py-0.5 font-semibold', sev.cls)}>{sev.label}</span>}
-      <span className="font-medium">{invoice.vendor_name ?? 'Người bán chưa có trong danh bạ'}</span>
-      <span className="text-muted">{invoice.symbol} · {invoice.number}</span>
-      <span className="font-medium tabular-nums">{vnd(invoice.total_vnd)}</span>
+    <span className="ml-2 hidden min-w-0 max-w-[50%] items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-1 text-xs whitespace-nowrap @min-[640px]:inline-flex">
+      {sev && <span className={cn('shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 font-semibold', sev.cls)}>{sev.label}</span>}
+      <span className="min-w-0 truncate font-medium">{invoice.vendor_name ?? 'Người bán chưa có trong danh bạ'}</span>
+      <span className="hidden shrink-0 text-muted @min-[960px]:inline">{invoice.symbol} · {invoice.number}</span>
+      <span className="shrink-0 whitespace-nowrap font-medium tabular-nums">{vnd(invoice.total_vnd)}</span>
       {/* Colour is the risk verdict and stays; the status says what happened since. */}
-      <span className="text-muted">· {STATUS_LABEL[invoice.status]}</span>
+      <span className="hidden shrink-0 text-muted @min-[1180px]:inline">· {STATUS_LABEL[invoice.status]}</span>
     </span>
   )
 }
@@ -196,27 +218,33 @@ function InvoiceChip({ invoice }: { invoice: InvoiceSummary }) {
 function UserMessage({ message }: { message: Message }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-line text-on-accent">{message.text}</p>
+      <p className="[overflow-wrap:anywhere] max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-line text-on-accent">{message.text}</p>
     </div>
   )
 }
 
-function AssistantMessage({ message, bot, onAction }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void }) {
+function AssistantMessage({ message, bot, onAction, onRetry }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
+  const display = useBotDisplay(bot)
+  const invoices = useInvoiceSummaries()
+  const humanize = (text: string) => displayText(text, invoices)
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
-  const queue = useApprovalQueue(true)
-  const canBulk = readSession()?.user.role === 'owner' && !queue.error && !queue.isFetching && queue.data?.groups.some((g) => g.bulk_approvable_count > 0)
-  const actions = message.proposed_actions.filter((a) => a.kind !== 'preview_bulk_approval' || canBulk)
+  const role = readSession()?.user.role
+  const actions = message.proposed_actions.filter((a) => a.kind === 'open_invoice' || (a.kind === 'preview_bulk_approval' ? role === 'owner' : role === 'owner' || role === 'accountant'))
+  const hiddenCount = ([message.text, ...message.tables.flatMap((t) => [t.title ?? '', ...t.columns, ...t.rows.flat()])].join(' ').match(/\[\?\]/g) ?? []).length
+  const failed = message.status === 'failed'
   return (
-    <article className="flex gap-3">
+    <article aria-live="polite" aria-atomic="false" className="flex gap-3">
       <BotAvatar id={bot} size={40} className="-mt-1" mood={pending ? 'thinking' : 'idle'} />
       <div className="min-w-0 flex-1">
-        <span className="text-sm font-semibold">{BOTS[bot].name}</span>
-        {message.job_id && <ThinkingTimeline jobId={message.job_id} pending={pending} />}
-        {!pending && (
+        <span className="text-sm font-semibold">{display.name}</span>
+        {message.job_id && !failed && (pending || cited.length > 0 || message.tables.length > 0) && <ThinkingTimeline jobId={message.job_id} pending={pending} conversationId={message.conversation_id} />}
+        {pending && <p className="mt-2 text-xs text-muted">Câu trả lời có thể mất nhiều thời gian. Nếu chưa có kết quả, dùng Làm mới hội thoại.</p>}
+        {failed && <div role="alert"><p>Trả lời thất bại. Chưa trả lời được.</p><Button size="sm" onClick={onRetry}>Hỏi lại</Button></div>}
+        {!pending && !failed && (
           <>
-            <div className="mt-2 text-[15px] leading-relaxed whitespace-pre-line">
-              {splitCitations(humanizeCodes(message.text), cited).map((seg, i) =>
+            <div className="mt-2 [overflow-wrap:anywhere] text-[15px] leading-relaxed whitespace-pre-line">
+              {splitCitations(humanize(message.text), cited.map(humanize)).map((seg, i) =>
                 seg.cited ? (
                   <mark key={i} title="Con số này có nguồn từ dữ liệu gốc" className="rounded-sm bg-transparent font-medium text-ink underline decoration-[#5b2fc2]/50 decoration-dotted decoration-2 underline-offset-4">
                     {seg.text}
@@ -226,14 +254,20 @@ function AssistantMessage({ message, bot, onAction }: { message: Message; bot: B
                 ),
               )}
             </div>
+            {cited.length > 0 && <details className="mt-3 rounded-xl border border-line p-3 text-sm [overflow-wrap:anywhere]">
+              <summary className="cursor-pointer font-medium">Giá trị có nguồn ({cited.length})</summary>
+              <p className="mt-2 text-xs text-muted">Máy chủ đã đối chiếu các giá trị sau với dữ liệu gốc. Định dạng trong câu trả lời có thể khác.</p>
+              <ul className="mt-2 list-inside list-disc">{cited.map((value, index) => <li key={index}>{humanize(value)}</li>)}</ul>
+            </details>}
+            {hiddenCount > 0 && <p className="mt-2 text-sm text-amber">[?]: {hiddenCount} giá trị không truy được nguồn nên đã bị ẩn.</p>}
             {message.tables.map((t) => (
-              <DataTable key={t.title} table={t} />
+              <DataTable key={t.title} table={t} humanize={humanize} />
             ))}
             {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {actions.map((a, i) => (
-                  <Button key={a.kind} variant={i === 0 ? 'primary' : 'outline'} size="sm" onClick={() => onAction(a)}>
-                    {a.label}
+                  <Button key={`${a.kind}-${a.target_ids.join()}-${i}`} variant={i === 0 ? 'primary' : 'outline'} size="sm" className="h-auto max-w-full py-2 whitespace-normal [overflow-wrap:anywhere]" onClick={() => onAction(a)}>
+                    {a.label}{actions.filter((other) => other.kind === a.kind).length > 1 && ` · ${a.target_ids.map(humanize).join(', ')}`}
                   </Button>
                 ))}
               </div>
@@ -250,15 +284,15 @@ function AssistantMessage({ message, bot, onAction }: { message: Message; bot: B
 
 const isQuote = (cell: string | number) => typeof cell === 'string' && cell.startsWith('“')
 
-function DataTable({ table }: { table: Message['tables'][number] }) {
+function DataTable({ table, humanize }: { table: Message['tables'][number]; humanize: (text: string) => string }) {
   return (
     <figure className="mt-4 overflow-x-auto rounded-xl border border-line bg-surface">
-      <figcaption className="border-b border-line px-4 py-2 text-xs font-medium text-muted">{table.title}</figcaption>
+      <figcaption className="border-b border-line px-4 py-2 text-xs font-medium text-muted">{humanize(table.title || 'Số liệu có nguồn')}</figcaption>
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted">
             {table.columns.map((c) => (
-              <th key={c} className="px-4 py-2 font-medium">{c}</th>
+              <th key={c} className="px-4 py-2 font-medium whitespace-nowrap">{humanize(c)}</th>
             ))}
           </tr>
         </thead>
@@ -266,8 +300,8 @@ function DataTable({ table }: { table: Message['tables'][number] }) {
           {table.rows.map((row, r) => (
             <tr key={r} className="border-t border-line">
               {row.map((cell, c) => (
-                <td key={c} className={cn('px-4 py-2 align-top', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
-                  {cell}
+                <td key={c} className={cn('px-4 py-2 align-top whitespace-nowrap', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
+                  {typeof cell === 'string' ? humanize(cell) : cell}
                   {isQuote(cell) && <span className="mt-1 block text-[11.5px] font-medium text-red not-italic">Nguyên văn người bán viết. Hệ thống không làm theo.</span>}
                 </td>
               ))}
@@ -282,6 +316,7 @@ function DataTable({ table }: { table: Message['tables'][number] }) {
 // Live card for the invoice this chat is about: investigation, approval with step-up, payment progress, receipt.
 function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; bot: BotId; compact: boolean; onOpen: () => void }) {
   const { invoice: inv, summary } = useInvoiceView(invoiceId)
+  const invoices = useInvoiceSummaries()
   const storeManager = readSession()?.user.role === 'store_manager'
   if (!inv || !summary) return null
   const sev = inv.severity ? SEVERITY_STYLE[inv.severity] : null
@@ -290,7 +325,7 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
       <BotAvatar id={bot} size={40} className="-mt-1" mood={inv.status === 'investigating' ? 'thinking' : 'idle'} animated={inv.status === 'investigating'} />
       <section className="min-w-0 flex-1 rounded-2xl border border-line bg-surface">
         <header className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-          {sev && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', sev.cls)}>{sev.label}</span>}
+          {sev && <span className={cn('shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold', sev.cls)}>{sev.label}</span>}
           <span className="min-w-0 truncate text-sm font-medium">{summary.vendor_name ?? inv.parsed.untrusted.seller_name}</span>
           <span className="shrink-0 text-xs text-muted">{inv.parsed.number} · {STATUS_LABEL[inv.status]}</span>
           <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums">{vnd(inv.parsed.total_vnd)}</span>
@@ -303,8 +338,8 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
         ) : (
         <div className="px-4 py-3">
           {storeManager && inv.status !== 'escrow_held' && (inv.status === 'investigating' || inv.brief.length === 0) && <p role="status" className="text-[13px] text-muted">{STATUS_LABEL[inv.status]}</p>}
-          {inv.status !== 'investigating' && inv.brief.length > 0 && <p className="mb-3 text-[13px] leading-relaxed text-muted">{inv.brief.slice(1, -1).join(' ') || inv.brief[0]}</p>}
-          <DecisionArea invoiceId={invoiceId} />
+          {inv.status !== 'investigating' && inv.brief.length > 0 && <p className="mb-3 [overflow-wrap:anywhere] text-[13px] leading-relaxed text-muted">{displayText(inv.brief.slice(1, -1).join(' ') || inv.brief[0], [summary, ...invoices])}</p>}
+          <DecisionArea invoiceId={invoiceId} remoteOnly />
         </div>
         )}
       </section>
@@ -348,18 +383,26 @@ function UploadMenu({ onUpload, onClose }: { onUpload: Props['onUpload']; onClos
   )
 }
 
-function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; sending: boolean; onSend: (text: string) => void; onUpload: Props['onUpload']; autoFocus?: boolean }) {
-  const [text, setText] = useState('')
+function Composer({ draftText, onDraftChange, bot, sending, onSend, onUpload, autoFocus }: { draftText?: string; onDraftChange?: (text: string) => void; bot: BotId; sending: boolean; onSend: (text: string) => void | Promise<boolean>; onUpload: Props['onUpload']; autoFocus?: boolean }) {
+  const display = useBotDisplay(bot)
+  const [localText, setLocalText] = useState('')
+  const text = draftText ?? localText
+  const setText = onDraftChange ?? setLocalText
+  const busy = useRef(false)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const refocus = useRef(autoFocus)
+  useEffect(() => { if (!sending && refocus.current) { input.current?.focus({ preventScroll: true }); refocus.current = false } }, [sending])
   const [uploading, setUploading] = useState(false)
   const role = readSession()?.user.role
   const canUpload = role === 'owner' || role === 'accountant'
   const canSend = text.trim().length > 0 && !sending
 
-  const submit = (e?: FormEvent) => {
+  const submit = async (e?: FormEvent) => {
     e?.preventDefault()
-    if (!canSend) return
-    onSend(text)
-    setText('')
+    if (!canSend || busy.current) return
+    busy.current = true
+    refocus.current = true
+    try { if (await onSend(text) !== false) setText('') } finally { busy.current = false; input.current?.focus({ preventScroll: true }) }
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e)
@@ -368,22 +411,24 @@ function Composer({ bot, sending, onSend, onUpload, autoFocus }: { bot: BotId; s
   return (
     <form onSubmit={submit} className="relative rounded-2xl border border-line bg-surface p-2 shadow-[0_2px_12px_-6px_rgba(22,23,26,0.12)] focus-within:border-ink/30">
       {canUpload && uploading && <UploadMenu onUpload={onUpload} onClose={() => setUploading(false)} />}
-      <label htmlFor="composer" className="sr-only">Nhắn {BOTS[bot].name}</label>
+      <label htmlFor="composer" className="sr-only">Nhắn {display.name}</label>
       <textarea
+        ref={input}
         id="composer"
-        autoFocus={autoFocus}
+        disabled={sending}
         rows={1}
         maxLength={2000}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder={`Nhắn ${BOTS[bot].name}…`}
+        placeholder={`Nhắn ${display.name}…`}
         className="field-sizing-content max-h-48 min-h-11 w-full resize-none bg-transparent px-2.5 py-2 text-[15px] outline-none placeholder:text-muted"
       />
       <div className="flex items-center gap-1">
-        {canUpload && <Button type="button" size="icon" aria-label="Tải hóa đơn XML" aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
+        {canUpload && <Button type="button" size="icon" aria-label="Tải hóa đơn XML" disabled={sending} aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
           <Paperclip size={18} aria-hidden />
         </Button>}
+        <span className="text-xs text-muted">{text.length}/2000 ký tự</span>
         <span className="ml-1 text-xs text-muted">Chỉ đọc: trợ lý không duyệt hay chi tiền</span>
         <Button type="submit" variant="primary" size="icon" aria-label="Gửi" disabled={!canSend} className="ml-auto size-9 rounded-full">
           <ArrowUp size={18} aria-hidden />

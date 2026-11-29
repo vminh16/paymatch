@@ -253,7 +253,7 @@ describe('RightPane', () => {
     expect(posts()).toEqual([[`${APPROVAL_API}:reject`, { reason_code: 'PACK_SIZE_CHANGED', note: 'Gửi lại bản đúng quy cách' }]])
   })
 
-  describe.each(['real', 'sandbox'] as const)('%s rejection form wording', (source) => {
+  describe('real rejection form wording', () => {
     it.each([
       ...['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST'].flatMap((fraudCode) => [
         { fraudCode, reason: 'PRICE_ABOVE_CONTRACT' },
@@ -263,17 +263,10 @@ describe('RightPane', () => {
       { fraudCode: null, reason: 'PRICE_ABOVE_CONTRACT' },
     ])('explains the letter for fraud=$fraudCode, reason=$reason', async ({ fraudCode, reason }) => {
       const reasonCodes = ['PRICE_ABOVE_CONTRACT', ...(fraudCode ? [fraudCode] : [])]
-      if (source === 'real') {
-        await showDecisionInvoice('inv_cups_0412', {
-          hasAdjustment: !fraudCode,
-          detail: { reason_codes: reasonCodes },
-        })
-      } else {
-        const state = core.getState()
-        core.setState({ ...state, invoices: state.invoices.map((invoice) => invoice.invoice_id === 'inv_cups_0412'
-          ? { ...invoice, reason_codes: reasonCodes } : invoice) })
-        await showInvoice('inv_cups_0412')
-      }
+      await showDecisionInvoice('inv_cups_0412', {
+        hasAdjustment: !fraudCode,
+        detail: { reason_codes: reasonCodes },
+      })
       fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
       fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: reason } })
       if (fraudCode || reason === 'OTHER') {
@@ -362,27 +355,6 @@ describe('RightPane', () => {
     expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
     finishPreview()
     expect(await screen.findByRole('button', { name: 'Sao chép thư' })).toBeVisible()
-  })
-
-  it('shows no adjustment letter while rejecting the sandbox fraud invoice', async () => {
-    await showInvoice('inv_syrup_0007')
-    fireEvent.click(await screen.findByRole('button', { name: 'Từ chối hóa đơn' }))
-    await screen.findByText('Lý do từ chối')
-    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
-    expect(screen.queryByText(/Bạn tự gửi cho người bán/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
-    expect(await screen.findByText(/Không có khoản chi nào/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
-  })
-
-  it('hides a previously stored sandbox letter after fraud is identified', async () => {
-    core.reject('inv_cups_0412', 'PRICE_ABOVE_CONTRACT', null)
-    const state = core.getState()
-    core.setState({ ...state, invoices: state.invoices.map((invoice) => invoice.invoice_id === 'inv_cups_0412'
-      ? { ...invoice, reason_codes: ['PRICE_ABOVE_CONTRACT', 'TAX_RISK_LIST'] } : invoice) })
-    await showInvoice('inv_cups_0412')
-    expect(await screen.findByText(/Không có khoản chi nào/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
   })
 
   it('rejects with OTHER without showing a letter or promising one', async () => {
@@ -573,4 +545,10 @@ describe('RightPane', () => {
     show({ kind: 'purchase_order', purchaseOrderId: 'po_syrup_1125' })
     expect(screen.getByText('Chờ nhận hàng')).toBeInTheDocument()
   })
+})
+
+it('shows invoice numbers and Vietnamese reason labels in the brief', async () => {
+  await showDecisionInvoice('inv_cups_0412', { detail: { brief: { job_id: 'job_1', lines: [{ text: 'inv_cups_0412 PRICE_ABOVE_CONTRACT' }] } }, actions: [] })
+  expect(await screen.findByText(/00000412.*giá cao hơn hợp đồng/)).toBeInTheDocument()
+  expect(screen.queryByText(/inv_cups_0412/)).toBeNull()
 })

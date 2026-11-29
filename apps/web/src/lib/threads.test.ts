@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { seedConversations } from '../api/mock-data'
+import { conversations as convs } from '../test/chat-fixtures'
 import { findThread } from './threads'
 
-const convs = seedConversations()
 
 describe('findThread', () => {
   it('opens an explicit conversation', () => {

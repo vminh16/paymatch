@@ -18,6 +18,7 @@ export function operationMessage(error: unknown, context: 'read' | 'write' | 'ch
   if (error.code === 'MANDATE_ABOVE_PLATFORM_CEILING') return 'Hạn mức vượt trần MoMo. Hãy giảm hạn mức và xác thực lại.'
   // merchant-api writes its refusal reasons in Vietnamese for the user: keep the concrete one.
   if (error.status < 500 && /[À-ỹ]/.test(error.message)) return error.message
+  if (error.status === 404) return 'Không tìm thấy dữ liệu hoặc bạn không có quyền xem. Hãy tải lại.'
   if (error.status === 409) return 'Bản xem trước đã hết hạn, đã dùng hoặc dữ liệu đã thay đổi. Hãy lấy bản xem trước mới.'
   if (error.code === 'GATE_DENIED') return 'Payment Gate không chấp nhận thao tác. Hãy tải lại và kiểm tra điều kiện.'
   if (error.status === 422 || error.code === 'VALIDATION_FAILED') return 'Dữ liệu chưa được chấp nhận. Hãy kiểm tra thông tin và thử lại.'

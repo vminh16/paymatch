@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { jobScript } from '../api/mock-data'
+import { events as script } from '../test/chat-fixtures'
 import { buildSteps } from './job-steps'
 
-const script = jobScript(['procurement', 'tax'], 0)
 const until = (ms: number) => script.filter((e) => Date.parse(e.at) <= ms)
 
 describe('buildSteps', () => {

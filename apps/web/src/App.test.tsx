@@ -24,6 +24,10 @@ function fakeBackend(url: string, init?: RequestInit) {
     const a = ACCOUNTS.find((x) => body.momo_token === `mt.${x.user_id}`)!
     return reply(201, { session_jwt: `jwt.${a.user_id}`, expires_at: '2999-01-01T00:00:00Z', user: { user_id: a.user_id, name: a.name, role: a.role, store_ids: [] } })
   }
+  if (url.startsWith('/m/conversations?')) return reply(200, { items: [], next_cursor: null })
+  if (url === '/m/conversations' && init?.method === 'POST') return reply(201, { conversation_id: 'con_uploaded' })
+  if (url === '/m/conversations/con_uploaded') return reply(200, { conversation_id: 'con_uploaded', context: { invoice_id: 'inv_uploaded' }, status: 'open', messages: [] })
+  if (url === '/m/bots') return reply(200, [])
   if (url === '/m/me') return reply(200, { tenant: { tenant_id: 'ten_x', name: 'CÔNG TY TNHH CHUỖI LÁ XANH', tax_id: '0999000001' } })
   return reply(404, { code: 'NOT_FOUND' })
 }
@@ -104,7 +108,7 @@ it('opens a conversation with a note after the backend accepts the invoice', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Tải hóa đơn XML' }))
   fireEvent.click(screen.getByRole('button', { name: /1C26TSV_00005511\.xml/ }))
 
-  expect(await screen.findByText('Tải lên 1C26TSV_00005511.xml')).toBeInTheDocument()
+  expect(await screen.findByText(/Tải lên 1C26TSV_00005511.xml.*Chỉ hiển thị/)).toBeInTheDocument()
   expect(fetch).toHaveBeenCalledWith('/m/invoices:upload', expect.objectContaining({
     body: expect.any(FormData),
     method: 'POST',
@@ -133,4 +137,95 @@ describe('boundary', () => {
     expect(Object.keys(files).length).toBeGreaterThan(20)
     expect(Object.entries(files).filter(([, src]) => src.includes('/console/')).map(([f]) => f)).toEqual([])
   })
+})
+
+it('starts with a fresh chat and keeps text after an uncertain send until a reread allows the same-key retry', async () => {
+  const posts: RequestInit[] = []
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/m/conversations' && init?.method === 'POST') return reply(201, { conversation_id: 'con_real' })
+    if (url === '/m/conversations/con_real/messages') {
+      posts.push(init!)
+      return posts.length === 1 ? Promise.reject(new TypeError('offline')) : reply(202, { message_id: 'msg', reply_message_id: 'r', job_id: 'j' })
+    }
+    if (url === '/m/conversations/con_real') { reads++; return reply(200, { conversation_id: 'con_real', context: null, title: 'Thử', status: 'open', messages: [] }) }
+    if (url.startsWith('/m/conversations?')) return reply(200, { items: [], next_cursor: null })
+    return fakeBackend(url, init)
+  }))
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  const input = await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })
+  fireEvent.change(input, { target: { value: 'Thử câu hỏi' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Chưa rõ/)
+  expect(screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Thử câu hỏi')
+  await screen.findByRole('button', { name: 'Gửi' })
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+  await vi.waitFor(() => expect(posts).toHaveLength(2))
+  expect(reads).toBeGreaterThan(0)
+  expect((posts[0].headers as Record<string, string>)['Idempotency-Key']).toBe((posts[1].headers as Record<string, string>)['Idempotency-Key'])
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => /conv_cups|inv_cups_0412/.test(String(url)))).toBe(false)
+})
+
+it('T10c5 expires on a send 401 and restores only the same user’s question and retry key', async () => {
+  const posts: RequestInit[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/m/conversations/con_uploaded/messages') {
+      posts.push(init!)
+      return reply(401, { code: 'TOKEN_EXPIRED' })
+    }
+    return fakeBackend(url, init)
+  }))
+  renderApp()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' }), { target: { value: 'Câu hỏi riêng tư' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Phiên đăng nhập đã hết hạn')
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Câu hỏi riêng tư')
+  fireEvent.click(screen.getByRole('button', { name: 'Làm mới hội thoại' }))
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Gửi' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+  await screen.findByRole('button', { name: 'Sign in as Trần Thu Trang' })
+  expect(posts).toHaveLength(2)
+  expect((posts[1].headers as Record<string, string>)['Idempotency-Key']).toBe((posts[0].headers as Record<string, string>)['Idempotency-Key'])
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in as Trần Thu Trang' }))
+  expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('')
+  fireEvent.click(screen.getByRole('button', { name: 'Tài khoản' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Đăng xuất' }))
+  // Explicit sign-out clears every user's recovery data.
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('')
+})
+
+it.each(['clock', 'query', 'SSE'])('T10c5 detects expiry from %s while open and keeps unsent typing', async (source) => {
+  const account = ACCOUNTS[0]
+  sessionStorage.setItem('paymatch.session', JSON.stringify({ session_jwt: 'old-jwt', expires_at: '2099-01-01', user: { ...account, store_ids: [] } }))
+  let failReads = false
+  let expireStream!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/m/events') return new Promise<Response>((resolve) => { expireStream = resolve })
+    if (failReads && url.startsWith('/m/conversations?')) return reply(401, { code: 'TOKEN_EXPIRED' })
+    return fakeBackend(url, init)
+  }))
+  renderApp()
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' }), { target: { value: 'Chưa gửi' } })
+  if (source === 'clock') {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2100-01-01'))
+    fireEvent(window, new Event('focus'))
+    now.mockRestore()
+  } else if (source === 'query') {
+    failReads = true
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới hội thoại' }))
+  } else {
+    await vi.waitFor(() => expect(expireStream).toBeDefined())
+    expireStream(new Response('{}', { status: 401 }))
+  }
+  expect(await screen.findByRole('alert')).toHaveTextContent('Phiên đăng nhập đã hết hạn')
+  failReads = false
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Chưa gửi')
 })

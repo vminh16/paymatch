@@ -1,15 +1,23 @@
 import { authHeaders } from './http'
+import { expireSession } from '../lib/session'
 
 export type SseEvent = { event: string; id: string | null; data: unknown }
 
 // SSE over fetch so the Bearer token goes in a header, never the URL (events.md §3). Reconnects with Last-Event-ID
 // until `signal` aborts.
-export async function streamSse(path: string, onEvent: (e: SseEvent) => void, signal: AbortSignal, retryMs = 2000) {
+export async function streamSse(path: string, onEvent: (e: SseEvent) => void, signal: AbortSignal, retryMs = 2000, once = false) {
   let lastId: string | null = null
+  let delay = retryMs
   while (!signal.aborted) {
     try {
-      const res = await fetch(path, { headers: { ...authHeaders(), Accept: 'text/event-stream', ...(lastId && { 'Last-Event-ID': lastId }) }, signal })
-      if ((!res.ok && res.status < 500) || !res.body) return
+      const headers = authHeaders()
+      const res = await fetch(path, { headers: { ...headers, Accept: 'text/event-stream', ...(lastId && { 'Last-Event-ID': lastId }) }, signal })
+      if (res.status === 401) expireSession(headers.Authorization?.replace(/^Bearer /, ''))
+      if (!res.ok) {
+        if (res.status < 500) return
+        throw new Error('SSE unavailable')
+      }
+      if (!res.body) throw new Error('Empty SSE stream')
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
       let buf = ''
       for (;;) {
@@ -23,14 +31,22 @@ export async function streamSse(path: string, onEvent: (e: SseEvent) => void, si
           if (e) {
             // A resync frame says the previous cursor expired. Reconnect without it.
             lastId = e.event === 'resync' ? null : e.id ?? lastId
+            delay = retryMs
             onEvent(e)
+            if (signal.aborted) { await reader.cancel(); return }
           }
         }
       }
     } catch {
       if (signal.aborted) return
     }
-    await new Promise((r) => setTimeout(r, retryMs))
+    if (once || signal.aborted) return
+    await new Promise<void>((resolve) => {
+      const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
+      const timer = setTimeout(done, delay)
+      signal.addEventListener('abort', done, { once: true })
+    })
+    delay = Math.min(delay * 2, Number(import.meta.env.VITE_SSE_MAX_RETRY_MS || 30000))
   }
 }
 

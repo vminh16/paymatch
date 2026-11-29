@@ -64,6 +64,8 @@ Hết hạn cọc chỉ có **một** nguồn kích hoạt: core-worker thấy `
 
 ## 3. SSE
 
+`bot.finished` luôn mang `job_id`, `bot_id`, `at`; `severity` là tùy chọn. Bot hỏi đáp (`question`) hoàn tất không cần kết luận màu. Khi có kết luận điều tra, giữ nguyên `severity` được báo cáo. Tên `event` của khung chọn loại payload; `bot.started` và `bot.finished` không màu có cùng hình dạng `data`, nên schema tập hợp `JobSseEventData` dùng `anyOf`.
+
 ```
 event: bot.finished
 id: evt_01JD…               # = event_id; client gửi lại qua Last-Event-ID khi nối lại

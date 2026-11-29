@@ -16,4 +16,17 @@ export function readSession(): StoredSession | null {
 }
 
 export const saveSession = (s: StoredSession) => sessionStorage.setItem(KEY, JSON.stringify(s))
-export const clearSession = () => sessionStorage.removeItem(KEY)
+// Ignore late responses from a session that has already been replaced.
+export function expireSession(token: string | undefined) {
+  const stored = sessionStorage.getItem(KEY)
+  if (!token || !stored || (JSON.parse(stored) as StoredSession).session_jwt !== token) return
+  window.dispatchEvent(new Event('paymatch.session-expired'))
+}
+
+export const clearSession = ({ preserveChat = false } = {}) => {
+  sessionStorage.removeItem(KEY)
+  if (preserveChat) return
+  for (const key of Object.keys(sessionStorage)) {
+    if (/^paymatch\.chat(?:[.-])/.test(key)) sessionStorage.removeItem(key)
+  }
+}

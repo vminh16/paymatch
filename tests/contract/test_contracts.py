@@ -32,6 +32,7 @@ SCHEMAS_DOC = ROOT / "docs" / "05-api" / "schemas.md"
 CONTRACTS_PY_SRC = ROOT / "packages" / "contracts-py" / "src" / "paymatch_contracts"
 
 EXPECTED_MERCHANT_PATHS = {
+    "/m/bots",
     "/m/healthz",
     "/m/readyz",
     "/m/auth/session",

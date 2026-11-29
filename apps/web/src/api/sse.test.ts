@@ -25,3 +25,24 @@ it('reconnects without a cursor after resync', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['empty', 'no-body', 'failed', 'offline'])('A4 backs off %s streams and cancels retry waits on abort', async (mode) => {
+  vi.useFakeTimers()
+  const ctl = new AbortController()
+  const fetch = vi.fn(() => mode === 'offline' ? Promise.reject(new TypeError('offline')) : Promise.resolve(new Response(mode === 'no-body' ? null : '', { status: mode === 'no-body' ? 204 : mode === 'failed' ? 503 : 200 })))
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const streaming = streamSse('/m/events', () => {}, ctl.signal, 100)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    ctl.abort()
+    await streaming
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { ctl.abort(); vi.useRealTimers(); vi.unstubAllGlobals() }
+})

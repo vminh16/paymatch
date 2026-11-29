@@ -1,4 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { displayText } from '../lib/display-text'
+import { acceptsQuestions, useBotDisplay, useBots } from '../api/bots'
+import { getVendor, getLatestAccountChange } from '../api/vendors'
+import { http } from '../api/http'
+import { operationMessage } from '../api/operation-errors'
+import { ActionFeedback } from './ui/action-feedback'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listInvoices, toSummary } from '../api/invoices'
 import { useApprovalQueue } from '../api/operation-queries'
 import { ChevronDown, MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
@@ -25,7 +31,8 @@ import { Button } from './ui/button'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
 export type Pane =
-  | { kind: 'invoice'; invoiceId: string }
+  | { kind: 'invoice'; invoiceId: string; reinvestigate?: boolean }
+  | { kind: 'vendor'; vendorId: string; accountChange?: boolean }
   | { kind: 'queue' }
   | { kind: 'bulk' }
   | { kind: 'cashflow' }
@@ -38,6 +45,7 @@ export type Pane =
 
 const TITLE: Record<Pane['kind'], string> = {
   invoice: 'Hóa đơn',
+  vendor: 'Nhà cung cấp',
   queue: 'Hàng chờ duyệt',
   bulk: 'Duyệt hàng loạt',
   cashflow: 'Dòng tiền 7 ngày tới',
@@ -65,7 +73,7 @@ export const vendorLabel = (i: InvoiceSummary) => i.vendor_name ?? 'Người bá
 type Props = { pane: Pane; userName: string; onClose: () => void; onPane: (p: Pane) => void; onChat: (target: ChatTarget) => void }
 
 export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
-  if ((pane.kind === 'mandate' && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
+  if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (pane.kind === 'mandate' && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
   const title = TITLE[pane.kind]
   return (
     <motion.aside
@@ -88,7 +96,8 @@ export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
         </Button>
       </header>
       <div className="flex-1 overflow-y-auto">
-        {pane.kind === 'invoice' && <InvoiceView key={pane.invoiceId} invoiceId={pane.invoiceId} onChat={onChat} />}
+        {pane.kind === 'vendor' && <VendorView vendorId={pane.vendorId} accountChange={pane.accountChange} onPane={onPane} />}
+        {pane.kind === 'invoice' && <>{pane.reinvestigate && <Reinvestigate key={pane.invoiceId} invoiceId={pane.invoiceId} />}<InvoiceView key={pane.invoiceId} invoiceId={pane.invoiceId} onChat={onChat} /></>}
         {pane.kind === 'queue' && <QueueView onPane={onPane} />}
         {pane.kind === 'bulk' && <BulkView onPane={onPane} />}
         {pane.kind === 'cashflow' && <CashflowView onPane={onPane} onChat={onChat} />}
@@ -130,6 +139,9 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
 }
 
 function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: ChatTarget) => void }) {
+  const invoices = useInvoiceSummaries()
+  const bots = useBots()
+  const canAsk = (id: string) => id === 'chief-accountant' || !!bots.data?.some((b) => b.bot_id === id && acceptsQuestions(b))
   const [anchor, setAnchor] = useState<Finding['evidence'][number]['anchor'] | null>(null)
   const { invoice, summary, loading, invoiceNotFound } = useInvoiceView(invoiceId)
   if (loading) return (
@@ -144,7 +156,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
     ? <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
     : <p role="alert" className="p-5 text-[13px] text-red">Không tải được hóa đơn. Vui lòng thử lại.</p>
   const sev = invoice.severity ? SEVERITY[invoice.severity] : null
-  const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, bot, f))
+  const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, canAsk(bot) ? bot : 'chief-accountant', f))
 
   return (
     <>
@@ -163,7 +175,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
 
       {DECISION_TITLE[invoice.status] && (readSession()?.user.role !== 'store_manager' || invoice.status === 'escrow_held') && (invoice.status !== 'escrow_held' || invoice.purchase_order_id) && (
         <Section title={DECISION_TITLE[invoice.status]!}>
-          <DecisionArea invoiceId={invoiceId} onAsk={(b) => ask(b)} />
+          <DecisionArea invoiceId={invoiceId} remoteOnly onAsk={(b) => ask(b)} />
         </Section>
       )}
 
@@ -173,7 +185,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
             {invoice.brief.map((line, i) => (
               <li key={i} className="flex gap-2.5">
                 <span className="w-4 shrink-0 text-right text-muted tabular-nums">{i + 1}.</span>
-                <span>{line}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{displayText(line, [summary, ...invoices])}</span>
               </li>
             ))}
           </ol>
@@ -184,7 +196,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <Section title={invoice.status === 'investigating' ? 'Kết luận lần trước' : 'Kết luận của từng bot · bấm để hỏi'}>
           <ul className="-mx-2 space-y-1">
             {invoice.findings.map((f) => (
-              <FindingRow key={f.bot_id} finding={f} onAsk={f.bot_id === 'system' ? undefined : () => ask(f.bot_id as BotId, f)} onLocate={setAnchor} />
+              <FindingRow key={f.bot_id} finding={f} onAsk={!canAsk(f.bot_id) ? undefined : () => ask(f.bot_id as BotId, f)} onLocate={setAnchor} />
             ))}
           </ul>
         </Section>
@@ -207,7 +219,8 @@ const findingTarget = (invoice: InvoiceSummary, botId: BotId, finding?: Finding)
 })
 
 function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?: () => void; onLocate: (a: Finding['evidence'][number]['anchor']) => void }) {
-  const name = core.botName(f.bot_id)
+  const display = useBotDisplay(f.bot_id)
+  const name = f.bot_id === 'system' ? 'Kiểm tra tự động' : display.name
   const located = f.evidence.filter((e) => e.anchor)
   const body = (
     <>
@@ -328,6 +341,7 @@ export function Stat({ label, value, hint }: { label: string; value: string; hin
 }
 
 function CashflowView({ onPane, onChat }: { onPane: (p: Pane) => void; onChat: (t: ChatTarget) => void }) {
+  const canAskTreasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
   const s = useSandbox()
   const days = dueByDay(summaries(s), s.today, CASH_DAYS)
   const due = days.reduce((sum, d) => sum + d.total_vnd, 0)
@@ -368,7 +382,7 @@ function CashflowView({ onPane, onChat }: { onPane: (p: Pane) => void; onChat: (
       <div className="space-y-2 px-5 py-4">
         <p className="mb-1 text-xs text-muted">Chỉ tính tiền ra cho nhà cung cấp; chưa tính tiền bán hàng sẽ vào ví.</p>
         <Button variant="outline" className="w-full" onClick={() => onPane({ kind: 'history' })}>Lịch sử chi tiền</Button>
-        <Button variant="outline" className="w-full" onClick={() => onChat({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })}>
+        <Button variant="outline" className="w-full" disabled={!canAskTreasury} onClick={() => onChat({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })}>
           <BotAvatar id="treasury" size={22} animated={false} /> Hỏi Thủ quỹ về dòng tiền
         </Button>
       </div>
@@ -424,6 +438,7 @@ function DueChart({ days }: { days: ReturnType<typeof dueByDay> }) {
 }
 
 function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderId: string; onPane: (p: Pane) => void; onChat: (t: ChatTarget) => void }) {
+  const canAskPayables = useBots().data?.some((b) => b.bot_id === 'accounts-payable' && acceptsQuestions(b))
   const s = useSandbox()
   const po = purchaseOrderViews(s).find((p) => p.purchase_order_id === purchaseOrderId)
   if (!po) return <p className="p-5 text-sm text-muted">Không tìm thấy đơn nhập.</p>
@@ -476,7 +491,7 @@ function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderI
         </Section>
       )}
       <div className="px-5 py-4">
-        <Button variant="outline" className="w-full" onClick={() => onChat({ botId: 'accounts-payable', title: `Đơn nhập ${po.vendor_name}`, fresh: true })}>
+        <Button variant="outline" className="w-full" disabled={!canAskPayables} onClick={() => onChat({ botId: 'accounts-payable', title: `Đơn nhập ${po.vendor_name}`, fresh: true })}>
           <BotAvatar id="accounts-payable" size={22} animated={false} /> Hỏi Công nợ phải trả về đơn này
         </Button>
       </div>
@@ -484,3 +499,33 @@ function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderI
   )
 }
 
+
+function VendorView({ vendorId, accountChange, onPane }: { vendorId: string; accountChange?: boolean; onPane: (pane: Pane) => void }) {
+  const vendor = useQuery({ queryKey: ['vendor', vendorId], queryFn: () => getVendor(vendorId), retry: false })
+  const invoices = useQuery({ queryKey: ['invoices'], queryFn: listInvoices, enabled: !!accountChange, retry: false })
+  const verification = useQuery({ queryKey: ['vendor-verifications', vendorId], queryFn: () => getLatestAccountChange(vendorId), enabled: !!accountChange, retry: false })
+  const error = vendor.error ?? invoices.error ?? verification.error
+  if (error) return <OperationError error={error} retry={() => { void vendor.refetch(); if (accountChange) { void invoices.refetch(); void verification.refetch() } }} />
+  if (!vendor.data) return <p role="status" className="p-5">Đang tải nhà cung cấp…</p>
+  const matching = invoices.data?.filter((i) => i.vendor_id === vendorId && i.reason_codes.includes('PAYEE_CHANGE_REQUEST')) ?? []
+  return <Section title={vendor.data.name}>
+    <p>Số điện thoại lưu sẵn: {vendor.data.phone_on_file_masked}</p>
+    {vendor.data.accounts.map((a) => <p key={a.vendor_account_id}>{a.bank_name} · {a.account_number_masked} · {a.status === 'verified' ? 'Đã xác minh' : a.status === 'escrow_only' ? 'Chỉ cọc tạm giữ' : 'Đã ngừng'}</p>)}
+    {accountChange && <><h3 className="mt-4 font-medium">Yêu cầu đổi tài khoản</h3><p>{verification.data ? 'Có yêu cầu: mở hóa đơn liên quan để kiểm tra, gọi lại và xác thực theo quy trình.' : 'Chọn hóa đơn có yêu cầu đổi tài khoản để mở quy trình xác minh.'}</p>{invoices.isPending ? <p role="status">Đang tải hóa đơn liên quan…</p> : !matching.length ? <p>Chưa có hóa đơn liên quan trong dữ liệu đã tải.</p> : matching.map((i) => <Button key={i.invoice_id} onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>Mở hóa đơn {i.symbol} · {i.number}</Button>)}</>}
+  </Section>
+}
+
+function Reinvestigate({ invoiceId }: { invoiceId: string }) {
+  const qc = useQueryClient()
+  const [confirm, setConfirm] = useState(false)
+  const role = readSession()?.user.role
+  const write = useMutation({
+    mutationFn: () => http(`/m/invoices/${encodeURIComponent(invoiceId)}:reinvestigate`, { body: {}, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+    onSuccess: async () => { setConfirm(false); await Promise.all([['invoice', invoiceId], ['invoices'], ['findings', invoiceId], ['invoice-jobs', invoiceId], ['approval-queue']].map((key) => qc.invalidateQueries({ queryKey: key }))) },
+  })
+  if (role !== 'owner' && role !== 'accountant') return null
+  return <Section title="Điều tra lại hóa đơn">
+    {write.isSuccess ? <p role="status">Đã tiếp nhận yêu cầu điều tra lại.</p> : confirm ? <><p>Điều tra lại sẽ thay thế kết quả cũ và cần duyệt lại. Bạn xác nhận?</p><Button disabled={write.isPending} onClick={() => write.mutate()}>Xác nhận điều tra lại</Button><Button disabled={write.isPending} onClick={() => setConfirm(false)}>Hủy</Button></> : <Button onClick={() => setConfirm(true)}>Điều tra lại hóa đơn</Button>}
+    {write.error && <ActionFeedback message={operationMessage(write.error)} />}
+  </Section>
+}

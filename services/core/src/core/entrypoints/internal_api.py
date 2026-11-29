@@ -1407,9 +1407,10 @@ def create_internal_app(
                     elif ev_type == "bot.tool_called" and ev.bot_id and ev.tool_id:
                         sse_payload["bot_id"] = ev.bot_id
                         sse_payload["tool_id"] = ev.tool_id
-                    elif ev_type == "bot.finished" and ev.bot_id and ev.severity:
+                    elif ev_type == "bot.finished" and ev.bot_id:
                         sse_payload["bot_id"] = ev.bot_id
-                        sse_payload["severity"] = ev.severity.value
+                        if ev.severity is not None:
+                            sse_payload["severity"] = ev.severity.value
                     elif ev_type == "bot.failed" and ev.bot_id and ev.reason_code:
                         sse_payload["bot_id"] = ev.bot_id
                         sse_payload["reason_code"] = ev.reason_code.value

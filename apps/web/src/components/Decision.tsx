@@ -59,9 +59,9 @@ const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
   </dl>
 )
 
-export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: (bot: BotId) => void }) {
+export function DecisionArea({ invoiceId, onAsk, remoteOnly = false }: { invoiceId: string; onAsk?: (bot: BotId) => void; remoteOnly?: boolean }) {
   const s = useSandbox()
-  const inv = s.invoices.find((i) => i.invoice_id === invoiceId)
+  const inv = remoteOnly ? undefined : s.invoices.find((i) => i.invoice_id === invoiceId)
   const storeManager = readSession()?.user.role === 'store_manager'
   const { invoice } = useInvoiceView(!inv || storeManager ? invoiceId : null)
   if (storeManager) {
@@ -145,7 +145,7 @@ function InvestigationLive({ bots, events, botStates }: { bots: string[]; events
     <div aria-live="polite" className="space-y-1">
       <p className="mb-2 text-[13px] text-muted">{bots.length ? `Kế toán trưởng giao việc cho ${bots.length} bot, mỗi bot chỉ đọc dữ liệu, không bot nào chi được tiền.` : 'Kế toán trưởng đang nhận hóa đơn và chọn bot cần hỏi…'}</p>
       {bots.map((bot) => {
-        const name = Object.hasOwn(BOTS, bot) ? BOTS[bot as BotId].name : bot
+        const name = Object.hasOwn(BOTS, bot) ? BOTS[bot as BotId].name : 'Trợ lý'
         const mine = events.filter((e) => e.bot_id === bot)
         const saved = botStates?.find((b) => b.bot_id === bot)
         const terminal = saved?.state === 'done' || saved?.state === 'failed' || saved?.state === 'timeout'

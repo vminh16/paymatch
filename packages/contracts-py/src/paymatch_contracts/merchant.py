@@ -8,6 +8,38 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+
+class Scope(StrEnum):
+    system = 'system'
+    tenant = 'tenant'
+
+
+class Status(StrEnum):
+    draft = 'draft'
+    pending_review = 'pending_review'
+    active = 'active'
+    disabled = 'disabled'
+    archived = 'archived'
+
+
+type Skill = Annotated[str, Field(min_length=1)]
+
+
+type Tool = Annotated[str, Field(pattern='^[a-z][a-z0-9_]*$')]
+
+
+class TaskType(StrEnum):
+    investigate_invoice = 'investigate_invoice'
+    question = 'question'
+    report = 'report'
+
+
+class InvoiceType(StrEnum):
+    goods = 'goods'
+    utility = 'utility'
+    software = 'software'
+
+
 type AutoPayVendorId = Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
@@ -35,12 +67,6 @@ type MoneyVnd = Annotated[
         title='MoneyVnd',
     ),
 ]
-
-
-class InvoiceType(StrEnum):
-    goods = 'goods'
-    utility = 'utility'
-    software = 'software'
 
 
 class Channel(StrEnum):
@@ -180,7 +206,7 @@ class LiftAutoPaySuspensionRequest(BaseModel):
     auth_proof: Annotated[str, Field(min_length=1)]
 
 
-class Status(StrEnum):
+class Status1(StrEnum):
     active = 'active'
     inactive = 'inactive'
 
@@ -194,7 +220,7 @@ class Vendor(BaseModel):
     name: Annotated[str, Field(min_length=1)]
     tax_id: Annotated[str, Field(min_length=1)]
     phone_on_file_masked: Annotated[str, Field(min_length=1)]
-    status: Status
+    status: Status1
     created_at: Timestamp
 
 
@@ -209,7 +235,7 @@ class VendorAccountStatus(StrEnum):
     retired = 'retired'
 
 
-class Status2(StrEnum):
+class Status3(StrEnum):
     draft = 'draft'
     active = 'active'
     ended = 'ended'
@@ -259,7 +285,7 @@ class Callback(BaseModel):
     at: Timestamp
 
 
-class Status3(StrEnum):
+class Status4(StrEnum):
     pending = 'pending'
     approved = 'approved'
     rejected = 'rejected'
@@ -603,7 +629,7 @@ class ApproveInvoiceRequest(BaseModel):
     verification: Verification | None = None
 
 
-class Status4(StrEnum):
+class Status5(StrEnum):
     active = 'active'
     superseded = 'superseded'
     consumed = 'consumed'
@@ -718,7 +744,7 @@ class BotFinishedEventData(BaseModel):
     )
     job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
     bot_id: str
-    severity: Severity
+    severity: Severity | None = None
     at: Timestamp
 
 
@@ -745,6 +771,21 @@ class AnswerDeltaEventData(BaseModel):
     at: Timestamp
 
 
+class JobCompletedEventData(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+    task_type: TaskType
+    invoice_id: Annotated[str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
+    final_severity: Severity | None = None
+    reason_codes: list[ReasonCode] | None = None
+    at: Timestamp
+
+
 class ResyncEventData(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -753,10 +794,19 @@ class ResyncEventData(BaseModel):
     reason: Literal['cursor_expired']
 
 
-class TaskType(StrEnum):
-    investigate_invoice = 'investigate_invoice'
-    question = 'question'
-    report = 'report'
+type JobSseEventData = Annotated[
+    SupervisorStepEventData
+    | BotStartedEventData
+    | BotToolCalledEventData
+    | BotFinishedEventData
+    | BotFailedEventData
+    | AnswerDeltaEventData
+    | JobCompletedEventData
+    | ResyncEventData,
+    Field(
+        description='Cấu trúc payload `data` cho các sự kiện SSE trên `GET /m/jobs/{job_id}/events` (docs/05-api/events.md §3). Tên event của khung chọn kiểu payload; bot.started và bot.finished không severity có cùng hình dạng nên dùng anyOf.'
+    ),
+]
 
 
 class InvoiceStatusChangedEventData(BaseModel):
@@ -973,7 +1023,7 @@ class GoodsReceiptPage(BaseModel):
     next_cursor: str | None
 
 
-class Status6(StrEnum):
+class Status7(StrEnum):
     open = 'open'
     archived = 'archived'
 
@@ -1015,7 +1065,7 @@ class Role2(StrEnum):
     assistant = 'assistant'
 
 
-class Status7(StrEnum):
+class Status8(StrEnum):
     pending = 'pending'
     completed = 'completed'
     failed = 'failed'
@@ -1086,6 +1136,29 @@ class ArchiveConversationRequest(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+
+
+class BotManifestTriggers(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_types: list[InvoiceType]
+
+
+class BotManifest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern='^[a-z][a-z0-9-]*$')]
+    name: Annotated[str, Field(min_length=1)]
+    description: Annotated[str, Field(min_length=1)]
+    skills: Annotated[list[Skill], Field(min_length=1)]
+    tools: list[Tool]
+    task_types: Annotated[list[TaskType] | None, Field(min_length=1)] = None
+    triggers: Annotated[BotManifestTriggers, Field(title='BotManifestTriggers')]
+    required_for: list[InvoiceType] | None = None
 
 
 class MandateSignature(BaseModel):
@@ -1193,7 +1266,7 @@ class VendorVerification(BaseModel):
     origin: VendorVerificationOrigin
     callback: Callback | None
     evidence_note: str | None
-    status: Status3
+    status: Status4
     decided_by: DecidedBy | None
     decided_at: Timestamp | None
     decision_note: str | None
@@ -1323,7 +1396,7 @@ class Approval(BaseModel):
         str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')
     ]
     job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
-    status: Status4
+    status: Status5
     amount_vnd: MoneyVnd
     payee_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
     channel: Channel
@@ -1374,36 +1447,6 @@ class ApprovalQueueResponse(BaseModel):
         populate_by_name=True,
     )
     groups: list[ApprovalQueueGroup]
-
-
-class JobCompletedEventData(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
-    task_type: TaskType
-    invoice_id: Annotated[str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')] = (
-        None
-    )
-    final_severity: Severity | None = None
-    reason_codes: list[ReasonCode] | None = None
-    at: Timestamp
-
-
-type JobSseEventData = Annotated[
-    SupervisorStepEventData
-    | BotStartedEventData
-    | BotToolCalledEventData
-    | BotFinishedEventData
-    | BotFailedEventData
-    | AnswerDeltaEventData
-    | JobCompletedEventData
-    | ResyncEventData,
-    Field(
-        description='Cấu trúc payload `data` cho các sự kiện SSE trên `GET /m/jobs/{job_id}/events` (docs/05-api/events.md §3).'
-    ),
-]
 
 
 class PaymentUpdatedEventData(BaseModel):
@@ -1525,7 +1568,7 @@ class Conversation(BaseModel):
     user_id: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
     title: Annotated[str | None, Field(max_length=200)]
     context: ConversationContext | None
-    status: Status6
+    status: Status7
     created_at: Timestamp
     updated_at: Timestamp
 
@@ -1540,7 +1583,7 @@ class Message(BaseModel):
     role: Role2
     text: str
     status: Annotated[
-        Status7 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
+        Status8 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
     ]
     citations: list[MessageCitation]
     unverified_values: list[str]
@@ -1548,6 +1591,19 @@ class Message(BaseModel):
     proposed_actions: list[ProposedAction]
     job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
     created_at: Timestamp
+
+
+class BotVersion(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    version: Annotated[int, Field(ge=1)]
+    status: Status
+    manifest: BotManifest
+    created_by: str
+    created_at: AwareDatetime
+    reviewed_by: str | None
 
 
 type Mandate = Mandate1
@@ -1560,7 +1616,7 @@ class VendorContract(BaseModel):
     )
     contract_id: Annotated[str, Field(pattern='^ctr_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    status: Status2
+    status: Status3
     valid_from: LocalDate
     valid_to: LocalDate | None
     items: list[ContractItem]
@@ -1642,10 +1698,24 @@ class ConversationDetail(BaseModel):
     user_id: UserId
     title: Title
     context: Context
-    status: Status6
+    status: Status7
     created_at: Timestamp
     updated_at: Timestamp
     messages: list[Message]
+
+
+class Bot(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    bot_id: str
+    scope: Scope
+    enabled: bool
+    archived: bool
+    active_version: Annotated[int | None, Field(ge=1)]
+    versions: list[BotVersion]
+    updated_at: AwareDatetime
 
 
 class VendorDetail(BaseModel):
@@ -1657,7 +1727,7 @@ class VendorDetail(BaseModel):
     name: Annotated[str, Field(min_length=1)]
     tax_id: Annotated[str, Field(min_length=1)]
     phone_on_file_masked: Annotated[str, Field(min_length=1)]
-    status: Status
+    status: Status1
     created_at: Timestamp
     accounts: list[VendorAccount]
     contracts: list[VendorContract]

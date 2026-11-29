@@ -1,3 +1,4 @@
+import { BOTS } from '../bots'
 import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
 import type { ApiNotification } from '../api/notifications'
@@ -79,6 +80,7 @@ const reply = (status: number, body: unknown) => Promise.resolve(new Response(JS
 
 // Unexpected calls return 404 so a test can notice them.
 export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Response> | null {
+  if (url === '/m/bots') return reply(200, Object.entries(BOTS).map(([bot_id, b]) => ({ bot_id, scope: 'system', enabled: true, archived: false, active_version: 1, updated_at: ts, versions: [{ version: 1, status: 'active', manifest: { id: bot_id, name: b.name, description: b.role, task_types: ['question'] }, created_by: 'system', created_at: ts, reviewed_by: null }] })))
   if (url === '/m/approval-queue') return reply(200, { groups: [{ key: 'fixture', label: 'Hàng chờ', count: 3, total_vnd: 91152000, bulk_approvable_count: 0, invoices: Object.values(INVOICES).map(summary) }] })
   if (url === '/m/stores') return reply(200, [STORE])
   if (url.startsWith('/m/invoices?')) return reply(200, { items: Object.values(INVOICES).map(summary), next_cursor: null })

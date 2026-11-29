@@ -25,6 +25,8 @@ security:
   - bearerAuth: []
 
 tags:
+  - name: Bots
+    description: Danh sách bot
   - name: System
     description: Probe kiểm tra tiến trình sống và sẵn sàng
   - name: Auth
@@ -50,6 +52,24 @@ tags:
     description: Hỏi đáp chỉ-đọc với trợ lý
 
 paths:
+  /m/bots:
+    get:
+      operationId: listBots
+      summary: Bot hệ thống và của tenant (O A S)
+      tags: [Bots]
+      responses:
+        '200':
+          description: Mảng Bot trực tiếp, gồm lịch sử version và manifest
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Bot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /m/platform-limits:
     get:
       operationId: getPlatformLimits
@@ -2389,7 +2409,7 @@ paths:
         - `supervisor.step`: `{"job_id", "step", "at"}`
         - `bot.started`: `{"job_id", "bot_id", "at"}`
         - `bot.tool_called`: `{"job_id", "bot_id", "tool_id", "at"}`
-        - `bot.finished`: `{"job_id", "bot_id", "severity", "at"}`
+        - `bot.finished`: `{"job_id", "bot_id", "severity"?, "at"}` (`severity` tùy chọn; bot hỏi đáp hoàn tất không cần kết luận màu)
         - `bot.failed`: `{"job_id", "bot_id", "reason_code", "at"}`
         - `answer.delta`: `{"job_id", "text_delta", "at"}` (chỉ dùng cho hỏi đáp `question`; hiển thị như untrusted và thay bằng bản đã kiểm khi `job.completed`)
         - `job.completed`: `{"job_id", "task_type", "invoice_id", "final_severity", "reason_codes", "at"}`
@@ -4016,6 +4036,50 @@ components:
                 detail: Không kết nối được Payment Gate để xem trước điều kiện chi; nút Duyệt tạm khóa.
 
   schemas:
+    Bot:
+      type: object
+      additionalProperties: false
+      required: [bot_id, scope, enabled, archived, active_version, versions, updated_at]
+      properties:
+        bot_id:
+          type: string
+        scope:
+          type: string
+          enum: [system, tenant]
+        enabled:
+          type: boolean
+        archived:
+          type: boolean
+        active_version:
+          type: [integer, 'null']
+          minimum: 1
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/BotVersion'
+        updated_at:
+          type: string
+          format: date-time
+    BotVersion:
+      type: object
+      additionalProperties: false
+      required: [version, status, manifest, created_by, created_at, reviewed_by]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [draft, pending_review, active, disabled, archived]
+        manifest:
+          $ref: '../schemas/bot-manifest.schema.json'
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        reviewed_by:
+          type: [string, 'null']
     Mandate:
       $ref: ../schemas/mandate.schema.json
     PlatformLimits:
@@ -4684,8 +4748,8 @@ components:
             type: integer
 
     JobSseEventData:
-      description: Cấu trúc payload `data` cho các sự kiện SSE trên `GET /m/jobs/{job_id}/events` (docs/05-api/events.md §3).
-      oneOf:
+      description: Cấu trúc payload `data` cho các sự kiện SSE trên `GET /m/jobs/{job_id}/events` (docs/05-api/events.md §3). Tên event của khung chọn kiểu payload; bot.started và bot.finished không severity có cùng hình dạng nên dùng anyOf.
+      anyOf:
         - title: SupervisorStepEventData
           type: object
           additionalProperties: false
@@ -4728,7 +4792,7 @@ components:
         - title: BotFinishedEventData
           type: object
           additionalProperties: false
-          required: [job_id, bot_id, severity, at]
+          required: [job_id, bot_id, at]
           properties:
             job_id:
               type: string

@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { readSession } from '../lib/session'
 import type { JobEvent } from '../sandbox/model'
 import { ApiError } from './http'
@@ -35,7 +35,7 @@ export function useInvoiceView(invoiceId: string | null | undefined) {
     ],
   })
   const visibleFindings = canReadFindings ? findings.data : []
-  if (!inv.data || !visibleFindings) {
+  if (inv.isError || (canReadFindings && findings.isError) || !inv.data || !visibleFindings) {
     const loading = !!invoiceId && !inv.isError && (!canReadFindings || !findings.isError)
       && (inv.isPending || (canReadFindings && findings.isPending))
     return { invoice: null, summary: null, loading, error: inv.error ?? findings.error, invoiceNotFound: inv.error instanceof ApiError && inv.error.status === 404 }
@@ -54,7 +54,7 @@ export function useLatestJobId(invoiceId: string) {
 
 const jobEvents = new Set<string>(['supervisor.step', 'bot.started', 'bot.tool_called', 'bot.finished', 'bot.failed', 'job.completed'])
 
-export function useJobProgress(jobId: string | undefined) {
+export function useJobProgress(jobId: string | undefined, conversationId?: string, terminal = false) {
   const qc = useQueryClient()
   const { data: job } = useQuery({
     queryKey: ['job', jobId],
@@ -62,32 +62,49 @@ export function useJobProgress(jobId: string | undefined) {
     enabled: !!jobId,
     retry,
   })
-  const [progress, setProgress] = useState<{ jobId: string; events: JobEvent[] }>()
+  const [progress, setProgress] = useState<{ jobId: string; events: JobEvent[]; draft: string }>()
 
+  const readJobs = useRef(new Set<string>())
+  const finished = terminal || !!job?.status && ['completed', 'failed'].includes(job.status)
   useEffect(() => {
-    if (!jobId) return
+    if (!jobId || (finished && ((!terminal && !conversationId) || readJobs.current.has(jobId)))) return
     const ctl = new AbortController()
-    streamSse(`/m/jobs/${jobId}/events`, ({ event, data }) => {
+    const seen = new Set<string>()
+    streamSse(`/m/jobs/${jobId}/events`, ({ event, data, id }) => {
       if (ctl.signal.aborted) return
+      if (event === 'resync') {
+        seen.clear()
+        setProgress({ jobId, events: [], draft: '' })
+      } else if (id && seen.has(id)) return
+      if (id) seen.add(id)
       const payload = data as Omit<JobEvent, 'event' | 'at_ms'> & { invoice_id?: string } | null
       qc.invalidateQueries({ queryKey: ['job', jobId] })
       if (jobEvents.has(event) && typeof payload?.at === 'string') {
         const { at, bot_id, tool_id, severity } = payload
         const entry: JobEvent = { event: event as JobEvent['event'], at, at_ms: Date.parse(at), bot_id, tool_id, severity }
-        setProgress((prev) => ({ jobId, events: [...(prev?.jobId === jobId ? prev.events : []), entry] }))
+        setProgress((prev) => ({ jobId, events: [...(prev?.jobId === jobId ? prev.events : []), entry], draft: prev?.jobId === jobId ? prev.draft : '' }))
+      }
+      if (conversationId && (event === 'job.completed' || event === 'resync')) {
+        qc.invalidateQueries({ queryKey: ['conversation', conversationId] })
+        qc.invalidateQueries({ queryKey: ['conversations'] })
+      }
+      if (event === 'answer.delta' && conversationId) {
+        const text = (data as { text_delta?: string } | null)?.text_delta
+        if (typeof text === 'string') setProgress((prev) => ({ jobId, events: prev?.jobId === jobId ? prev.events : [], draft: (prev?.jobId === jobId ? prev.draft : '') + text }))
       }
       if (event === 'job.completed') {
+        readJobs.current.add(jobId)
         const invoiceId = payload?.invoice_id
         qc.invalidateQueries({ queryKey: ['invoices'] })
         qc.invalidateQueries({ queryKey: invoiceId ? ['invoice', invoiceId] : ['invoice'] })
         qc.invalidateQueries({ queryKey: invoiceId ? ['findings', invoiceId] : ['findings'] })
         ctl.abort()
       }
-    }, ctl.signal)
+    }, ctl.signal, undefined, finished)
     return () => ctl.abort()
-  }, [jobId, qc])
+  }, [jobId, conversationId, qc, finished, terminal])
 
-  return { job, events: progress && progress.jobId === jobId ? progress.events : [] }
+  return { job, events: progress && progress.jobId === jobId ? progress.events : [], draft: progress && progress.jobId === jobId ? progress.draft : '' }
 }
 
 // Tenant SSE (GET /m/events): any invoice or payment change refetches the list and that invoice.
