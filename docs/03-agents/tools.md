@@ -44,6 +44,7 @@ ToolResult:
 - **Không SQL tự do.** Tool thống kê nhận tham số (khoảng ngày, quán, NCC, nhóm theo); code chạy truy vấn đã viết sẵn.
 - **Điều phối không có tool trả chữ untrusted.** `inbox`, `chat_messages`, phần chữ của `invoices` chỉ cấp cho bot chuyên môn.
 - **Kết quả gọn.** Trả đúng thứ bot cần cho checklist, kèm `evidence_ref`, không trả nguyên bảng.
+- **Không có dữ liệu thì báo lỗi, không trả rỗng.** Tool cần hóa đơn (hoặc NCC) mà không có thì trả `ToolResult.error`, không trả kết quả rỗng nghe như "không có vấn đề" ([internal-api.md §2](../05-api/internal-api.md#2-tool)).
 
 ## 4. Danh mục tool v1
 
@@ -119,3 +120,54 @@ Các mã sau có thể giúp phân tách sắc nét hơn nhưng **chưa thêm** 
 ## 5. Thêm tool mới
 
 Chỉ đội dev thêm (v1 không cho người dùng cắm tool). Thêm tool = viết handler + schema + test, deploy core; registry tự đồng bộ; bật cho tenant qua `tool_grants`.
+
+## 6. Thống kê hỏi đáp trung thực (T10d3, 29/11/2026)
+
+- **Chi** là tiền thực trả theo **ngày thanh toán tại Việt Nam**, từ hai nguồn có nhãn: Gate (kể cả giải ngân cọc) và công nợ đã trả trước PayMatch (`payables.status = paid`, `paid_at`). Không dùng ngày phát hành; không tính giữ cọc, hoàn tiền, thất bại, hủy hay lệnh đang chạy. Gate lỗi → lỗi tool, không trả tổng rỗng hoặc tổng một phần. Hóa đơn Gate không còn trong core vẫn là tiền đã trả, ghi “Chưa biết nhà cung cấp”.
+- `payment_history` và `spending_summary` dùng chung tập khoản chi, chống trùng theo `invoice_id` (Gate ưu tiên trên toàn lịch sử); trả tổng, số hóa đơn đã trả, hai tổng nguồn và `scope_note`. Khi lọc quán/vai quản lý quán, bỏ công nợ cũ không có quán và khoản Gate không xác định được quán, nói rõ trong `scope_note`. Ký hiệu/số chứng từ là thông tin hiển thị; id thanh toán/kênh công nợ cũ có thể null. `vendor_stats.total_vnd` vẫn là giá trị hóa đơn, **không phải tiền đã chi**.
+- Chờ duyệt chỉ gồm `pending_approval`; bị khóa được đếm/tính tổng riêng. Hạn gần nhất chỉ trong chờ duyệt. Hạn trả tuần này dùng `due_from`, `due_to`, `unpaid_only`; tổng/count theo trạng thái là toàn bộ kết quả, không phải trang.
+- Giá theo tháng: cùng NCC/SKU/đơn vị cơ sở, tái dùng normalization của `price_check`; code tính trung bình/min/max và mọi chênh lệch. Không có lịch sử thì nói chưa có dữ liệu. Không thêm tool id.
+- `invoice_explain.findings[].reason_labels` đặt `{code, label}` từ danh mục lý do cạnh đúng Finding của bot mang mã đó.
+- Câu trả lời hỏi đáp được core chuyển mã lý do, bot/tool, trạng thái, mức, kênh, mã lỗi thành nhãn tiếng Việt và gỡ id/tag trước khi lưu; kiểm trích dẫn số vẫn chạy. Số chứng từ giữ nguyên. Nhãn action do code cấp. Lỗi trả lời dùng câu tiếng Việt cố định. Đây là bảo vệ bằng code; prompt chỉ hỗ trợ.
+
+**Cần xác nhận tiếp:** công nợ trước PayMatch chưa có quán, nên quản lý quán không được tính phần này; khoản Gate mất hóa đơn cũng bị loại khỏi phạm vi quán vì không xác định được quyền thấy. Cần bổ sung ánh xạ quán cho dữ liệu cũ ở phiên bản sau.
+
+`price_trend.series[].item_name` lấy tên mặt hàng từ hợp đồng (không lấy chữ tự do của hóa đơn); câu trả lời dùng tên này thay SKU. Core chuyển SKU có trong danh mục hợp đồng thành tên khi lưu câu trả lời, để không buộc người dùng đọc mã mặt hàng.
+
+Chống trùng hai nguồn chi: ngoài cùng `invoice_id`, bản công nợ cũ có id cũ nhưng cùng NCC, ký hiệu và số chứng từ chuẩn hóa (`00012` = `12`, theo khóa chứng từ HĐĐT) với hóa đơn đã chi qua Gate cũng bị loại. Gate luôn ưu tiên trước khi lọc ngày, không suy diễn danh tính chứng từ khi thiếu thông tin.
+
+T10d4: Giá theo tháng tái dùng ngưỡng nhiễu làm tròn ≤ 0,01% của `price_check`, cả so hợp đồng lẫn tháng trước. Từ tiếng Anh trùng enum chỉ đổi nhãn khi đứng riêng (ô bảng hoặc trong ngoặc), không đổi tên NCC/mặt hàng hay văn xuôi; chỉ gỡ thẻ XML đúng cú pháp. Chống trùng chi theo hóa đơn dựa vào `uq_ledger_entries_settled_invoice` (cả `settled` và `escrow_released`); v1 không giải ngân từng phần.
+
+## T10d5: điều kiện áp dụng tool
+
+`utility_baseline` chỉ áp dụng cho hóa đơn `utility` có tài khoản điện nước đăng ký
+khớp tenant, NCC và quán. Sai loại hoặc thiếu tài khoản → `INVALID_INPUT`; không suy
+loại điện nước từ tên người bán không tin cậy, không lấy số lượng hàng hóa làm chỉ số.
+Rà soát toàn bộ danh mục: đây là tool duy nhất bắt buộc loại hóa đơn cụ thể.
+`utility_bills`, `utility_summary` đọc dữ liệu điện nước đăng ký, không lấy lượng từ
+hóa đơn đang gắn; `price_check`, `price_history`, `price_trend` cần dòng/đơn vị và hợp
+đồng phù hợp, `three_way_match` cần PO/phiếu nhập, không tự cấm loại hóa đơn.
+Các tool còn lại dùng điều kiện hóa đơn/NCC/phạm vi tại internal-api §2.
+
+Giá thống kê dùng đúng `compute_price_check_item` như điều tra. Nếu `base_unit`
+là chính bao bì mở đầu `pack_spec` (bao, khay, gói…), giá cơ sở là giá mỗi bao bì,
+không chia cho lượng chứa bên trong. Đơn vị dòng phải đọc được quy cách và tương thích với hợp đồng;
+`SUG-LIQ-25KG` vẫn chia giá mỗi can cho 25 kg.
+
+T10d5: `price_trend` trả `comparable_count` trên toàn bộ cặp trước khi lọc `series`
+và `comparison_note`. Không có cặp nào có hai tháng → “Chưa đủ lịch sử để so sánh”;
+câu trả lời thống kê không được kết luận không tăng. Vẫn liệt kê mặt hàng vượt hợp đồng.
+
+T10d6: Khoảng ngày/tháng với dấu gạch ngang được chuẩn hóa thành hai đầu “đến” trước khi kiểm, kể cả trong trích dẫn. Trích dẫn sai bị bỏ; `unverified_values` chỉ ghi giá trị bị thay bằng `[?]` trong nội dung hiển thị. Khi chưa so được giá theo tháng, code nêu `with_history_count` trên `series_count`, chỉ kết luận vượt hợp đồng cho mặt hàng có dữ liệu.
+
+`utility_summary`: `months` chỉ chọn kỳ hiển thị. Mỗi kỳ so với tối đa 12 kỳ trước nó, không chứa kỳ đang xét; trung vị đúng cả khi số mẫu chẵn, khoảng bình thường 0,60× đến `UTILITY_OUTLIER_RATIO`×. `median_amount_vnd` là baseline kỳ mới nhất; `out_of_range_months` chỉ đếm các kỳ so được, `comparable_months` nêu phạm vi. Không có baseline → trung vị và số kỳ bất thường là null, `comparison_note` nêu chưa đủ lịch sử.
+
+T10d6: `queue_status` trả `pending_approval_summary`, `blocked_summary` — hai câu tiếng Việt do code dựng, đi kèm đúng số lượng và tổng tiền từng trạng thái. Khi không có khoản chờ duyệt nhưng có khoản bị chặn, runtime chỉ sửa mệnh đề gọi khoản bị chặn là chờ duyệt, giữ số dư và phần trả lời khác; nêu không có khoản chờ duyệt để so sánh, kèm hai câu có trích dẫn. Chỉ bỏ bảng nguồn hàng chờ có mệnh đề gọi tiền bị chặn là chờ duyệt; giữ bảng đúng.
+
+`utility_baseline` cũng loại kỳ từ tháng phát hành hóa đơn trở đi (thiếu ngày dùng tháng của đồng hồ core); không dùng kỳ đang xét trong lịch sử, kể cả sau khi poller đã ghi reading.
+
+T10d8 — `utility_summary`: `current_month` = Tháng hiện tại theo giờ Việt Nam.; `stores_with_current_data_count` = Số quán có ít nhất một số đo tháng hiện tại.; `stores_without_current_data_count` = Số quán được phép xem không có số đo tháng hiện tại.; `readings_with_current_data_count` = Số bản ghi điện nước tháng hiện tại.; `readings_without_current_data_count` = Số cặp quán và loại điện nước đã đăng ký thiếu số đo tháng hiện tại.; `compared_readings_count` = Số bản ghi tháng hiện tại có lịch sử trước đó để so sánh.; `not_comparable_readings_count` = Số bản ghi tháng hiện tại chưa đủ lịch sử để so sánh. Không dùng thuật ngữ tiếng Anh trong câu hiển thị.
+
+T10d8 — `invoice_search.summary` là câu tiếng Việt do code dựng. Tìm khoản chưa trả đến hạn thành công và rỗng: không có hóa đơn chưa thanh toán đến hạn trong kỳ; `next_due_invoice` là hóa đơn chưa trả gần nhất sau `due_to` (số hóa đơn, số tiền, hạn trả cũng nằm trong câu), giữ phạm vi quán và bộ lọc khác; null nếu không có hoặc truy vấn không cần tìm kỳ tiếp. Chỉ lỗi mới nói chưa có dữ liệu.
+
+`utility_summary.compared_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại so được; `not_comparable_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại chưa đủ lịch sử. Hai tập có thể trùng khi quán có nhiều loại điện nước.

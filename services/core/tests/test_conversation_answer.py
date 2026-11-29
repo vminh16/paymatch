@@ -25,7 +25,7 @@ def test_cited_numbers_in_any_format_are_kept():
         [{"tool_call_id": TC_SPEND, "values": ["125400000", "12"]},
          {"tool_call_id": TC_QUEUE, "values": ["2026-11-30", "12.5"]}],
     ), OUTPUTS)
-    assert result.text == "Tháng này chi 125.400.000đ cho 12 hóa đơn, hạn gần nhất 2026-11-30, tỷ lệ 12,5%."
+    assert result.text == "Tháng này chi 125.400.000đ cho 12 hóa đơn, hạn gần nhất 30/11/2026, tỷ lệ 12,5%."
     assert result.unverified_values == []
     assert result.citations == [
         {"tool_call_id": TC_SPEND, "values": ["125400000", "12"]},
@@ -47,14 +47,14 @@ def test_cited_value_missing_from_its_tool_output_is_removed_and_flagged():
     ]), OUTPUTS)
     # 999 only exists under the untrusted subtree; the unknown tool_call is dropped entirely
     assert result.text == "Đã chi [?] và [?] lần."
-    assert result.unverified_values == ["130000000", "999", "7"]
+    assert result.unverified_values == ["130.000.000", "999"]
     assert result.citations == []
 
 
 def test_identifier_like_tokens_need_exact_cited_match():
     result = verify_answer(_answer("Hóa đơn 1C26TAA hạn 2026-11-30.",
                                    [{"tool_call_id": TC_QUEUE, "values": ["2026-11-30"]}]), OUTPUTS)
-    assert result.text == "Hóa đơn [?] hạn 2026-11-30."
+    assert result.text == "Hóa đơn [?] hạn 30/11/2026."
     assert result.unverified_values == ["1C26TAA"]
 
 
@@ -81,3 +81,38 @@ def test_proposed_action_shape_and_labels_come_from_code():
     assert proposed_action_shape_ok("open_approval_queue", [], "accountant")
     assert not proposed_action_shape_ok("open_approval_queue", ["inv_01M88D3C06B97Y4G0S9W8BVKNG"], "owner")
     assert proposed_action_label("open_vendor") == "Mở nhà cung cấp"
+
+
+def test_question_display_removes_internal_tokens_without_breaking_verified_money():
+    from core.merchant.domain.question_display import humanize_question_answer
+    from core.risk.domain.aggregation import REASON_CODE_RULES
+    raw_id = 'inv_01M88D3C06B97Y4G0S9W8BVKNG'
+    text = f'<finding>PRICE_ABOVE_CONTRACT</finding> procurement pending_approval (yellow) bank_transfer UPSTREAM_TIMEOUT {raw_id} 01M88D3C06B97Y4G0S9W8BVKNG 7.333.333đ 1C26TTN 00001425'
+    verified = verify_answer(_answer(text, [{'tool_call_id': TC_SPEND, 'values': ['7333333','1C26TTN','00001425']}]),
+        {TC_SPEND: {'total_vnd':7333333,'symbol':'1C26TTN','number':'00001425'}})
+    cleaned = humanize_question_answer({'text':verified.text,'tables':[{'title':text,'columns':[text],'rows':[[text,7333333]],'tool_call_id':TC_SPEND}],
+        'citations':verified.citations,'proposed_actions':[{'kind':'open_invoice','target_ids':[raw_id],'label':text}]},
+        labels={'procurement':'Kiểm soát mua hàng'})
+    for shown in [cleaned['text'], cleaned['tables'][0]['title'], cleaned['tables'][0]['columns'][0],
+                  cleaned['tables'][0]['rows'][0][0], cleaned['proposed_actions'][0]['label']]:
+        assert REASON_CODE_RULES['PRICE_ABOVE_CONTRACT'].label_vi in shown
+        for token in ['<finding>', 'PRICE_ABOVE_CONTRACT','procurement','pending_approval','yellow','bank_transfer','UPSTREAM_TIMEOUT',raw_id,'01M88D3C06B97Y4G0S9W8BVKNG']:
+            assert token not in shown
+        assert '7.333.333đ' in shown and '1C26TTN 00001425' in shown
+    assert cleaned['tables'][0]['rows'][0][1] == 7333333
+    assert cleaned['citations'] == verified.citations
+    assert cleaned['proposed_actions'][0]['target_ids'] == [raw_id]
+
+
+def test_question_display_uses_catalogue_item_names_and_labels_tool_errors_as_no_data():
+    from core.merchant.domain.question_display import humanize_question_text
+    text = humanize_question_text("COF-ROB-1KG: UPSTREAM_UNAVAILABLE", labels={"COF-ROB-1KG": "Cà phê Robusta"})
+    assert text == "Cà phê Robusta: Chưa có dữ liệu"
+
+
+def test_adjacent_xml_tags_do_not_join_internal_tokens_and_bypass_labels():
+    from core.merchant.domain.question_display import humanize_question_text
+    text = humanize_question_text('<reason>PRICE_ABOVE_CONTRACT</reason><bot>procurement</bot>',
+        labels={'procurement':'Kiểm soát mua hàng'})
+    assert 'PRICE_ABOVE_CONTRACT' not in text and 'procurement' not in text
+    assert 'Kiểm soát mua hàng' in text

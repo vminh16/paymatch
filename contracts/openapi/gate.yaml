@@ -29,6 +29,8 @@ tags:
     description: Probe kiểm tra tiến trình sống và sẵn sàng
   - name: Evaluate
     description: Đánh giá thử điều kiện chi và chọn kênh thanh toán không tác dụng phụ
+  - name: Payments
+    description: Khoản thực trả cho hỏi đáp, chỉ internal-api
   - name: Budgets
     description: Tra cứu ngân sách tự chi và tổng chi theo ngày của tenant
   - name: Intents
@@ -190,6 +192,37 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /gate/payments:
+    get:
+      operationId: listSettledPayments
+      x-allowed-callers:
+      - internal-api
+      summary: Các khoản thực trả của tenant, gồm giải ngân cọc
+      description: Toàn bộ khoản settled / escrow_released có invoice_id; không phân
+        trang, không gồm giữ cọc, hoàn tiền, thất bại hay intent đang chạy. Core dùng
+        tập đầy đủ để chống đếm trùng công nợ trước PayMatch, rồi lọc ngày thanh toán
+        theo giờ Việt Nam.
+      tags:
+      - Payments
+      parameters:
+      - name: tenant_id
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^ten_[0-9A-HJKMNP-TV-Z]{26}$
+      responses:
+        '200':
+          description: Tập khoản chi đầy đủ của tenant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettledPaymentsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /gate/budgets/{tenant_id}/{date}:
     get:
@@ -1242,6 +1275,41 @@ components:
                 detail: Không đọc được cấu hình policy/kill switch; Payment Gate từ chối theo nguyên tắc fail-closed.
 
   schemas:
+    SettledPaymentsResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - payments
+      properties:
+        payments:
+          type: array
+          items:
+            title: SettledPayment
+            type: object
+            additionalProperties: false
+            required:
+            - payment_id
+            - payment_intent_id
+            - invoice_id
+            - amount_vnd
+            - channel
+            - settled_at
+            properties:
+              payment_id:
+                type: string
+              payment_intent_id:
+                type:
+                - string
+                - 'null'
+              invoice_id:
+                type: string
+                pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+              amount_vnd:
+                $ref: ../schemas/money-vnd.schema.json
+              channel:
+                $ref: ../schemas/channel.schema.json
+              settled_at:
+                $ref: ../schemas/timestamp.schema.json
     HealthResponse:
       type: object
       additionalProperties: false

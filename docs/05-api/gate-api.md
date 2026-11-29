@@ -70,3 +70,7 @@ Tiến trình `gate` chạy một vòng nền mỗi 10 s:
 Kết quả ghi `ledger_entries` và `ledger.outbox`. Gate **không gọi API của core**; core-worker đọc `ledger.outbox`.
 
 Kênh `virtual_card`: `:execute` gọi `POST /sim/rails/cards` với `merchant_id` của TK NCC (`VendorAccount.kind = card_merchant`). v1 sim-world thu tiền ngay khi phát thẻ cho kịch bản phần mềm nên trả `settled` luôn.
+
+## 7. Khoản thực trả cho hỏi đáp
+
+`GET /gate/payments?tenant_id=…` chỉ cho `internal-api`, ServiceKeyAuth: `{payments: [{payment_id, payment_intent_id: string|null, invoice_id, amount_vnd, channel, settled_at}]}`. Trả **toàn bộ** khoản settled và escrow_released có hóa đơn của tenant; không phân trang, không trả giữ cọc/hoàn tiền/thất bại/hủy/đang chạy. Core không đọc schema ledger. Tập đầy đủ cho phép core chống trùng công nợ cũ kể cả khi ngày thanh toán hai nguồn khác nhau; core lọc ngày VN, vendor và phạm vi quán, gắn nhãn nguồn.

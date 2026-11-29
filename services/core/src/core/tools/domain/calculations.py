@@ -18,7 +18,7 @@ _HUNDRED = Decimal("100")
 # "thùng 800 cái", "800 cái/thùng", "gói 1kg", "chai 750ml", "bao 20kg", "lốc 12 hộp", "hộp 24 gói"
 _PACK_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(thùng|hộp|lốc|túi|bịch|bao|két|cây|vỉ|cuộn|set|bộ|xô|can)\s*[:x×]?\s*(\d+(?:[.,]\d+)?)\s*(?:cái|ly|chiếc|ống|hộp|gói|chai|lon|kg|g|gr|gam|ml|l|lít|tờ|cuộn|viên|bịch|túi)\b",
+        r"(thùng|hộp|lốc|túi|bịch|bao|két|cây|vỉ|cuộn|set|bộ|xô|can)\s*[:x×]?\s*(\d+(?:[.,]\d+)?)\s*(?:cái|ly|chiếc|ống|hộp|gói|chai|lon|kg|g|gr|gam|ml|l|lít|tờ|cuộn|viên|quả|bịch|túi)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -52,6 +52,21 @@ def _pick_pack_match(pattern: re.Pattern[str], text: str, pack_spec: str) -> re.
 def fmt_dec6(value: Decimal) -> str:
     q = value.quantize(_QUANT6, rounding=ROUND_HALF_UP)
     return format(q, "f")
+
+
+def auto_pay_remaining_vnd(budget: Mapping[str, Any]) -> int:
+    """Auto-pay still allowed today: the Gate limit minus what is used or reserved, never below zero."""
+    spent = int(budget["auto_pay_used_vnd"]) + int(budget["auto_pay_reserved_vnd"])
+    return max(0, int(budget["auto_pay_limit_vnd"]) - spent)
+
+
+def pct_delta(value: Decimal, reference: Decimal) -> Decimal:
+    """Percent change of value over reference; 0 when reference is not positive."""
+    if reference <= 0:
+        return Decimal("0")
+    delta = ((value - reference) / reference) * _HUNDRED
+    # Small rounding noise <= 0.01% treated as 0.000000 so legitimate VND rounding never triggers false PRICE_ABOVE_CONTRACT
+    return Decimal("0") if abs(delta) <= Decimal("0.01") else delta
 
 
 def _to_dec(value: Any) -> Decimal | None:
@@ -151,18 +166,17 @@ def compute_price_check_item(
     else:
         line_price = Decimal("0")
 
+    base_norm = base_unit.strip().lower()
+    pack_is_base = bool(re.match(rf"^{re.escape(base_norm)}\b", pack_spec.strip(), re.I))
     divisor = pack_parsed if (pack_parsed is not None and pack_parsed > 0) else pack_contract
     unit_price_invoice = line_price / divisor if divisor > 0 else line_price
     unit_price_contract = price_contract / pack_contract if pack_contract > 0 else price_contract
 
-    if unit_price_contract > 0:
-        delta_pct = ((unit_price_invoice - unit_price_contract) / unit_price_contract) * _HUNDRED
-    else:
-        delta_pct = Decimal("0")
+    if pack_is_base:
+        unit_price_contract = price_contract
+        unit_price_invoice = line_price
 
-    # Small rounding noise <= 0.01% treated as 0.000000 so legitimate VND rounding never triggers false PRICE_ABOVE_CONTRACT
-    if abs(delta_pct) <= Decimal("0.01"):
-        delta_pct = Decimal("0")
+    delta_pct = pct_delta(unit_price_invoice, unit_price_contract)
 
     return {
         "line_id": line_id,
@@ -355,4 +369,30 @@ def compute_utility_baseline(
         "ratio_to_median": fmt_dec6(ratio) if ratio is not None else None,
         "out_of_range": out_of_range,
         "reading_ids": reading_ids,
+    }
+
+
+def summarize_utility_readings(
+    items: Sequence[Mapping[str, Any]], *, months: int, outlier_ratio: Decimal
+) -> dict[str, Any]:
+    """Compare each displayed period with earlier periods, never with itself."""
+    recent = items[:months]
+    medians = []
+    out_count = 0
+    for current in recent:
+        prior = [r for r in items if r["billing_period"] < current["billing_period"]][:12]
+        median = _median_decimal([Decimal(r["total_vnd"]) for r in prior]) if prior else None
+        medians.append(median)
+        if median is not None:
+            amount = Decimal(current["total_vnd"])
+            out_count += amount < median * Decimal("0.60") or amount > median * outlier_ratio
+    comparable = sum(m is not None for m in medians)
+    return {
+        "median_amount_vnd": int(medians[0].quantize(_ONE, rounding=ROUND_HALF_UP)) if medians[0] is not None else None,
+        "out_of_range_months": out_count if comparable else None,
+        "comparable_months": comparable,
+        "comparison_note": (
+            "Chưa đủ lịch sử để so sánh."
+            if not comparable else "Chỉ so sánh các kỳ có dữ liệu kỳ trước; kỳ đang xét không nằm trong lịch sử so sánh."
+        ),
     }

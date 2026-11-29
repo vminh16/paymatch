@@ -147,6 +147,7 @@ class InternalApiClient(Protocol):
         tool_id: str,
         capability_token: str,
         tool_input: dict[str, Any],
+        invoice_id: str | None = None,
     ) -> ToolResult:
-        """POST /internal/tools/{tool_id}:invoke."""
+        """POST /internal/tools/{tool_id}:invoke; `invoice_id` names the question's invoice for core to verify."""
         ...

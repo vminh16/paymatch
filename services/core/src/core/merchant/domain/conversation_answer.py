@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -75,7 +76,7 @@ def value_in_output(output: Any, value: str) -> bool:
         if number is not None:
             if _leaf_number(leaf) == number:
                 return True
-        elif leaf == core:
+        elif leaf == core or (_calendar_value(core) is not None and _calendar_value(core) == _calendar_value(leaf)):
             return True
     return False
 
@@ -88,11 +89,9 @@ def verify_answer(answer: dict[str, Any], tool_outputs: dict[str, Any]) -> Verif
     for citation in answer.get("citations") or []:
         output = tool_outputs.get(citation["tool_call_id"])
         kept = []
-        for value in citation["values"]:
+        for value in (part for value in citation["values"] for part in citation_values(value)):
             if citation["tool_call_id"] in tool_outputs and value_in_output(output, value):
                 kept.append(value)
-            else:
-                _add_unverified(unverified, value)
         if kept:
             citations.append({"tool_call_id": citation["tool_call_id"], "values": kept})
             verified_values.extend(kept)
@@ -160,6 +159,7 @@ def _verify_cell(cell: Any, output: Any, unverified: list[str]) -> Any:
 
 
 def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str]) -> str:
+    text = format_answer_dates(text)
     def replace(match: re.Match[str]) -> str:
         word = match.group(0)
         lead = len(word) - len(word.lstrip(".,:/"))
@@ -185,7 +185,8 @@ def _same_value(left: str, right: str) -> bool:
     left_number, right_number = parse_number(_core(left)), parse_number(_core(right))
     if left_number is not None and right_number is not None:
         return left_number == right_number
-    return _core(left) == _core(right)
+    return (_core(left) == _core(right) or
+            (_calendar_value(left) is not None and _calendar_value(left) == _calendar_value(right)))
 
 
 def _add_unverified(unverified: list[str], value: str) -> None:
@@ -215,3 +216,53 @@ def _trusted_leaves(obj: Any) -> Iterator[Any]:
             yield from _trusted_leaves(value)
     else:
         yield obj
+
+
+def _calendar_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+        try:
+            return datetime.fromisoformat(value).date().isoformat()
+        except ValueError:
+            return None
+    for pattern, fmt, output in (
+        (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d", "%Y-%m-%d"),
+        (r"\d{2}/\d{2}/\d{4}", "%d/%m/%Y", "%Y-%m-%d"),
+        (r"\d{4}-\d{2}", "%Y-%m", "%Y-%m"),
+        (r"\d{2}/\d{4}", "%m/%Y", "%Y-%m"),
+    ):
+        if re.fullmatch(pattern, value):
+            try:
+                return datetime.strptime(value, fmt).strftime(output)
+            except ValueError:
+                return None
+    return None
+
+
+def format_answer_dates(text: str) -> str:
+    def period(match: re.Match[str]) -> str:
+        start, end = match[1], match[2]
+        if _calendar_value(start) is None or _calendar_value(end) is None:
+            return match[0]
+        return f"{start} đến {end}"
+
+    day = r"(?:\d{4}-\d{2}(?:-\d{2})?|(?:\d{2}/)?\d{2}/\d{4})"
+    text = re.sub(rf"(?<![\w/-])({day})\s*[-–—]\s*({day})(?![\w/-])", period, text)
+    def display(match: re.Match[str]) -> str:
+        value = match[0]
+        canonical = _calendar_value(value)
+        if canonical is None:
+            return value
+        parts = canonical.split("-")
+        return "/".join(reversed(parts))
+    return re.sub(
+        r"(?<![\w/-])\d{4}-\d{2}(?:-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?)?(?![\w/-])",
+        display, text,
+    )
+
+
+def citation_values(value: str) -> list[str]:
+    """Verify a calendar range by its two independently sourced endpoints."""
+    parts = format_answer_dates(value).split(" đến ")
+    return parts if len(parts) == 2 and all(_calendar_value(p) is not None for p in parts) else [value]

@@ -106,6 +106,7 @@ EXPECTED_INTERNAL_PATHS = {
 }
 
 EXPECTED_GATE_PATHS = {
+    "/gate/payments",
     "/gate/healthz",
     "/gate/readyz",
     "/gate/evaluate",
@@ -1188,6 +1189,7 @@ def test_negative_constraints_i3_capability_tokens_and_gate_caller_matrix():
     # Gate machine-readable caller matrix (x-allowed-callers)
     gate_spec = yaml.safe_load(GATE_SPEC_PATH.read_text(encoding="utf-8"))
     expected_callers = {
+        ("get", "/gate/payments"): {"internal-api"},
         ("post", "/gate/evaluate"): {"merchant-api", "core-worker", "internal-api"},
         ("get", "/gate/budgets/{tenant_id}/{date}"): {"core-worker", "internal-api"},
         ("post", "/gate/intents"): {"core-worker"},

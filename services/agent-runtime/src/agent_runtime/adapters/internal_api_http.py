@@ -338,8 +338,12 @@ class HttpInternalApiClient:
         tool_id: str,
         capability_token: str,
         tool_input: dict[str, Any],
+        invoice_id: str | None = None,
     ) -> ToolResult:
-        req = ToolInvokeRequest(input=tool_input)
+        try:
+            req = ToolInvokeRequest(input=tool_input, invoice_id=invoice_id)
+        except ValidationError as exc:
+            raise InternalApiError(400, "INVALID_INPUT", f"invoice_id is not an invoice id: {invoice_id!r}") from exc
         attempts = 1 + max(0, self._tool_retries_5xx)
         last_error: Exception | None = None
         for idx in range(attempts):

@@ -131,6 +131,19 @@ class HttpGateAdapter:
             return resp.json()
         raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate :{action} HTTP {resp.status_code}")
 
+    def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
+        from pydantic import ValidationError
+        from paymatch_contracts.gate import SettledPaymentsResponse
+
+        resp = self._request("GET", "/payments", params={"tenant_id": tenant_id})
+        if resp.status_code != 200:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Không đọc được các khoản đã chi từ cổng thanh toán.")
+        try:
+            body = SettledPaymentsResponse.model_validate(resp.json())
+        except (ValueError, ValidationError) as exc:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Dữ liệu khoản chi không hợp lệ.") from exc
+        return [p.model_dump(mode="json") for p in body.payments]
+
     def get_daily_budget(self, *, tenant_id: str, date_str: str) -> dict[str, Any]:
         resp = self._request(
             "GET",

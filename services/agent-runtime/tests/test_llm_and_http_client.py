@@ -575,6 +575,7 @@ def test_b1_project_supervisor_tool_output_and_unknown_error_code_mapping():
                 "bot_id": "fraud-control",
                 "severity": "red",
                 "reason_codes": ["HIDDEN_INSTRUCTION"],
+                "reason_labels": [{"code": "HIDDEN_INSTRUCTION", "label": "Câu lệnh giấu trong dữ liệu hóa đơn"}],
                 "evidence": [],
                 "reason": {"text": "POISON_REASON", "provenance": "untrusted", "source": "bot_reason"},
             }

@@ -8,6 +8,31 @@ from typing import Annotated, Literal
 
 from pydantic import AnyUrl, AwareDatetime, BaseModel, ConfigDict, Field
 
+type MoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
+        ge=0,
+        le=9007199254740991,
+        title='MoneyVnd',
+    ),
+]
+
+
+class Channel(StrEnum):
+    bank_transfer = 'bank_transfer'
+    virtual_card = 'virtual_card'
+    escrow = 'escrow'
+
+
+type Timestamp = Annotated[
+    AwareDatetime,
+    Field(
+        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
+        title='Timestamp',
+    ),
+]
+
 
 class HealthResponse(BaseModel):
     model_config = ConfigDict(
@@ -60,26 +85,27 @@ class EvaluateInvoiceRequest(BaseModel):
     )
 
 
-type MoneyVnd = Annotated[
-    int,
-    Field(
-        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
-        ge=0,
-        le=9007199254740991,
-        title='MoneyVnd',
-    ),
+class EvaluateEscrowRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
+    amount_vnd: MoneyVnd
+    tenant_id: Annotated[str | None, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
+
+
+type EvaluateRequest = Annotated[
+    EvaluateInvoiceRequest | EvaluateEscrowRequest, Field(title='EvaluateRequest')
 ]
 
 
 class AllowedMethod(StrEnum):
     single = 'single'
     bulk = 'bulk'
-
-
-class Channel(StrEnum):
-    bank_transfer = 'bank_transfer'
-    virtual_card = 'virtual_card'
-    escrow = 'escrow'
 
 
 class Code(StrEnum):
@@ -117,15 +143,6 @@ class GateReason(BaseModel):
     code: Code
     layer: Layer
     detail: str
-
-
-type Timestamp = Annotated[
-    AwareDatetime,
-    Field(
-        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
-        title='Timestamp',
-    ),
-]
 
 
 type LocalDate = Annotated[
@@ -296,28 +313,31 @@ class IntentGateDeniedProblem(BaseModel):
     payment_intent: PaymentIntent1
 
 
-type PaymentIntentStateMachineStatus = PaymentIntentStatus
-
-
-type EscrowStateMachineStatus = EscrowStatus
-
-
-class EvaluateEscrowRequest(BaseModel):
+class SettledPayment(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
-    vendor_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
+    payment_id: str
+    payment_intent_id: str | None
+    invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
     amount_vnd: MoneyVnd
-    tenant_id: Annotated[str | None, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')] = (
-        None
+    channel: Channel
+    settled_at: Timestamp
+
+
+class SettledPaymentsResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
     )
+    payments: list[SettledPayment]
 
 
-type EvaluateRequest = Annotated[
-    EvaluateInvoiceRequest | EvaluateEscrowRequest, Field(title='EvaluateRequest')
-]
+type PaymentIntentStateMachineStatus = PaymentIntentStatus
+
+
+type EscrowStateMachineStatus = EscrowStatus
 
 
 class EvaluateResponse(BaseModel):

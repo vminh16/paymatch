@@ -34,7 +34,7 @@ Thêm loại việc mới = thêm một dòng cấu hình (tool được phép, 
 | Bot chuyên môn (ReAct nhỏ) | làm đúng nghề với tool của mình, kể cả đọc dữ liệu bẩn (thư, tin nhắn, chữ trên hóa đơn) | gọi bot khác; trả chữ tự do cho điều phối |
 | Core (code) | cấp token, chạy tool, kiểm bằng chứng, áp mức sàn, kiểm tra hệ thống, gộp màu, ghi trạng thái | — |
 
-Khi điều phối gọi `ask_<bot_id>`, nó chỉ đưa **câu hỏi có cấu trúc** (`{invoice_id?, focus?: [enum], question_code?}`; enum `focus` và `question_code` **chưa chốt**, v1 nhận chuỗi ngắn, chấp nhận được vì điều phối không đọc untrusted) và nhận lại **kết quả có cấu trúc**: với điều tra là `Finding` (không có `reason`), với hỏi đáp là `BotAnswer {facts: [{key, value, tool_call_id}], reason_codes}`. Đây là mô hình Dual LLM: bot chuyên môn đứng ở vùng cách ly, điều phối là vùng đặc quyền.
+Khi điều phối gọi `ask_<bot_id>`, nó chỉ đưa **câu hỏi có cấu trúc** (`{invoice_id?, focus?: [enum], question_code?}`; enum `focus` và `question_code` **chưa chốt**, v1 nhận chuỗi ngắn, chấp nhận được vì điều phối không đọc untrusted) và nhận lại **kết quả có cấu trúc**: với điều tra là `Finding` (không có `reason`), với hỏi đáp là `BotAnswer {facts: [{key, value, tool_call_id}], reason_codes}`. Trong hỏi đáp, runtime gắn `invoice_id` của câu hỏi (mặc định `context.invoice_id`) vào mọi lời gọi tool của bot đó bằng code; core kiểm quyền thấy hóa đơn ở từng lời gọi ([internal-api.md §2](../05-api/internal-api.md#2-tool)). Đây là mô hình Dual LLM: bot chuyên môn đứng ở vùng cách ly, điều phối là vùng đặc quyền.
 
 ## 4. Rào chắn (code, không phụ thuộc LLM)
 
@@ -135,3 +135,16 @@ START → open_session (code: lấy token, tool, bot được phép theo task_ty
 - Bot có sẵn: `plugins/bots/<id>/manifest.yaml` + `skill.md`, nạp khi khởi động. Bot người dùng: DB (`control`), vòng đời ở agent-lifecycle-and-memory.md.
 - Mỗi bot active tự động thành một tool `ask_<bot_id>` của điều phối, mô tả lấy từ `description` của manifest. Manifest có thêm `task_types` để nói bot dùng được cho việc nào (mặc định `investigate_invoice`).
 - Không có code tùy ý trong plugin.
+
+T10d5: câu trả lời giá tổng hợp có `comparable_count = 0` được code dựng từ kết quả
+`price_trend`: nêu chưa đủ lịch sử, vẫn liệt kê mặt hàng vượt hợp đồng; không dùng
+kết luận xu hướng của model. Ngày hiển thị `dd/mm/yyyy`, tháng `mm/yyyy`, nguồn tool
+giữ ISO và cả core/runtime kiểm đối chiếu sau chuẩn hóa lịch hợp lệ.
+
+T10d6: Khoảng ngày/tháng với dấu gạch ngang được chuẩn hóa thành hai đầu “đến” trước khi kiểm, kể cả trong trích dẫn. Trích dẫn sai bị bỏ; `unverified_values` chỉ ghi giá trị bị thay bằng `[?]` trong nội dung hiển thị. Khi chưa so được giá theo tháng, code nêu `with_history_count` trên `series_count`, chỉ kết luận vượt hợp đồng cho mặt hàng có dữ liệu.
+
+T10d6: `queue_status` trả `pending_approval_summary`, `blocked_summary` — hai câu tiếng Việt do code dựng, đi kèm đúng số lượng và tổng tiền từng trạng thái. Khi không có khoản chờ duyệt nhưng có khoản bị chặn, runtime chỉ sửa mệnh đề gọi khoản bị chặn là chờ duyệt, giữ số dư và phần trả lời khác; nêu không có khoản chờ duyệt để so sánh, kèm hai câu có trích dẫn. Chỉ bỏ bảng nguồn hàng chờ có mệnh đề gọi tiền bị chặn là chờ duyệt; giữ bảng đúng.
+
+T10d9: Câu trả lời đã phân biệt khoản bị chặn với khoản chờ duyệt được giữ nguyên.
+Guard chỉ đổi nhãn chờ duyệt sai gắn với tiền bị chặn, giữ các câu và số liệu đúng;
+nếu thiếu phân biệt thì chỉ bổ sung lời giải thích còn thiếu, không lặp lại các tổng.

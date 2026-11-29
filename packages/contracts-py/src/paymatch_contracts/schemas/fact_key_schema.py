@@ -31,6 +31,7 @@ class FactKey(StrEnum):
     wallet_balance_vnd = 'wallet_balance_vnd'
     auto_pay_used_vnd = 'auto_pay_used_vnd'
     auto_pay_limit_vnd = 'auto_pay_limit_vnd'
+    auto_pay_remaining_vnd = 'auto_pay_remaining_vnd'
     spending_total_vnd = 'spending_total_vnd'
     pending_approval_total_vnd = 'pending_approval_total_vnd'
     pending_approval_count = 'pending_approval_count'

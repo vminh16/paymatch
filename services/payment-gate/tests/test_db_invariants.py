@@ -1122,3 +1122,23 @@ def test_db_escrow_atomic_idempotency_tenant_mismatch_and_review_only_release(db
         assert [o["type"] for o in outbox] == ["escrow.held", "escrow.released"]
         for o in outbox:
             validate_outbox_event_against_contract(o)
+
+
+@pytest.mark.db
+def test_db_payment_read_projection_uses_only_settled_entries_with_tenant_filter(db_env):
+    admin_url, gate_url, client, _, _, _, _ = db_env
+    # Actual ledger rows exercise the production PostgreSQL projection, including escrow release.
+    with psycopg.connect(gate_url) as conn:
+        for index, (tenant, kind, invoice) in enumerate([
+            (TENANT_A,'settled',INV_COFFEE),(TENANT_A,'escrow_released',INV_SYRUP),
+            (TENANT_A,'escrow_held',INV_COFFEE),(TENANT_A,'escrow_refunded',INV_COFFEE),
+            (TENANT_A,'failed',INV_COFFEE),(TENANT_A,'escrow_failed',INV_COFFEE),
+            (TENANT_B,'settled',INV_B), (TENANT_A,'settled',None),
+        ]):
+            conn.execute('''INSERT INTO ledger.ledger_entries(entry_id,tenant_id,invoice_id,payee_account_id,
+                channel,entry_type,amount_vnd,created_at) VALUES (%s,%s,%s,%s,'escrow',%s,100,%s)''',
+                (f'led_projection_{index}',tenant,invoice,ACC_COFFEE,kind,NOW_VN))
+    response = client.get('/gate/payments',params={'tenant_id':TENANT_A},headers={'X-Service-Key':SERVICE_KEYS['internal-api']})
+    assert response.status_code == 200, response.text
+    assert {p['invoice_id'] for p in response.json()['payments']} == {INV_COFFEE,INV_SYRUP}
+    assert sum(p['amount_vnd'] for p in response.json()['payments']) == 200

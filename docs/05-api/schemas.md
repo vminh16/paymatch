@@ -132,7 +132,7 @@ FindingSubmission:                    # agent-runtime gửi; core tự điền f
 
 FindingForSupervisor: {finding_id, bot_id, severity, reason_codes, evidence}   # bản gửi lại cho điều phối: không có reason, không có chữ
 FactKey: string              # enum do registry sở hữu (contracts/schemas/fact-key.schema.json), ánh xạ các chỉ số/mã từ tools.md và agent-roster.md
-BotAnswer: {bot_id, facts: [{key: FactKey, value: string | number, tool_call_id, verified: boolean}], reason_codes}   # value chuỗi chỉ chấp nhận từ trường output có provenance = trusted
+BotAnswer: {bot_id, facts: [{key: FactKey, value: string | integer | number, tool_call_id, verified: boolean}], reason_codes}   # value chuỗi chỉ chấp nhận từ trường output có provenance = trusted
 
 Brief:                                # tờ trình 5 dòng của chief-accountant
   brief_id, job_id
@@ -426,3 +426,5 @@ NotificationKind: cross_alert_affected | payment_failed | daily_summary | verifi
 Notification: {notification_id, kind, invoice_ids: [string], title: string, body: string, read_at: Timestamp | null, created_at}
 # title/body sinh từ mẫu cố định trong code theo kind; không chèn chữ untrusted
 ```
+
+`FactKey.auto_pay_remaining_vnd`: số nguyên VND còn được tự chi hôm nay, do `spending_limits.daily_budget` tính từ hạn mức Gate trừ đã dùng và đang giữ chỗ, sàn 0. Bot trả đúng giá trị này, core kiểm rồi điều phối trích dẫn; không cần LLM tự trừ. `invoice_explain` dùng `QuestionFinding` bổ sung `reason_labels: [{code, label}]` từ catalogue lý do; `FindingForSupervisor` điều tra giữ nguyên.

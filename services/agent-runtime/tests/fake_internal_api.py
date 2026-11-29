@@ -205,6 +205,7 @@ class FakeInternalApiServer:
         self.completed_jobs: dict[str, dict[str, Any]] = {}
         self.failed_jobs: dict[str, list[FailJobRequest]] = {}
         self.tool_invocations: list[tuple[str, str, dict[str, Any], str]] = []
+        self.tool_invoice_ids: list[tuple[str, str, str | None]] = []
 
         # Fault injection knobs
         self.revoke_lease_after_heartbeats: int | None = None
@@ -553,6 +554,7 @@ class FakeInternalApiServer:
 
         raw_tok = request.headers["authorization"][len("Bearer ") :]
         self.tool_invocations.append((rec.holder, tool_id, body.get("input", {}), raw_tok))
+        self.tool_invoice_ids.append((rec.holder, tool_id, body.get("invoice_id")))
 
         if tool_id not in rec.tools or tool_id in fix.invoke_tool_403_tools:
             return self._problem(

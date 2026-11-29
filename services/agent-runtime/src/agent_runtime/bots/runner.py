@@ -413,6 +413,7 @@ class BotRunner:
         recorded_calls: list[RecordedToolCall],
         on_tool_called: Callable[[str], Awaitable[None]],
         output_schema: dict[str, Any],
+        invoice_id: str | None = None,
     ) -> str:
         """Run the bot's ReAct subgraph and return its final message text.
 
@@ -426,6 +427,7 @@ class BotRunner:
             tool_definitions=advertised_defs,
             recorded_calls=recorded_calls,
             on_tool_called=on_tool_called,
+            invoice_id=invoice_id,
         )
         tool_steps_used = {"count": 0}
 
@@ -469,7 +471,8 @@ class BotRunner:
         """Answer one structured question with facts only and submit them to core (POST /bot-answers).
 
         Same tool grant, step and time budget as an investigation. No prefetch: prefetch is an
-        investigation rule (core checks it on findings only) and a question job has no invoice token.
+        investigation rule (core checks it on findings only). A question token may bind a visible invoice.
+        Tools run on `query.invoice_id` when the question names one; core checks it is visible on every call.
         Returns core's BotAnswer: only facts core verified against this bot's tool calls, no free text.
         """
         system_prompt = "\n\n---\n\n".join(
@@ -547,6 +550,7 @@ class BotRunner:
             recorded_calls=[],
             on_tool_called=on_tool_called,
             output_schema=output_schema,
+            invoice_id=query.invoice_id,
         )
         try:
             return parse_bot_answer_output(raw_text)

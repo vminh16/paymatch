@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI, Header, Request, Response
 from psycopg.types.json import Jsonb
 
 from core.merchant.application.serializers import fmt_ts, public_job_subject
+from core.merchant.domain.question_display import humanize_question_answer, humanize_question_text
 from core.merchant.domain.conversation_answer import (
     proposed_action_label,
     proposed_action_shape_ok,
@@ -261,7 +262,8 @@ def _build_session_payload(
         u_ctx = context["user"]
         store_ids_claim = u_ctx.get("store_ids") if u_ctx.get("role") == "store_manager" else None
         if _question_invoice_visible(conn, tenant_id=tid, invoice_id=subject.get("invoice_id"), store_ids=store_ids_claim):
-            context["invoice_id"] = subject["invoice_id"]
+            invoice_id = subject["invoice_id"]
+            context["invoice_id"] = invoice_id
     else:
         context = {
             "report_id": subject["report_id"],
@@ -944,6 +946,21 @@ def _fail_question_job(
     _announce_question_finished(conn, job=job, status="failed", now=now, trace_id=trace_id)
 
 
+def _question_display_labels(conn: psycopg.Connection, tenant_id: str) -> dict[str, str]:
+    rows = conn.execute("""
+        SELECT v.bot_id, v.manifest FROM control.bot_versions v
+        WHERE v.tenant_id = '' OR v.tenant_id = %s
+        ORDER BY v.version
+    """, (tenant_id,)).fetchall()
+    labels = {r["bot_id"]: r["manifest"]["name"] for r in rows}
+    items = conn.execute("SELECT sku, name FROM core.contract_items WHERE tenant_id = %s", (tenant_id,)).fetchall()
+    names_by_sku: dict[str, set[str]] = {}
+    for item in items:
+        names_by_sku.setdefault(item["sku"], set()).add(item["name"])
+    labels.update({sku: next(iter(names)) if len(names) == 1 else "" for sku, names in names_by_sku.items()})
+    return labels
+
+
 def _finish_question_message(
     conn: psycopg.Connection,
     *,
@@ -956,6 +973,11 @@ def _finish_question_message(
     proposed_actions: list[dict[str, Any]],
     now: datetime,
 ) -> bool:
+    display = humanize_question_answer(dict(text=text, citations=citations, tables=tables,
+        proposed_actions=proposed_actions, unverified_values=unverified_values),
+        labels=_question_display_labels(conn, job["tenant_id"]))
+    text, citations, tables = display["text"], display["citations"], display["tables"]
+    proposed_actions, unverified_values = display["proposed_actions"], display["unverified_values"]
     tid = job["tenant_id"]
     row = conn.execute(
         """
@@ -1415,7 +1437,8 @@ def create_internal_app(
                         sse_payload["bot_id"] = ev.bot_id
                         sse_payload["reason_code"] = ev.reason_code.value
                     elif ev_type == "answer.delta" and ev.text_delta is not None:
-                        sse_payload["text_delta"] = ev.text_delta
+                        sse_payload["text_delta"] = humanize_question_text(
+                            ev.text_delta, labels=_question_display_labels(conn, job["tenant_id"]))
 
                     conn.execute(
                         """
@@ -1442,7 +1465,7 @@ def create_internal_app(
                     if ev.reason_code is not None:
                         outbox_data["reason_code"] = ev.reason_code.value
                     if ev_type == "answer.delta" and ev.text_delta is not None:
-                        outbox_data["text_delta"] = ev.text_delta
+                        outbox_data["text_delta"] = sse_payload["text_delta"]
                     conn.execute(
                         """
                         INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
@@ -2044,6 +2067,7 @@ def create_internal_app(
                 clock=clk,
                 lease_guard=_fence_lease,
                 utility_outlier_ratio=Decimal(cfg.utility_outlier_ratio),
+                requested_invoice_id=body.invoice_id,
             )
 
     # ---- Rails webhook from sim-world (ServiceKeyAuth, B1 narrow SECURITY DEFINER) ----

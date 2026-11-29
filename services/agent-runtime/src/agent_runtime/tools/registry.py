@@ -53,6 +53,7 @@ async def invoke_internal_tool_safe(
     recorded_calls: list[RecordedToolCall],
     on_tool_called: ToolCalledCallback | None = None,
     supervisor_boundary: bool = False,
+    invoice_id: str | None = None,
 ) -> str:
     """Invoke a single internal-api tool using holder's capability token.
 
@@ -70,7 +71,7 @@ async def invoke_internal_tool_safe(
         await on_tool_called(tool_id)
 
     try:
-        result = await api.invoke_tool(tool_id, token, tool_input)
+        result = await api.invoke_tool(tool_id, token, tool_input, invoice_id=invoice_id)
     except LeaseLostError:
         raise
     except (ToolNotGrantedError, KillSwitchActiveError, InternalApiError) as exc:
@@ -210,6 +211,7 @@ def _make_tool_coroutine(
     recorded_calls: list[RecordedToolCall],
     on_tool_called: ToolCalledCallback | None,
     supervisor_boundary: bool,
+    invoice_id: str | None,
 ) -> Callable[..., Awaitable[str]]:
     """Bind `bound_tool_id` strictly in a closure (never in tool kwargs) and reject redirect args."""
     forbidden_keys = _RESERVED_REDIRECT_ARGS - allowed_schema_keys
@@ -245,6 +247,7 @@ def _make_tool_coroutine(
             recorded_calls=recorded_calls,
             on_tool_called=on_tool_called,
             supervisor_boundary=supervisor_boundary,
+            invoice_id=invoice_id,
         )
 
     return _call_tool
@@ -259,8 +262,12 @@ def build_internal_tools(
     recorded_calls: list[RecordedToolCall],
     on_tool_called: ToolCalledCallback | None = None,
     supervisor_boundary: bool = False,
+    invoice_id: str | None = None,
 ) -> list[StructuredTool]:
-    """Create thin LangChain StructuredTool wrappers for each granted ToolDefinition."""
+    """Create thin LangChain StructuredTool wrappers for each granted ToolDefinition.
+
+    `invoice_id` (question jobs) is fixed by code, never a model argument; core verifies it on every call.
+    """
     lc_tools: list[StructuredTool] = []
 
     for tool_def in tool_definitions:
@@ -280,6 +287,7 @@ def build_internal_tools(
             recorded_calls=recorded_calls,
             on_tool_called=on_tool_called,
             supervisor_boundary=supervisor_boundary,
+            invoice_id=invoice_id,
         )
         lc_tools.append(
             StructuredTool.from_function(

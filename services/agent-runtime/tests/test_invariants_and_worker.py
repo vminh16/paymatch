@@ -1611,6 +1611,7 @@ def test_b1_supervisor_projects_nested_mixed_result_and_maps_unknown_http_error_
                 "bot_id": "branch-operations",
                 "severity": "yellow",
                 "reason_codes": ["UTILITY_OUT_OF_RANGE"],
+                "reason_labels": [{"code": "UTILITY_OUT_OF_RANGE", "label": "Chỉ số điện/nước bất thường"}],
                 "evidence": [],
                 "reason": {"text": "NESTED_FINDING_REASON_POISON", "provenance": "untrusted", "source": "bot_reason"},
             }

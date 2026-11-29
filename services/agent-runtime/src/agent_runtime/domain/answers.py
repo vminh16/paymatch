@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -147,6 +148,56 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
         parsed = _SupervisorAnswerOutput.model_validate(parse_json_object(raw_text))
     except (ValueError, ValidationError):
         parsed = _SupervisorAnswerOutput(text=raw_text.strip())
+    for output in sources.values():
+        if isinstance(output, dict) and output.get("comparable_count") == 0 and output.get("sku") is None and "series" in output:
+            lines = ["Chưa đủ lịch sử để so sánh với tháng trước.",
+                     f"Có {output['with_history_count']} trên {output['series_count']} mặt hàng có dữ liệu giá."]
+            if output["with_history_count"] and not any(item.get("above_contract") for item in output["series"]):
+                lines.append("Trong các mặt hàng có dữ liệu, không có mặt hàng vượt hợp đồng.")
+            lines.extend(
+                f"- {item['item_name']} ({item['vendor_name']}): vượt hợp đồng {item['latest_vs_contract_pct']}%."
+                for item in output["series"] if item.get("above_contract")
+            )
+            parsed.text = "\n".join(lines)
+            parsed.tables = []
+        if (isinstance(output, dict) and output.get("pending_approval_count") == 0
+                and output.get("blocked_count", 0) > 0
+                and "pending_approval_summary" in output and "blocked_summary" in output):
+            # Relabel wrong claims without discarding correct facts in the same sentence.
+            original_text = parsed.text
+            parts = re.split(r"((?<=[.!?])\s+|[;\n]+|,\s+(?!\d))", parsed.text)
+            parsed.text = "".join(
+                re.sub(
+                    r"khoản (?:đang chờ|chờ duyệt|chờ)|đang chờ|chờ duyệt",
+                    lambda m: "khoản bị chặn" if m[0].lower().startswith("khoản") else "bị chặn",
+                    part, flags=re.I,
+                )
+                if index % 2 == 0 and _blocked_waiting_claim(part, output["blocked_total_vnd"]) else part
+                for index, part in enumerate(parts)
+            )
+            if parsed.text != original_text and "số dư" in raw_text.lower():
+                for source in sources.values():
+                    if isinstance(source, dict) and isinstance(source.get("balance_vnd"), int):
+                        balance = source["balance_vnd"]
+                        if not any(parse_number(token) == balance for token in digit_tokens(parsed.text)):
+                            parsed.text += "\nSố dư ví: " + format(balance, ",").replace(",", ".") + "đ."
+            if (re.search(r"đang chờ|chờ duyệt|khoản chờ|bị chặn", parsed.text, re.I)
+                    and not re.search(r"không phải (?:là )?khoản (?:chờ duyệt|đang chờ)", parsed.text, re.I)):
+                if not re.search(r"không có khoản (?:chờ duyệt|đang chờ)", parsed.text, re.I):
+                    parsed.text += "\nKhông có khoản chờ duyệt để so sánh với số dư."
+                parsed.text += "\nKhoản bị chặn không phải khoản chờ duyệt."
+            queue_sources = {tid for tid, source in sources.items() if source is output}
+            parsed.tables = [t for t in parsed.tables or [] if not (
+                isinstance(t, dict) and t.get("tool_call_id") in queue_sources
+                and _blocked_waiting_claim(json.dumps(t, ensure_ascii=False), output["blocked_total_vnd"])
+            )]
+
+    parsed.text = format_answer_dates(parsed.text)
+    tables = _valid_items(parsed.tables or [], AnswerTableInput)
+    for table in tables:
+        table.title = format_answer_dates(table.title) if table.title is not None else None
+        table.columns = [format_answer_dates(column) for column in table.columns]
+        table.rows = [[format_answer_dates(cell) if isinstance(cell, str) else cell for cell in row] for row in table.rows]
     citations = _valid_items(parsed.citations, AnswerCitationInput)
     completed, uncited = complete_citations(parsed.text, citations, sources)
     # label is required by the contract but core replaces it with its own text per kind
@@ -154,17 +205,24 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
     submission = AnswerSubmission(
         text=parsed.text,
         citations=completed,
-        tables=_valid_items(parsed.tables or [], AnswerTableInput) or None,
+        tables=tables or None,
         proposed_actions=actions,
     )
     return FinalAnswer(submission=submission, stream_text=_mask(parsed.text, uncited))
+
+
+def _blocked_waiting_claim(text: str, blocked_total: int) -> bool:
+    positive_claim = re.sub(r"(?:không phải|không có) (?:là )?(?:khoản )?(?:đang chờ|chờ duyệt)", "", text, flags=re.I)
+    return bool(re.search(r"(?:đang chờ|chờ duyệt|khoản chờ)", positive_claim, re.I)) and any(
+        parse_number(token) == blocked_total for token in digit_tokens(text)
+    )
 
 
 def complete_citations(
     text: str, citations: list[AnswerCitationInput], sources: CitationSources
 ) -> tuple[list[AnswerCitationInput], set[str]]:
     """Keep the model's citations and cite every other digit token found in a source; return the rest."""
-    values: dict[str, list[str]] = {c.tool_call_id: list(c.values) for c in citations}
+    values: dict[str, list[str]] = {c.tool_call_id: [part for value in c.values for part in citation_values(value)] for c in citations}
     uncited: set[str] = set()
     for token in digit_tokens(text):
         if _is_cited(token, values, sources):
@@ -202,7 +260,7 @@ def value_in_output(output: Any, value: str) -> bool:
         if number is not None:
             if _leaf_number(leaf) == number:
                 return True
-        elif leaf == core:
+        elif leaf == core or (_calendar_value(core) is not None and _calendar_value(core) == _calendar_value(leaf)):
             return True
     return False
 
@@ -267,10 +325,11 @@ def _same_value(left: str, right: str) -> bool:
     left_number, right_number = parse_number(_core(left)), parse_number(_core(right))
     if left_number is not None and right_number is not None:
         return left_number == right_number
-    return _core(left) == _core(right)
+    return (_core(left) == _core(right) or
+            (_calendar_value(left) is not None and _calendar_value(left) == _calendar_value(right)))
 
 
-def _fact_text(value: str | float) -> str:
+def _fact_text(value: str | int | float) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)
@@ -298,3 +357,53 @@ def _trusted_leaves(obj: Any) -> Iterator[Any]:
             yield from _trusted_leaves(value)
     else:
         yield obj
+
+
+def _calendar_value(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+        try:
+            return datetime.fromisoformat(value).date().isoformat()
+        except ValueError:
+            return None
+    for pattern, fmt, output in (
+        (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d", "%Y-%m-%d"),
+        (r"\d{2}/\d{2}/\d{4}", "%d/%m/%Y", "%Y-%m-%d"),
+        (r"\d{4}-\d{2}", "%Y-%m", "%Y-%m"),
+        (r"\d{2}/\d{4}", "%m/%Y", "%Y-%m"),
+    ):
+        if re.fullmatch(pattern, value):
+            try:
+                return datetime.strptime(value, fmt).strftime(output)
+            except ValueError:
+                return None
+    return None
+
+
+def format_answer_dates(text: str) -> str:
+    def period(match: re.Match[str]) -> str:
+        start, end = match[1], match[2]
+        if _calendar_value(start) is None or _calendar_value(end) is None:
+            return match[0]
+        return f"{start} đến {end}"
+
+    day = r"(?:\d{4}-\d{2}(?:-\d{2})?|(?:\d{2}/)?\d{2}/\d{4})"
+    text = re.sub(rf"(?<![\w/-])({day})\s*[-–—]\s*({day})(?![\w/-])", period, text)
+    def display(match: re.Match[str]) -> str:
+        value = match[0]
+        canonical = _calendar_value(value)
+        if canonical is None:
+            return value
+        parts = canonical.split("-")
+        return "/".join(reversed(parts))
+    return re.sub(
+        r"(?<![\w/-])\d{4}-\d{2}(?:-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?)?(?![\w/-])",
+        display, text,
+    )
+
+
+def citation_values(value: str) -> list[str]:
+    """Verify a calendar range by its two independently sourced endpoints."""
+    parts = format_answer_dates(value).split(" đến ")
+    return parts if len(parts) == 2 and all(_calendar_value(p) is not None for p in parts) else [value]

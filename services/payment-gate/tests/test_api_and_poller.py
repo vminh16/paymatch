@@ -662,6 +662,7 @@ def test_x_allowed_callers_matrix_from_gate_yaml_enforced():
     all_callers = set(SERVICE_KEYS.keys())
 
     sample_paths = {
+        "/gate/payments": ("GET", f"/gate/payments?tenant_id={TENANT_A}", None),
         "/gate/evaluate": ("POST", "/gate/evaluate", {"invoice_id": INV_COFFEE}),
         "/gate/budgets/{tenant_id}/{date}": ("GET", f"/gate/budgets/{TENANT_A}/2026-11-26", None),
         "/gate/intents": ("POST", "/gate/intents", {"invoice_id": INV_COFFEE, "approval_id": APV_01}),

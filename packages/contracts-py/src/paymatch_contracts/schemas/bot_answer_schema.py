@@ -15,7 +15,7 @@ class BotAnswerFact(BaseModel):
         populate_by_name=True,
     )
     key: fact_key_schema.FactKey
-    value: str | float
+    value: str | int | float
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
     verified: bool
 

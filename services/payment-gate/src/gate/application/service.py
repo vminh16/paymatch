@@ -69,6 +69,9 @@ def resolve_vendor_and_accounts(
 class PaymentGateService:
     """Application facade for all Payment Gate endpoints."""
 
+    def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
+        return self._ledger.list_settled_payments(tenant_id=tenant_id)
+
     def __init__(
         self,
         *,

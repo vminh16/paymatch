@@ -27,9 +27,12 @@ SPENDING = {
     "group_by": "vendor",
     "total_vnd": 125400000,
     "invoice_count": 4,
+    "gate_total_vnd": 125400000,
+    "prior_payables_total_vnd": 0,
+    "scope_note": "Thanh toán thực tế",
     "groups": [
-        {"key": make_ulid("ven", 1), "label": "Cà phê Highland", "invoice_count": 3, "total_vnd": 98900000},
-        {"key": make_ulid("ven", 2), "label": "Sữa Đà Lạt", "invoice_count": 1, "total_vnd": 26500000},
+        {"key": make_ulid("ven", 1), "label": "Cà phê Highland", "invoice_count": 3, "total_vnd": 98900000, "gate_total_vnd": 98900000, "prior_payables_total_vnd": 0},
+        {"key": make_ulid("ven", 2), "label": "Sữa Đà Lạt", "invoice_count": 1, "total_vnd": 26500000, "gate_total_vnd": 26500000, "prior_payables_total_vnd": 0},
     ],
 }
 
@@ -119,21 +122,22 @@ def test_code_cites_every_value_the_model_wrote_and_streams_uncited_ones_as_plac
 
     assert outcome is not None and outcome.status == "completed"
     answer = _answer_body(server, fix.job_id)
-    assert answer["text"] == text  # core does the scrubbing and records unverified values
+    assert answer["text"] == text.replace("2026-11-01", "01/11/2026").replace("2026-11-30", "30/11/2026")
     tcl = _sup_tcl(fix.job_id, "spending_summary")
     assert answer["citations"] == [
-        {"tool_call_id": tcl, "values": ["2026-11-01", "2026-11-30", "125.400.000", "4", "26.500.000"]}
+        {"tool_call_id": tcl, "values": ["01/11/2026", "30/11/2026", "125.400.000", "4", "26.500.000"]}
     ]
     assert answer["proposed_actions"] == [
         {"kind": "open_approval_queue", "target_ids": [], "label": "open_approval_queue"}
     ]
     assert _deltas(server) == [
-        "Từ 2026-11-01 đến 2026-11-30 đã chi 125.400.000đ cho 4 hóa đơn; Sữa Đà Lạt 26.500.000đ. "
+        "Từ 01/11/2026 đến 30/11/2026 đã chi 125.400.000đ cho 4 hóa đơn; Sữa Đà Lạt 26.500.000đ. "
         "Ước tính tăng [?] ngày nữa ([?])."
     ]
-    # The model is told to cite values exactly as written and to write dates as the tools do.
+    # Code formats dates for display and matches them to ISO tool values.
     system = next(m for m in llm.calls[0].messages if m.role == "system").content
     assert "YYYY-MM-DD" in system and "chief-accountant" in system
+    assert "7.333.333đ" in system and "chưa có dữ liệu" in system and "không gán mã cho bot khác" in system
     assert llm.calls[0].schema is not None and set(llm.calls[0].schema["required"]) == {
         "text", "citations", "tables", "proposed_actions",
     }
@@ -147,8 +151,11 @@ def test_supervisor_never_holds_untrusted_tools_and_bot_text_never_reaches_it():
         active_bot_ids=["treasury"],
         supervisor_tools=[_tool("queue_status"), _tool("inbox", Provenance.untrusted), _tool("invoices")],
         tool_outputs={
-            "queue_status": {"counts_by_status": {"pending_approval": 2}, "pending_approval_total_vnd": 57500000,
-                             "nearest_due_on": "2026-11-28"},
+            "queue_status": {"counts_by_status": {"pending_approval": 2}, "pending_approval_count": 2,
+                             "pending_approval_total_vnd": 57500000, "blocked_count": 0, "blocked_total_vnd": 0,
+                             "nearest_due_on": "2026-11-28",
+                             "pending_approval_summary": "Chờ duyệt: 2 hóa đơn, tổng 57.500.000đ.",
+                             "blocked_summary": "Bị chặn: 0 hóa đơn, tổng 0đ; không phải khoản chờ duyệt."},
             "account_balance": {"wallet_id": "wal_x", "balance_vnd": 80000000, "as_of": "2026-11-26T08:00:00+07:00",
                                 "note": INJECTION},
         },
@@ -188,7 +195,7 @@ def test_supervisor_never_holds_untrusted_tools_and_bot_text_never_reaches_it():
     ask_result = json.loads(next(m.content for m in sup_calls[1].messages if m.role == "tool" and m.name == "ask_treasury"))
     assert ask_result == {
         "bot_id": "treasury",
-        "facts": [{"key": "wallet_balance_vnd", "value": 80000000.0, "tool_call_id": bot_tcl}],
+        "facts": [{"key": "wallet_balance_vnd", "value": 80000000, "tool_call_id": bot_tcl}],
         "reason_codes": [],
     }
     # Question mode: no prefetch, facts go to /bot-answers, never a Finding.
@@ -249,7 +256,7 @@ def test_follow_up_sees_history_today_and_invoice_and_asks_bots_about_that_invoi
                 ]),
                 _answer("Hóa đơn ký hiệu 1C26TTN số 00001425, 26.500.000đ, hạn 2026-12-03."),
             ],
-            "procurement": [LLMResponse(content='{"facts": [], "reason_codes": []}')],
+            "procurement": [_call("price_check", mappings=[]), LLMResponse(content='{"facts": [], "reason_codes": []}')],
         }
     )
 
@@ -262,9 +269,11 @@ def test_follow_up_sees_history_today_and_invoice_and_asks_bots_about_that_invoi
     assert (payload["today"], payload["invoice_id"]) == ("2026-11-26", INVOICE)
     bot_user = next(m for m in next(c for c in llm.calls if c.agent_id == "procurement").messages if m.role == "user")
     assert json.loads(bot_user.content.split(": ", 1)[1]) == {"invoice_id": INVOICE, "focus": ["price"]}
+    # The bot's tools run on that invoice: the id travels with every call for core to verify.
+    assert server.tool_invoice_ids == [("supervisor", "invoice_explain", None), ("procurement", "price_check", INVOICE)]
     answer = _answer_body(server, fix.job_id)
     assert answer["citations"] == [{"tool_call_id": _sup_tcl(fix.job_id, "invoice_explain"),
-                                    "values": ["1C26TTN", "00001425", "26.500.000", "2026-12-03"]}]
+                                    "values": ["1C26TTN", "00001425", "26.500.000", "03/12/2026"]}]
 
 
 def test_step_budget_gives_a_last_turn_notice_then_a_partial_answer_that_says_so():
@@ -351,3 +360,89 @@ def test_llm_failure_fails_the_job_with_a_clear_code_and_no_answer():
     assert [f.error_code for f in server.failed_jobs[fix.job_id]] == ["LLM_ERROR"]
     assert fix.job_id not in server.completed_jobs
     assert _deltas(server) == []
+
+
+def test_a_malformed_invoice_id_from_the_chief_becomes_a_tool_error_for_the_bot():
+    server = FakeInternalApiServer()
+    fix = _job(590, context=_context([{"role": "user", "text_trusted": "Hóa đơn này giá có vượt không?"}]),
+               active_bot_ids=["procurement"])
+    server.enqueue_job(fix)
+    llm = FakeLLM(
+        by_agent={
+            "chief-accountant": [_call("ask_procurement", invoice_id="hóa đơn số 5"), _answer("Chưa có dữ liệu.")],
+            "procurement": [_call("price_check", mappings=[]), LLMResponse(content='{"facts": [], "reason_codes": []}')],
+        }
+    )
+
+    outcome = asyncio.run(_run(server, llm))
+
+    assert outcome is not None and outcome.status == "completed"
+    assert [t for h, t, _ in server.tool_invoice_ids if h == "procurement"] == []
+    tool_msg = next(m for c in llm.calls if c.agent_id == "procurement" for m in c.messages if m.role == "tool")
+    assert "INVALID_INPUT" in tool_msg.content
+
+
+def test_remaining_limit_is_kept_as_integer_fact_and_cited_in_the_answer():
+    server = FakeInternalApiServer()
+    fix = _job(591,context=_context([{'role':'user','text_trusted':'Hạn mức tự chi hôm nay còn bao nhiêu?'}]),
+        active_bot_ids=['treasury'],tool_outputs={'spending_limits':{'daily_budget':{
+            'auto_pay_used_vnd':12_000_000,'auto_pay_reserved_vnd':3_000_000,'auto_pay_limit_vnd':50_000_000,
+            'auto_pay_remaining_vnd':35_000_000}}})
+    server.enqueue_job(fix)
+    tcl = make_deterministic_ulid('tcl',f'{fix.job_id}:treasury:spending_limits:1')
+    llm = FakeLLM(by_agent={
+        'chief-accountant':[_call('ask_treasury',focus=['limits']),_answer('Hạn mức còn lại 35.000.000đ.')],
+        'treasury':[_call('spending_limits'),LLMResponse(content=json.dumps({'facts':[{
+            'key':'auto_pay_remaining_vnd','value':35_000_000,'tool_call_id':tcl}],'reason_codes':[]}))]})
+    result = asyncio.run(_run(server,llm))
+    assert result is not None and result.status == 'completed'
+    fact = server.submitted_bot_answers[fix.job_id][0].facts[0]
+    assert type(fact.value) is int and fact.value == 35_000_000
+    answer = _answer_body(server,fix.job_id)
+    assert answer['text'] == 'Hạn mức còn lại 35.000.000đ.'
+    assert answer['citations'] == [{'tool_call_id':tcl,'values':['35.000.000']}]
+
+
+def test_no_comparable_history_cannot_be_rendered_as_no_price_increase():
+    server = FakeInternalApiServer()
+    fix = _job(599, context=_context([{"role": "user", "text_trusted": "Mặt hàng nào tăng giá?"}]),
+               supervisor_tools=[_tool("price_trend")], tool_outputs={"price_trend": {
+                   "sku": None, "months": 6, "from": "2026-06-01", "to": "2026-11-26",
+                   "from_month": "2026-06", "to_month": "2026-11", "series_count": 1, "with_history_count": 1,
+                   "comparable_count": 0, "comparison_note": "Chưa đủ lịch sử để so sánh với tháng trước.",
+                   "series": [{"item_name": "Sữa", "vendor_name": "NCC", "above_contract": True,
+                               "latest_vs_contract_pct": "10.000000", "sku": "milk", "vendor_id": make_ulid("ven", 599),
+                               "base_unit": "kg", "contract_unit_price": "100.000000", "has_history": True,
+                               "points": [{"month": "2026-11", "line_count": 1, "avg_unit_price": "110.000000",
+                                           "min_unit_price": "110.000000", "max_unit_price": "110.000000", "delta_vs_contract_pct": "10.000000"}],
+                               "latest_month": "2026-11", "previous_month": None, "change_vs_previous_pct": None,
+                               "went_up": False, "unparsed_line_count": 0}]}})
+    server.enqueue_job(fix)
+    llm = FakeLLM(by_agent={"chief-accountant": [_call("price_trend"), _answer("Không mặt hàng nào tăng so với tháng trước.")]})
+    asyncio.run(_run(server, llm))
+    text = _answer_body(server, fix.job_id)["text"]
+    assert "Chưa đủ lịch sử" in text
+    assert "Sữa" in text and "10.000000%" in text
+    assert "Không mặt hàng nào tăng" not in text
+
+
+def test_zero_waiting_cannot_be_described_as_the_blocked_amount_by_the_model():
+    server = FakeInternalApiServer()
+    fix = _job(600, context=_context([{"role": "user", "text_trusted": "Số dư có đủ trả các khoản đang chờ không?"}]),
+               supervisor_tools=[_tool("queue_status"), _tool("account_balance")], tool_outputs={"account_balance": {"wallet_id": make_ulid("wal", 1), "balance_vnd": 80000000, "as_of": "2026-11-26T00:00:00Z"}, "queue_status": {
+                   "counts_by_status": {"blocked": 1}, "pending_approval_count": 0,
+                   "pending_approval_total_vnd": 0, "blocked_count": 1, "blocked_total_vnd": 7333333,
+                   "nearest_due_on": None,
+                   "pending_approval_summary": "Chờ duyệt: 0 hóa đơn, tổng 0đ.",
+                   "blocked_summary": "Bị chặn: 1 hóa đơn, tổng 7.333.333đ; không phải khoản chờ duyệt."}})
+    server.enqueue_job(fix)
+    llm = FakeLLM(by_agent={"chief-accountant": [_call("queue_status"), _call("account_balance"),
+        _answer("Số dư 80.000.000đ. Số dư cao hơn khoản đang chờ 7.333.333đ. Có thể xem hóa đơn bị chặn.")]})
+    asyncio.run(_run(server, llm))
+    answer = _answer_body(server, fix.job_id)
+    assert "Số dư 80.000.000đ." in answer["text"]
+    assert "Có thể xem hóa đơn bị chặn." in answer["text"]
+    assert "Không có khoản chờ duyệt để so sánh với số dư" in answer["text"]
+    assert "cao hơn khoản đang chờ" not in answer["text"]
+    assert len(answer["citations"]) >= 2
+    assert "[?]" not in _deltas(server)[0]

@@ -151,6 +151,21 @@ class InMemoryCoreReadStore:
 
 
 class InMemoryLedgerStore:
+    def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
+        payments = []
+        for entry in self.ledger_entries:
+            if entry['tenant_id'] != tenant_id or not entry.get('invoice_id'):
+                continue
+            if entry['entry_type'] not in {'settled', 'escrow_released'}:
+                continue
+            record = (self.intents[entry['payment_intent_id']] if entry.get('payment_intent_id')
+                      else self.escrows[entry['escrow_id']])
+            payments.append(dict(payment_id=entry['entry_id'], payment_intent_id=entry.get('payment_intent_id'),
+                invoice_id=entry['invoice_id'], amount_vnd=entry['amount_vnd'],
+                channel=record.channel.value if entry.get('payment_intent_id') else 'escrow',
+                settled_at=record.settled_at if entry.get('payment_intent_id') else record.released_at))
+        return payments
+
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.intents: dict[str, PaymentIntentRecord] = {}

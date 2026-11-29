@@ -163,6 +163,18 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 class PostgresLedgerStore:
     """Sole transactional writer for Postgres schema `ledger`."""
 
+    def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("""
+                SELECT entry_id AS payment_id, payment_intent_id, invoice_id, amount_vnd, channel,
+                       created_at AS settled_at
+                FROM ledger.ledger_entries
+                WHERE tenant_id = %s AND invoice_id IS NOT NULL
+                  AND entry_type IN ('settled', 'escrow_released')
+                ORDER BY created_at, entry_id
+            """, (tenant_id,)).fetchall()
+            return [dict(row) for row in rows]
+
     def __init__(self, conninfo: str) -> None:
         self._conninfo = conninfo
 

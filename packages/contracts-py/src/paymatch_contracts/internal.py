@@ -326,6 +326,7 @@ class FactKey(StrEnum):
     wallet_balance_vnd = 'wallet_balance_vnd'
     auto_pay_used_vnd = 'auto_pay_used_vnd'
     auto_pay_limit_vnd = 'auto_pay_limit_vnd'
+    auto_pay_remaining_vnd = 'auto_pay_remaining_vnd'
     spending_total_vnd = 'spending_total_vnd'
     pending_approval_total_vnd = 'pending_approval_total_vnd'
     pending_approval_count = 'pending_approval_count'
@@ -454,6 +455,13 @@ class ToolInvokeRequest(BaseModel):
         populate_by_name=True,
     )
     input: dict[str, Any]
+    invoice_id: Annotated[
+        str | None,
+        Field(
+            description='Hóa đơn mà câu hỏi nhắc tới (job `question`/`report`, token `invoice_id = null`). Core kiểm hóa đơn thuộc tenant và, với store_manager, thuộc `store_ids` của token rồi mới cho tool chạy trên hóa đơn đó; không thấy, hoặc khác hóa đơn đã gắn trong token điều tra → `ToolResult.error` `NOT_FOUND`.',
+            pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
+        ),
+    ] = None
 
 
 class Reason1(StrEnum):
@@ -1399,6 +1407,12 @@ class SpendingLimitsDailyBudget(BaseModel):
     auto_pay_used_vnd: MoneyVnd
     auto_pay_reserved_vnd: MoneyVnd
     auto_pay_limit_vnd: MoneyVnd
+    auto_pay_remaining_vnd: Annotated[
+        MoneyVnd,
+        Field(
+            description='Hạn mức tự chi còn lại hôm nay, code tính = max(0, auto_pay_limit_vnd − auto_pay_used_vnd − auto_pay_reserved_vnd).'
+        ),
+    ]
     total_paid_vnd: MoneyVnd
 
 
@@ -1539,7 +1553,35 @@ class InvoiceSearchInput(BaseModel):
     reason_code: ReasonCode | None = None
     issued_from: LocalDate | None = None
     issued_to: LocalDate | None = None
+    due_from: Annotated[
+        LocalDate | None,
+        Field(
+            description='Hạn trả từ ngày này (gồm cả ngày này, ngày theo giờ Việt Nam).'
+        ),
+    ] = None
+    due_to: Annotated[
+        LocalDate | None,
+        Field(
+            description='Hạn trả tới ngày này (gồm cả ngày này, ngày theo giờ Việt Nam).'
+        ),
+    ] = None
+    unpaid_only: Annotated[
+        bool | None,
+        Field(
+            description='Chỉ hóa đơn còn phải trả (new, investigating, auto_pay_eligible, pending_approval, blocked, approved, scheduled, payment_failed); bỏ paying, paid, escrow_held, no_payment_due, rejected.'
+        ),
+    ] = False
     limit: Annotated[int | None, Field(ge=1, le=50)] = 20
+
+
+class InvoiceSearchStatusTotal(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    status: InvoiceStatus
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd
 
 
 class InvoiceSummary(BaseModel):
@@ -1584,16 +1626,35 @@ class InvoiceExplainInput(BaseModel):
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
-class FindingForSupervisor(BaseModel):
+class QuestionReasonLabel(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    finding_id: Annotated[str, Field(pattern='^fnd_[0-9A-HJKMNP-TV-Z]{26}$')]
-    bot_id: Annotated[str, Field(min_length=1)]
+    code: ReasonCode
+    label: str
+
+
+class QuestionFinding(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    finding_id: str
+    bot_id: str
     severity: Severity
-    reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
+    reason_codes: list[ReasonCode]
+    reason_labels: list[QuestionReasonLabel]
     evidence: list[EvidenceRef]
+
+
+class InvoiceExplainOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice: InvoiceSummary
+    findings: list[QuestionFinding]
 
 
 class GroupBy(StrEnum):
@@ -1614,6 +1675,9 @@ class SpendingSummaryInput(BaseModel):
     store_id: Annotated[str | None, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')] = (
         None
     )
+    vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
 
 
 class SpendingSummaryGroup(BaseModel):
@@ -1625,6 +1689,12 @@ class SpendingSummaryGroup(BaseModel):
     label: str
     invoice_count: Annotated[int, Field(ge=0)]
     total_vnd: SignedMoneyVnd
+    gate_total_vnd: Annotated[
+        MoneyVnd, Field(description='Tiền thực trả qua PayMatch.')
+    ]
+    prior_payables_total_vnd: Annotated[
+        MoneyVnd, Field(description='Công nợ đã trả trước PayMatch.')
+    ]
 
 
 class SpendingSummaryOutput(BaseModel):
@@ -1638,6 +1708,13 @@ class SpendingSummaryOutput(BaseModel):
     total_vnd: SignedMoneyVnd
     invoice_count: Annotated[int, Field(ge=0)]
     groups: list[SpendingSummaryGroup]
+    gate_total_vnd: Annotated[
+        MoneyVnd, Field(description='Tiền thực trả qua PayMatch.')
+    ]
+    prior_payables_total_vnd: Annotated[
+        MoneyVnd, Field(description='Công nợ đã trả trước PayMatch.')
+    ]
+    scope_note: str
 
 
 class VendorStatsInput(BaseModel):
@@ -1654,6 +1731,8 @@ class VendorStatsOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    from_: Annotated[date_aliased, Field(alias='from')]
+    to: date_aliased
     vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_name: str
     months: Annotated[int, Field(ge=1, le=12)]
@@ -1669,7 +1748,10 @@ class PriceTrendInput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    sku: Annotated[str, Field(min_length=1)]
+    sku: Annotated[str | None, Field(min_length=1)] = None
+    vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
     months: Annotated[int | None, Field(ge=1, le=12)] = 6
 
 
@@ -1679,10 +1761,61 @@ class PriceTrendPoint(BaseModel):
         populate_by_name=True,
     )
     month: Annotated[str, Field(pattern='^\\d{4}-\\d{2}$')]
+    line_count: Annotated[int, Field(ge=1)]
     avg_unit_price: Decimal
     min_unit_price: Decimal
     max_unit_price: Decimal
-    delta_vs_contract_pct: Decimal | None
+    delta_vs_contract_pct: Decimal
+
+
+class PriceTrendSeries(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    item_name: str
+    sku: str
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_name: str
+    base_unit: str
+    contract_unit_price: Annotated[
+        Decimal, Field(description='Đơn giá hợp đồng trên một đơn vị cơ sở.')
+    ]
+    has_history: bool
+    points: list[PriceTrendPoint]
+    latest_month: Annotated[str | None, Field(pattern='^\\d{4}-\\d{2}$')]
+    previous_month: Annotated[
+        str | None,
+        Field(
+            description='Tháng có dữ liệu liền trước `latest_month`; null khi chỉ có một tháng.',
+            pattern='^\\d{4}-\\d{2}$',
+        ),
+    ]
+    change_vs_previous_pct: Annotated[
+        Decimal | None,
+        Field(
+            description='Chênh lệch % đơn giá trung bình tháng mới nhất so với `previous_month`.'
+        ),
+    ]
+    latest_vs_contract_pct: Annotated[
+        Decimal | None,
+        Field(
+            description='Chênh lệch % đơn giá trung bình tháng mới nhất so với hợp đồng.'
+        ),
+    ]
+    went_up: Annotated[
+        bool, Field(description='true khi `change_vs_previous_pct > 0`.')
+    ]
+    above_contract: Annotated[
+        bool, Field(description='true khi `latest_vs_contract_pct > 0`.')
+    ]
+    unparsed_line_count: Annotated[
+        int,
+        Field(
+            description='Số dòng hóa đơn bị bỏ vì không đọc được quy cách nên không quy về cùng đơn vị.',
+            ge=0,
+        ),
+    ]
 
 
 class PriceTrendOutput(BaseModel):
@@ -1690,9 +1823,28 @@ class PriceTrendOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    sku: str
-    contract_unit_price: Decimal | None
-    points: list[PriceTrendPoint]
+    from_: Annotated[date_aliased, Field(alias='from')]
+    to: date_aliased
+    sku: str | None
+    months: Annotated[int, Field(ge=1, le=12)]
+    from_month: Annotated[str, Field(pattern='^\\d{4}-\\d{2}$')]
+    to_month: Annotated[str, Field(pattern='^\\d{4}-\\d{2}$')]
+    series_count: Annotated[
+        int,
+        Field(description='Số cặp (NCC, SKU) có hợp đồng đang hiệu lực đã xét.', ge=0),
+    ]
+    with_history_count: Annotated[
+        int,
+        Field(
+            description='Số cặp đã xét có ít nhất một dòng hóa đơn trong khoảng tháng.',
+            ge=0,
+        ),
+    ]
+    comparable_count: Annotated[
+        int, Field(description='Số cặp có ít nhất hai tháng dữ liệu để so sánh.', ge=0)
+    ]
+    comparison_note: str
+    series: list[PriceTrendSeries]
 
 
 class QueueStatusInput(BaseModel):
@@ -1712,9 +1864,44 @@ class QueueStatusOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    pending_approval_summary: Annotated[
+        str,
+        Field(
+            description='Câu tiếng Việt do code dựng, ghi đúng số hóa đơn và tổng tiền chờ duyệt.'
+        ),
+    ]
+    blocked_summary: Annotated[
+        str,
+        Field(
+            description='Câu tiếng Việt do code dựng, ghi đúng số hóa đơn và tổng tiền bị chặn, không phải khoản chờ duyệt.'
+        ),
+    ]
     counts_by_status: dict[str, CountsByStatusAdditionalProperty]
-    pending_approval_total_vnd: SignedMoneyVnd
-    nearest_due_on: LocalDate | None
+    pending_approval_count: Annotated[
+        int, Field(description='Số hóa đơn ở trạng thái `pending_approval`.', ge=0)
+    ]
+    pending_approval_total_vnd: Annotated[
+        SignedMoneyVnd,
+        Field(
+            description='Tổng tiền hóa đơn ở trạng thái `pending_approval` (chỉ trạng thái này).'
+        ),
+    ]
+    blocked_count: Annotated[
+        int,
+        Field(
+            description='Số hóa đơn ở trạng thái `blocked` (bị chặn, không chờ duyệt).',
+            ge=0,
+        ),
+    ]
+    blocked_total_vnd: Annotated[
+        SignedMoneyVnd, Field(description='Tổng tiền hóa đơn ở trạng thái `blocked`.')
+    ]
+    nearest_due_on: Annotated[
+        LocalDate | None,
+        Field(
+            description='Hạn trả sớm nhất trong các hóa đơn `pending_approval`; null khi không có.'
+        ),
+    ]
 
 
 class UtilitySummaryInput(BaseModel):
@@ -1738,12 +1925,27 @@ class UtilitySummaryStoreItem(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    from_month: Annotated[str, Field(pattern='^\\d{4}-\\d{2}$')]
+    to_month: Annotated[str, Field(pattern='^\\d{4}-\\d{2}$')]
     store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
     store_name: str
     utility_type: UtilityType2
     latest_amount_vnd: MoneyVnd
-    median_amount_vnd: MoneyVnd
-    out_of_range_months: Annotated[int, Field(ge=0)]
+    median_amount_vnd: Annotated[
+        MoneyVnd | None,
+        Field(
+            description='Trung vị tối đa 12 kỳ trước kỳ mới nhất, không phụ thuộc cửa sổ hiển thị.'
+        ),
+    ]
+    comparable_months: Annotated[int, Field(ge=0)]
+    comparison_note: str
+    out_of_range_months: Annotated[
+        int | None,
+        Field(
+            description='Số kỳ vượt khoảng bình thường trong các kỳ so được; null khi không kỳ nào so được.',
+            ge=0,
+        ),
+    ]
 
 
 class UtilitySummaryOutput(BaseModel):
@@ -1751,6 +1953,57 @@ class UtilitySummaryOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    current_month: Annotated[
+        str | None,
+        Field(
+            description='Tháng hiện tại theo giờ Việt Nam.', pattern='^\\d{4}-\\d{2}$'
+        ),
+    ] = None
+    stores_with_current_data_count: Annotated[
+        int | None,
+        Field(description='Số quán có ít nhất một số đo tháng hiện tại.', ge=0),
+    ] = None
+    stores_without_current_data_count: Annotated[
+        int | None,
+        Field(description='Số quán được phép xem không có số đo tháng hiện tại.', ge=0),
+    ] = None
+    readings_with_current_data_count: Annotated[
+        int | None, Field(description='Số bản ghi điện nước tháng hiện tại.', ge=0)
+    ] = None
+    readings_without_current_data_count: Annotated[
+        int | None,
+        Field(
+            description='Số cặp quán và loại điện nước đã đăng ký thiếu số đo tháng hiện tại.',
+            ge=0,
+        ),
+    ] = None
+    compared_stores_count: Annotated[
+        int | None,
+        Field(
+            description='Số quán có ít nhất một bản ghi tháng hiện tại so được với lịch sử.',
+            ge=0,
+        ),
+    ] = None
+    not_comparable_stores_count: Annotated[
+        int | None,
+        Field(
+            description='Số quán có ít nhất một bản ghi tháng hiện tại chưa đủ lịch sử; có thể trùng quán so được ở loại điện nước khác.',
+            ge=0,
+        ),
+    ] = None
+    compared_readings_count: Annotated[
+        int | None,
+        Field(
+            description='Số bản ghi tháng hiện tại có lịch sử trước đó để so sánh.',
+            ge=0,
+        ),
+    ] = None
+    not_comparable_readings_count: Annotated[
+        int | None,
+        Field(
+            description='Số bản ghi tháng hiện tại chưa đủ lịch sử để so sánh.', ge=0
+        ),
+    ] = None
     months: Annotated[int, Field(ge=1, le=12)]
     stores: list[UtilitySummaryStoreItem]
 
@@ -1767,19 +2020,36 @@ class PaymentHistoryInput(BaseModel):
     )
 
 
+class Source1(StrEnum):
+    gate = 'gate'
+    prior_payable = 'prior_payable'
+
+
 class PaymentHistoryItem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    payment_intent_id: Annotated[str, Field(pattern='^pi_[0-9A-HJKMNP-TV-Z]{26}$')]
+    payment_intent_id: Annotated[
+        str | None, Field(pattern='^pi_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_name: str | None
     paid_on: LocalDate
     settled_at: Timestamp
     amount_vnd: MoneyVnd
-    channel: Channel1
+    channel: Channel1 | None
+    payment_id: str | None
+    source: Source1
+    source_label: Annotated[
+        str,
+        Field(
+            description='Nhãn nguồn để hiển thị; dùng PayMatch cho nguồn thanh toán trong ứng dụng.'
+        ),
+    ]
+    symbol: str | None
+    number: str | None
 
 
 class PaymentHistoryOutput(BaseModel):
@@ -1787,7 +2057,28 @@ class PaymentHistoryOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    from_: Annotated[date_aliased, Field(alias='from')]
+    to: date_aliased
     payments: list[PaymentHistoryItem]
+    total_vnd: MoneyVnd
+    invoice_count: Annotated[int, Field(ge=0)]
+    scope_note: str
+    gate_total_vnd: Annotated[
+        MoneyVnd, Field(description='Tiền thực trả qua PayMatch.')
+    ]
+    prior_payables_total_vnd: MoneyVnd
+
+
+class FindingForSupervisor(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    finding_id: Annotated[str, Field(pattern='^fnd_[0-9A-HJKMNP-TV-Z]{26}$')]
+    bot_id: Annotated[str, Field(min_length=1)]
+    severity: Severity
+    reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
+    evidence: list[EvidenceRef]
 
 
 class ClaimJobRequest(BaseModel):
@@ -1922,7 +2213,7 @@ class BotAnswerFactInput(BaseModel):
         populate_by_name=True,
     )
     key: FactKey
-    value: str | float
+    value: str | int | float
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
@@ -2229,16 +2520,26 @@ class InvoiceSearchOutput(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    summary: Annotated[
+        str | None,
+        Field(
+            description='Kết luận tiếng Việt do code dựng; kết quả rỗng thành công là không có hóa đơn khớp, không phải thiếu dữ liệu.'
+        ),
+    ] = None
+    next_due_invoice: Annotated[
+        InvoiceSummary | None,
+        Field(
+            description='Hóa đơn chưa thanh toán đến hạn sớm nhất sau kỳ khi kỳ không có khoản phải trả; giữ nguyên phạm vi quán và bộ lọc khác.'
+        ),
+    ] = None
+    issued_from: date_aliased | None
+    issued_to: date_aliased | None
+    due_from: date_aliased | None
+    due_to: date_aliased | None
     items: list[InvoiceSummary]
-
-
-class InvoiceExplainOutput(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    invoice: InvoiceSummary
-    findings: list[FindingForSupervisor]
+    total_count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd
+    by_status: list[InvoiceSearchStatusTotal]
 
 
 class SupervisorSessionGrant(BaseModel):

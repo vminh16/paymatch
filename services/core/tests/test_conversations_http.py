@@ -246,7 +246,7 @@ def test_completion_removes_untraced_numbers_and_filters_actions_for_the_asker(c
     }
     done = _complete(chat, asked["job_id"], answer)
     assert done.status_code == 200, done.text
-    assert done.json()["unverified_values"] == ["7", "5", "4", "9.000"]
+    assert done.json()["unverified_values"] == ["5", "7", "4", "9.000"]
 
     reply = _detail(chat, "store_manager", conversation_id).messages[-1]
     assert reply.status == "completed"

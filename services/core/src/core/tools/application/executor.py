@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -27,10 +27,16 @@ from core.shared.hashing import (
     hash_tax_id_indicator,
 )
 from core.shared.ids import new_id
+from core.risk.domain.aggregation import REASON_CODE_RULES
+from core.tools.application.invoice_search import search_invoices
+from core.tools.application.payments import payment_history
+from core.tools.application.price_trend import price_trend
 from core.tools.domain.calculations import (
+    auto_pay_remaining_vnd,
     compute_price_check_item,
     compute_three_way_match,
     compute_utility_baseline,
+    summarize_utility_readings,
     fmt_dec6,
 )
 from core.tools.domain.projections import (
@@ -59,6 +65,31 @@ def _get_invoice(conn: psycopg.Connection, tenant_id: str, invoice_id: str | Non
         "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
         (tenant_id, invoice_id),
     ).fetchone()
+
+
+def _bind_requested_invoice(conn: psycopg.Connection, ctx: ToolContext, requested: str | None) -> ToolContext:
+    """Run the tool on the invoice a question names, only after the visibility rule used to open the conversation."""
+    target = requested or ctx.invoice_id
+    if target is None:
+        return ctx
+    inv = _get_invoice(conn, ctx.tenant_id, target)
+    if (ctx.invoice_id is not None and target != ctx.invoice_id) or inv is None or (
+        ctx.store_ids is not None and inv.get("store_id") not in ctx.store_ids
+    ):
+        raise UpstreamToolError("NOT_FOUND", "Invoice not found or not visible to this user.")
+    return replace(ctx, invoice_id=target)
+
+
+def _require_invoice(inv: dict[str, Any] | None, tool_id: str) -> dict[str, Any]:
+    """A check that needs an invoice must say it has none instead of reporting an empty, negative result."""
+    if inv is None:
+        raise UpstreamToolError("INVALID_INPUT", f"Tool '{tool_id}' needs an invoice; none is bound to this job.")
+    return inv
+
+
+def _require_vendor_scope(*values: Any) -> None:
+    if not any(values):
+        raise UpstreamToolError("INVALID_INPUT", "vendor_id or purchase_order_id is required when no invoice is bound.")
 
 
 def _get_tenant(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any]:
@@ -158,6 +189,7 @@ def invoke_tool(
     clock: Clock | None = None,
     lease_guard: Callable[[psycopg.Connection], None] | None = None,
     utility_outlier_ratio: Decimal = Decimal("1.5"),
+    requested_invoice_id: str | None = None,
 ) -> dict[str, Any]:
     """Validate input, execute read-only tool handler, record tool_calls row, and return ToolResult."""
     spec = V1_TOOL_SPECS.get(tool_id)
@@ -193,7 +225,7 @@ def invoke_tool(
             conn,
             tool_id=tool_id,
             inp=parsed_in.model_dump(mode="python", by_alias=True),
-            ctx=ctx,
+            ctx=_bind_requested_invoice(conn, ctx, requested_invoice_id),
             sim_world=sim_world,
             gate_client=gate_client,
             clock=clk,
@@ -270,8 +302,9 @@ def _dispatch_tool(
                     """
                     SELECT * FROM core.invoices
                     WHERE tenant_id = %s AND invoice_id = ANY(%s) AND vendor_id = %s
+                      AND (%s::text[] IS NULL OR store_id = ANY(%s))
                     """,
-                    (tid, req_ids, inv["vendor_id"]),
+                    (tid, req_ids, inv["vendor_id"], ctx.store_ids, ctx.store_ids),
                 ).fetchall()
             else:
                 rows = [inv]
@@ -286,7 +319,7 @@ def _dispatch_tool(
                 params,
             ).fetchall()
         else:
-            rows = []
+            raise UpstreamToolError("INVALID_INPUT", "invoice_ids is required when no invoice is bound.")
         return {"invoices": [build_full_invoice(conn, r) for r in rows]}
 
     # ---- 2. vendor_contracts (I6: bind to job vendor during investigations) ----
@@ -297,6 +330,7 @@ def _dispatch_tool(
                 return {"contracts": []}
         else:
             vid = inp.get("vendor_id")
+            _require_vendor_scope(vid)
         if not vid:
             return {"contracts": []}
         c_rows = conn.execute(
@@ -332,8 +366,7 @@ def _dispatch_tool(
 
     # ---- 3. price_check (I6: restrict contract lookup strictly to invoice vendor) ----
     if tool_id == "price_check":
-        if inv is None:
-            return {"items": []}
+        inv = _require_invoice(inv, tool_id)
         vid = inv.get("vendor_id")
         if not vid:
             return {"items": []}
@@ -392,7 +425,7 @@ def _dispatch_tool(
                 return {"sku": sku, "points": []}
             clauses.append("i.vendor_id = %s")
             params.append(inv["vendor_id"])
-        elif ctx.store_ids is not None:
+        if ctx.store_ids is not None:
             clauses.append("i.store_id = ANY(%s)")
             params.append(ctx.store_ids)
         rows = conn.execute(
@@ -431,20 +464,23 @@ def _dispatch_tool(
                     """
                     SELECT * FROM core.purchase_orders
                     WHERE tenant_id = %s AND purchase_order_id = %s AND vendor_id = %s
+                      AND (%s::text[] IS NULL OR store_id = ANY(%s))
                     """,
-                    (tid, po_id, vid),
+                    (tid, po_id, vid, ctx.store_ids, ctx.store_ids),
                 ).fetchall()
             else:
                 rows = conn.execute(
                     """
                     SELECT * FROM core.purchase_orders
                     WHERE tenant_id = %s AND vendor_id = %s
+                      AND (%s::text[] IS NULL OR store_id = ANY(%s))
                     ORDER BY created_at DESC LIMIT 20
                     """,
-                    (tid, vid),
+                    (tid, vid, ctx.store_ids, ctx.store_ids),
                 ).fetchall()
         else:
             vid = inp.get("vendor_id")
+            _require_vendor_scope(vid, po_id)
             clauses = ["tenant_id = %s"]
             params = [tid]
             if ctx.store_ids is not None:
@@ -496,9 +532,10 @@ def _dispatch_tool(
                     JOIN core.purchase_orders p
                       ON p.tenant_id = g.tenant_id AND p.purchase_order_id = g.purchase_order_id
                     WHERE g.tenant_id = %s AND g.purchase_order_id = %s AND p.vendor_id = %s
+                      AND (%s::text[] IS NULL OR g.store_id = ANY(%s))
                     ORDER BY g.confirmed_at DESC
                     """,
-                    (tid, po_id, vid),
+                    (tid, po_id, vid, ctx.store_ids, ctx.store_ids),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -507,12 +544,14 @@ def _dispatch_tool(
                     JOIN core.purchase_orders p
                       ON p.tenant_id = g.tenant_id AND p.purchase_order_id = g.purchase_order_id
                     WHERE g.tenant_id = %s AND p.vendor_id = %s
+                      AND (%s::text[] IS NULL OR g.store_id = ANY(%s))
                     ORDER BY g.confirmed_at DESC LIMIT 20
                     """,
-                    (tid, vid),
+                    (tid, vid, ctx.store_ids, ctx.store_ids),
                 ).fetchall()
         else:
             vid = inp.get("vendor_id")
+            _require_vendor_scope(vid, po_id)
             clauses = ["g.tenant_id = %s"]
             params = [tid]
             if ctx.store_ids is not None:
@@ -562,6 +601,7 @@ def _dispatch_tool(
                 return {"entries": []}
         else:
             vid = inp.get("vendor_id")
+            _require_vendor_scope(vid)
         if not vid:
             return {"entries": []}
         p_rows = conn.execute(
@@ -572,16 +612,17 @@ def _dispatch_tool(
             ORDER BY issued_on DESC NULLS LAST LIMIT 50
             """,
             (tid, vid),
-        ).fetchall()
+        ).fetchall() if ctx.store_ids is None else []
         i_rows = conn.execute(
             """
             SELECT invoice_id, vendor_id, symbol, number, issued_on, due_on,
                    COALESCE(total_vnd, 0) AS amount_vnd, status, NULL::timestamptz AS paid_at
             FROM core.invoices
             WHERE tenant_id = %s AND vendor_id = %s
+              AND (%s::text[] IS NULL OR store_id = ANY(%s))
             ORDER BY issued_on DESC NULLS LAST LIMIT 50
             """,
-            (tid, vid),
+            (tid, vid, ctx.store_ids, ctx.store_ids),
         ).fetchall()
         seen: set[str] = set()
         entries = []
@@ -606,8 +647,7 @@ def _dispatch_tool(
 
     # ---- 8. three_way_match ----
     if tool_id == "three_way_match":
-        if inv is None:
-            return compute_three_way_match(invoice_lines=[], purchase_order=None, goods_receipts=[])
+        inv = _require_invoice(inv, tool_id)
         inv_lines = conn.execute(
             """
             SELECT line_id, kind, item_code, quantity
@@ -620,18 +660,22 @@ def _dispatch_tool(
         po = None
         if inv.get("purchase_order_id"):
             po = conn.execute(
-                "SELECT * FROM core.purchase_orders WHERE tenant_id = %s AND purchase_order_id = %s",
-                (tid, inv["purchase_order_id"]),
+                """SELECT * FROM core.purchase_orders WHERE tenant_id = %s AND purchase_order_id = %s
+                   AND (%s::text[] IS NULL OR store_id = ANY(%s))""",
+                (tid, inv["purchase_order_id"], ctx.store_ids, ctx.store_ids),
             ).fetchone()
+            if po is None and ctx.store_ids is not None:
+                raise UpstreamToolError("NOT_FOUND", "Chưa có dữ liệu đơn đặt hàng trong quán được phép xem.")
         if po is None and inv.get("vendor_id"):
             # Match latest PO for this vendor (preferring matching SKU or store)
             candidate_pos = conn.execute(
                 """
                 SELECT * FROM core.purchase_orders
                 WHERE tenant_id = %s AND vendor_id = %s AND status != 'cancelled'
+                  AND (%s::text[] IS NULL OR store_id = ANY(%s))
                 ORDER BY created_at DESC LIMIT 10
                 """,
-                (tid, inv["vendor_id"]),
+                (tid, inv["vendor_id"], ctx.store_ids, ctx.store_ids),
             ).fetchall()
             inv_skus = {
                 (ln["item_code"] or {}).get("text")
@@ -652,14 +696,17 @@ def _dispatch_tool(
                 """
                 SELECT * FROM core.goods_receipts
                 WHERE tenant_id = %s AND purchase_order_id = %s
+                  AND (%s::text[] IS NULL OR store_id = ANY(%s))
                 ORDER BY confirmed_at ASC
                 """,
-                (tid, po["purchase_order_id"]),
+                (tid, po["purchase_order_id"], ctx.store_ids, ctx.store_ids),
             ).fetchall()
         return compute_three_way_match(invoice_lines=inv_lines, purchase_order=po, goods_receipts=grns)
 
     # ---- 9. inbox (sim-world, untrusted; I6: filter to relevant correspondence) ----
     if tool_id == "inbox":
+        if ctx.store_ids is not None and inv is None:
+            raise UpstreamToolError("INVALID_INPUT", "Cần chọn hóa đơn trong quán được phép xem để đọc thư hoặc tin nhắn.")
         tenant = _get_tenant(conn, tid)
         vendor_email: str | None = None
         vendor_name: str | None = None
@@ -722,6 +769,8 @@ def _dispatch_tool(
 
     # ---- 10. chat_messages (sim-world, untrusted; I6: filter to relevant counterparty/invoice threads) ----
     if tool_id == "chat_messages":
+        if ctx.store_ids is not None and inv is None:
+            raise UpstreamToolError("INVALID_INPUT", "Cần chọn hóa đơn trong quán được phép xem để đọc thư hoặc tin nhắn.")
         vendor_phone: str | None = None
         vendor_name_c: str | None = None
         if inv is not None and inv.get("vendor_id"):
@@ -777,6 +826,7 @@ def _dispatch_tool(
 
     # ---- 11. vendor_registry ----
     if tool_id == "vendor_registry":
+        inv = _require_invoice(inv, tool_id)
         vrow = None
         if inv and inv.get("vendor_id"):
             vrow = conn.execute(
@@ -859,8 +909,7 @@ def _dispatch_tool(
 
     # ---- 12. cross_alerts ----
     if tool_id == "cross_alerts":
-        if inv is None:
-            return {"matched": False, "hits": []}
+        inv = _require_invoice(inv, tool_id)
         pairs = _collect_invoice_indicator_pairs(conn, inv)
         if not pairs:
             return {"matched": False, "hits": []}
@@ -899,8 +948,7 @@ def _dispatch_tool(
 
     # ---- 13. official_fraud_list (sim-world SIMO) ----
     if tool_id == "official_fraud_list":
-        if inv is None:
-            return {"listed": False, "matches": []}
+        inv = _require_invoice(inv, tool_id)
         pairs = _collect_invoice_indicator_pairs(conn, inv)
         matches = []
         listed_any = False
@@ -934,18 +982,7 @@ def _dispatch_tool(
 
     # ---- 14. einvoice_portal (sim-world) ----
     if tool_id == "einvoice_portal":
-        if inv is None:
-            return {
-                "found": False,
-                "invoice_status_code": None,
-                "invoice_status_label": None,
-                "processing_status_code": None,
-                "processing_status_label": None,
-                "illegal_flag": None,
-                "tax_authority_code": None,
-                "total_vnd": None,
-                "related_invoice": None,
-            }
+        inv = _require_invoice(inv, tool_id)
         return sim_world.lookup_einvoice_portal(
             seller_tax_id=inv["seller_tax_id"],
             symbol=inv["symbol"],
@@ -961,7 +998,7 @@ def _dispatch_tool(
         else:
             target_tax_id = str(inp.get("tax_id") or "").strip()
             if not target_tax_id:
-                raise UpstreamToolError("VALIDATION_FAILED", "tax_id is required outside invoice investigations.")
+                raise UpstreamToolError("INVALID_INPUT", "tax_id is required outside invoice investigations.")
         res = sim_world.lookup_taxpayer(tax_id=target_tax_id)
         if res is None:
             raise UpstreamToolError("NOT_FOUND", f"Taxpayer {target_tax_id} not found.")
@@ -991,7 +1028,7 @@ def _dispatch_tool(
         else:
             target_tax_id = str(inp.get("tax_id") or "").strip()
             if not target_tax_id:
-                raise UpstreamToolError("VALIDATION_FAILED", "tax_id is required outside invoice investigations.")
+                raise UpstreamToolError("INVALID_INPUT", "tax_id is required outside invoice investigations.")
         res = sim_world.lookup_tax_risk_list(tax_id=target_tax_id)
         if not isinstance(res, dict):
             raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"Malformed tax_risk_list response for {target_tax_id}.")
@@ -1082,31 +1119,22 @@ def _dispatch_tool(
 
     # ---- 18. utility_baseline (B1/I6: bind strictly to invoice store on investigations) ----
     if tool_id == "utility_baseline":
-        if is_investigation:
-            store_id = inv["store_id"] if inv else None
-        else:
-            store_id = inp.get("store_id")
-            if ctx.store_ids is not None and store_id and store_id not in ctx.store_ids:
-                store_id = None
+        inv = _require_invoice(inv, tool_id)
+        if inv.get("invoice_type") != "utility":
+            raise UpstreamToolError("INVALID_INPUT", "Cần hóa đơn điện nước có tài khoản điện nước đã đăng ký.")
+        store_id = inv["store_id"]
         months = int(inp.get("months", 12))
-        util_type: str | None = None
-        if inv and inv.get("vendor_id"):
-            ua = conn.execute(
-                """
-                SELECT utility_type FROM core.utility_accounts
-                WHERE tenant_id = %s AND vendor_id = %s
-                LIMIT 1
-                """,
-                (tid, inv["vendor_id"]),
-            ).fetchone()
-            if ua:
-                util_type = ua["utility_type"]
-        if util_type is None and inv:
-            seller_lower = ((inv.get("untrusted") or {}).get("seller_name") or {}).get("text", "").lower()
-            if "nước" in seller_lower:
-                util_type = "water"
-            elif "điện" in seller_lower:
-                util_type = "electricity"
+        ua = conn.execute(
+            """
+            SELECT utility_type FROM core.utility_accounts
+            WHERE tenant_id = %s AND vendor_id = %s AND store_id = %s
+            LIMIT 1
+            """,
+            (tid, inv.get("vendor_id"), store_id),
+        ).fetchone()
+        if not ua:
+            raise UpstreamToolError("INVALID_INPUT", "Cần tài khoản điện nước đã đăng ký cho nhà cung cấp và quán của hóa đơn.")
+        util_type = ua["utility_type"]
 
         # Current usage from invoice lines (first goods_service line)
         cur_usage: str | None = None
@@ -1123,27 +1151,28 @@ def _dispatch_tool(
             if ln:
                 cur_usage = ln["quantity"]
 
+        current_month = (inv.get("issued_on") or clock.today()).strftime("%Y-%m")
         if store_id and util_type:
             hist = conn.execute(
                 """
                 SELECT reading_id, total_usage, total_vnd, billing_period
                 FROM core.utility_readings
-                WHERE tenant_id = %s AND store_id = %s AND utility_type = %s
+                WHERE tenant_id = %s AND store_id = %s AND utility_type = %s AND billing_period < %s
                 ORDER BY billing_period DESC
                 LIMIT %s
                 """,
-                (tid, store_id, util_type, months),
+                (tid, store_id, util_type, current_month, months),
             ).fetchall()
         elif store_id:
             hist = conn.execute(
                 """
                 SELECT reading_id, total_usage, total_vnd, billing_period
                 FROM core.utility_readings
-                WHERE tenant_id = %s AND store_id = %s
+                WHERE tenant_id = %s AND store_id = %s AND billing_period < %s
                 ORDER BY billing_period DESC
                 LIMIT %s
                 """,
-                (tid, store_id, months),
+                (tid, store_id, current_month, months),
             ).fetchall()
         else:
             hist = []
@@ -1204,6 +1233,7 @@ def _dispatch_tool(
 
         today_str = clock.today().isoformat()
         budget = gate_client.get_daily_budget(tenant_id=tid, date_str=today_str)
+        budget = {**budget, "auto_pay_remaining_vnd": auto_pay_remaining_vnd(budget)}
         mandate_out = None
         if m_row:
             mandate_out = {
@@ -1226,64 +1256,13 @@ def _dispatch_tool(
 
     # ---- 22. payment_policy_preview (Gate port) ----
     if tool_id == "payment_policy_preview":
-        if inv is None:
-            raise UpstreamToolError("NOT_FOUND", "No invoice bound to this job.")
+        inv = _require_invoice(inv, tool_id)
         ev = gate_client.evaluate_invoice(invoice_id=inv["invoice_id"], tenant_id=tid)
         return ev.to_dict()
 
     # ---- 23-30. Trusted stats / search tools (for supervisor & Q&A) ----
     if tool_id == "invoice_search":
-        clauses = ["i.tenant_id = %s"]
-        params: list[Any] = [tid]
-        if ctx.store_ids is not None:
-            clauses.append("i.store_id = ANY(%s)")
-            params.append(ctx.store_ids)
-        if inp.get("status"):
-            clauses.append("i.status = %s")
-            params.append(inp["status"])
-        if inp.get("severity"):
-            clauses.append("i.severity = %s")
-            params.append(inp["severity"])
-        if inp.get("vendor_id"):
-            clauses.append("i.vendor_id = %s")
-            params.append(inp["vendor_id"])
-        if inp.get("store_id"):
-            clauses.append("i.store_id = %s")
-            params.append(inp["store_id"])
-        if inp.get("reason_code"):
-            clauses.append("%s = ANY(i.reason_codes)")
-            params.append(inp["reason_code"])
-        if inp.get("issued_from"):
-            clauses.append("i.issued_on >= %s")
-            params.append(inp["issued_from"])
-        if inp.get("issued_to"):
-            clauses.append("i.issued_on <= %s")
-            params.append(inp["issued_to"])
-        limit = int(inp.get("limit", 20))
-        params.append(limit)
-        rows = conn.execute(
-            f"""
-            SELECT i.*, v.name AS vendor_name_reg
-            FROM core.invoices i
-            LEFT JOIN core.vendors v ON v.tenant_id = i.tenant_id AND v.vendor_id = i.vendor_id
-            WHERE {' AND '.join(clauses)}
-            ORDER BY i.updated_at DESC
-            LIMIT %s
-            """,
-            params,
-        ).fetchall()
-        # B4: supervisor-safe projection (drops unformatted XML seller_tax_id/symbol/number)
-        return {
-            "items": [
-                build_supervisor_invoice_summary(
-                    r,
-                    vendor_name=r.get("vendor_name_reg"),
-                    fmt_date_fn=fmt_date,
-                    fmt_ts_fn=fmt_ts,
-                )
-                for r in rows
-            ]
-        }
+        return search_invoices(conn, tenant_id=tid, store_ids=ctx.store_ids, inp=inp)
 
     if tool_id == "invoice_explain":
         target = _get_invoice(conn, tid, inp["invoice_id"])
@@ -1347,6 +1326,7 @@ def _dispatch_tool(
                     "bot_id": f["bot_id"],
                     "severity": f["severity"],
                     "reason_codes": list(f["reason_codes"]),
+                    "reason_labels": [{"code": c, "label": REASON_CODE_RULES[c].label_vi} for c in f["reason_codes"]],
                     "evidence": list(f["evidence"]),
                 }
                 for f in f_rows
@@ -1368,64 +1348,24 @@ def _dispatch_tool(
             """,
             params,
         ).fetchall()
-        counts = {r["status"]: int(r["cnt"]) for r in rows}
-        pending_total = sum(
-            int(r["total"]) for r in rows if r["status"] in {"pending_approval", "blocked"}
-        )
-        due_dates = [r["min_due"] for r in rows if r["status"] in {"pending_approval", "blocked"} and r["min_due"]]
+        by_status = {r["status"]: r for r in rows}
+        pending = by_status.get("pending_approval")
+        blocked = by_status.get("blocked")
+        pending_count, pending_total = (int(pending["cnt"]), int(pending["total"])) if pending else (0, 0)
+        blocked_count, blocked_total = (int(blocked["cnt"]), int(blocked["total"])) if blocked else (0, 0)
         return {
-            "counts_by_status": counts,
+            "pending_approval_summary": f"Chờ duyệt: {pending_count} hóa đơn, tổng {format(pending_total, ',').replace(',', '.')}đ.",
+            "blocked_summary": f"Bị chặn: {blocked_count} hóa đơn, tổng {format(blocked_total, ',').replace(',', '.')}đ; không phải khoản chờ duyệt.",
+            "counts_by_status": {status: int(r["cnt"]) for status, r in by_status.items()},
+            "pending_approval_count": pending_count,
             "pending_approval_total_vnd": pending_total,
-            "nearest_due_on": fmt_date(min(due_dates)) if due_dates else None,
+            "blocked_count": blocked_count,
+            "blocked_total_vnd": blocked_total,
+            "nearest_due_on": fmt_date(pending["min_due"]) if pending else None,
         }
 
     if tool_id == "spending_summary":
-        group_by = inp["group_by"]
-        clauses = ["i.tenant_id = %s", "i.issued_on >= %s", "i.issued_on <= %s"]
-        params = [tid, inp["from"], inp["to"]]
-        if ctx.store_ids is not None:
-            clauses.append("i.store_id = ANY(%s)")
-            params.append(ctx.store_ids)
-        if inp.get("store_id"):
-            clauses.append("i.store_id = %s")
-            params.append(inp["store_id"])
-        rows = conn.execute(
-            f"""
-            SELECT i.vendor_id, v.name AS vendor_name, i.store_id, s.name AS store_name,
-                   i.invoice_type, to_char(i.issued_on, 'YYYY-MM') AS month, COALESCE(i.total_vnd, 0) AS total_vnd
-            FROM core.invoices i
-            LEFT JOIN core.vendors v ON v.tenant_id = i.tenant_id AND v.vendor_id = i.vendor_id
-            LEFT JOIN core.stores s ON s.tenant_id = i.tenant_id AND s.store_id = i.store_id
-            WHERE {' AND '.join(clauses)}
-            """,
-            params,
-        ).fetchall()
-        buckets: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            if group_by == "vendor":
-                k = r["vendor_id"] or "unknown"
-                lbl = r["vendor_name"] or "Chưa đăng ký"
-            elif group_by == "store":
-                k = r["store_id"] or "unknown"
-                lbl = r["store_name"] or "Chưa gắn quán"
-            elif group_by == "invoice_type":
-                k = r["invoice_type"]
-                lbl = r["invoice_type"]
-            else:
-                k = r["month"] or "unknown"
-                lbl = k
-            b = buckets.setdefault(k, {"key": k, "label": lbl, "invoice_count": 0, "total_vnd": 0})
-            b["invoice_count"] += 1
-            b["total_vnd"] += int(r["total_vnd"])
-        groups = list(buckets.values())
-        return {
-            "from": fmt_date(inp["from"]),
-            "to": fmt_date(inp["to"]),
-            "group_by": group_by,
-            "total_vnd": sum(g["total_vnd"] for g in groups),
-            "invoice_count": sum(g["invoice_count"] for g in groups),
-            "groups": groups,
-        }
+        return payment_history(conn, gate=gate_client, tenant_id=tid, store_ids=ctx.store_ids, inp=inp)
 
     if tool_id == "vendor_stats":
         vid = inp["vendor_id"]
@@ -1443,8 +1383,8 @@ def _dispatch_tool(
             clauses.append("store_id = ANY(%s)")
             params.append(ctx.store_ids)
         cutoff = clock.today() - timedelta(days=months * 31)
-        clauses.append("(issued_on IS NULL OR issued_on >= %s)")
-        params.append(cutoff)
+        clauses.append("(issued_on IS NULL OR issued_on BETWEEN %s AND %s)")
+        params.extend([cutoff, clock.today()])
         rows = conn.execute(
             f"""
             SELECT total_vnd, severity, reason_codes FROM core.invoices
@@ -1455,6 +1395,8 @@ def _dispatch_tool(
         return {
             "vendor_id": vid,
             "vendor_name": v["name"],
+            "from": cutoff.isoformat(),
+            "to": clock.today().isoformat(),
             "months": months,
             "invoice_count": len(rows),
             "total_vnd": sum(int(r["total_vnd"] or 0) for r in rows),
@@ -1466,22 +1408,7 @@ def _dispatch_tool(
         }
 
     if tool_id == "price_trend":
-        sku = inp["sku"]
-        ci = conn.execute(
-            """
-            SELECT ci.unit_price FROM core.contract_items ci
-            JOIN core.vendor_contracts vc
-              ON vc.tenant_id = ci.tenant_id AND vc.contract_id = ci.contract_id
-            WHERE ci.tenant_id = %s AND vc.status = 'active' AND ci.sku = %s
-            LIMIT 1
-            """,
-            (tid, sku),
-        ).fetchone()
-        return {
-            "sku": sku,
-            "contract_unit_price": ci["unit_price"] if ci else None,
-            "points": [],
-        }
+        return price_trend(conn, tenant_id=tid, store_ids=ctx.store_ids, inp=inp, today=clock.today())
 
     if tool_id == "utility_summary":
         months = int(inp.get("months", 12))
@@ -1509,24 +1436,44 @@ def _dispatch_tool(
         stores_out = []
         for (sid, utype), items in grouped.items():
             recent = items[:months]
-            vals = sorted(int(x["total_vnd"]) for x in recent)
-            med = vals[len(vals) // 2]
-            out_cnt = sum(
-                1 for x in recent if int(x["total_vnd"]) > int(Decimal(med) * utility_outlier_ratio)
-            )
             stores_out.append(
                 {
                     "store_id": sid,
                     "store_name": recent[0]["store_name"],
                     "utility_type": utype,
+                    "from_month": str(recent[-1]["billing_period"]),
+                    "to_month": str(recent[0]["billing_period"]),
                     "latest_amount_vnd": int(recent[0]["total_vnd"]),
-                    "median_amount_vnd": med,
-                    "out_of_range_months": out_cnt,
+                    **summarize_utility_readings(items, months=months, outlier_ratio=utility_outlier_ratio),
                 }
             )
-        return {"months": months, "stores": stores_out}
+        current_month = clock.today().strftime("%Y-%m")
+        # Include permitted stores even when they have no readings at all.
+        accounts = conn.execute(
+            f"""SELECT s.store_id, a.utility_type FROM core.stores s
+            LEFT JOIN core.utility_accounts a ON a.tenant_id = s.tenant_id AND a.store_id = s.store_id
+            WHERE {' AND '.join(clauses).replace('u.', 's.')}""", params,
+        ).fetchall()
+        current = [r for r in rows if str(r["billing_period"]) == current_month]
+        with_data = {r["store_id"] for r in current}
+        current_pairs = {(r["store_id"], r["utility_type"]) for r in current}
+        expected_pairs = {(a["store_id"], a["utility_type"]) for a in accounts if a.get("utility_type")}
+        comparable = [r for r in current if any(
+            str(old["billing_period"]) < current_month
+            for old in grouped[(r["store_id"], r["utility_type"])]
+        )]
+        not_comparable = [r for r in current if r not in comparable]
+        return {"months": months, "stores": stores_out, "current_month": current_month,
+                "stores_with_current_data_count": len(with_data),
+                "stores_without_current_data_count": len({a["store_id"] for a in accounts} - with_data),
+                "readings_with_current_data_count": len(current),
+                "readings_without_current_data_count": len(expected_pairs - current_pairs),
+                "compared_stores_count": len({r["store_id"] for r in comparable}),
+                "not_comparable_stores_count": len({r["store_id"] for r in not_comparable}),
+                "compared_readings_count": len(comparable),
+                "not_comparable_readings_count": len(not_comparable)}
 
     if tool_id == "payment_history":
-        return {"payments": []}
+        return payment_history(conn, gate=gate_client, tenant_id=tid, store_ids=ctx.store_ids, inp=inp)
 
     raise ProblemError(404, "NOT_FOUND", "Tool not implemented", f"Tool '{tool_id}' is not implemented.")

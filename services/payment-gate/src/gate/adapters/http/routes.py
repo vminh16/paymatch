@@ -12,6 +12,7 @@ from paymatch_contracts.gate import (
     CreateEscrowRequest,
     CreatePaymentIntentRequest,
     DailyBudgetResponse,
+    SettledPaymentsResponse,
     EvaluateEscrowRequest,
     EvaluateInvoiceRequest,
     EvaluateResponse,
@@ -102,6 +103,17 @@ def evaluate_payment_policy(
             tenant_id=body.tenant_id,
         )
     return to_evaluate_response(res)
+
+
+@router.get(
+    "/payments", response_model=SettledPaymentsResponse, tags=["Payments"],
+    dependencies=[Depends(require_caller("internal-api"))],
+)
+def list_settled_payments(
+    tenant_id: Annotated[str, Query(pattern=_TENANT_PATTERN)],
+    service: PaymentGateService = Depends(_get_service),
+) -> SettledPaymentsResponse:
+    return SettledPaymentsResponse(payments=service.list_settled_payments(tenant_id=tenant_id))
 
 
 # --- Budgets ---
