@@ -337,3 +337,18 @@ async def test_existing_verification_preview_union_still_hashes_db_payload(manda
     })
     assert (missing.status_code, missing.json()["code"]) == (404, "NOT_FOUND")
     assert not h.db.proofs and not h.db.mandates and not h.db.idempotency
+
+
+@pytest.mark.anyio
+async def test_suspension_timestamps_are_utc_z(mandate_http):
+    from datetime import timedelta
+    h = mandate_http
+    h.db.suspensions[0]['suspended_at'] = h.db.now.astimezone(timezone(timedelta(hours=7)))
+    listed = await h.client.get('/m/auto-pay-suspensions', headers=h.headers())
+    assert listed.json()[0]['suspended_at'].endswith('Z')
+    proof = await preview(h, 'lift_auto_pay_suspension', h.db.vendor, {})
+    lifted = await h.client.post(f'/m/auto-pay-suspensions/{h.db.vendor}:lift',
+                                 headers=h.headers(), json={'auth_proof': proof})
+    assert lifted.status_code == 200
+    assert lifted.json()['suspended_at'].endswith('Z')
+    assert lifted.json()['lifted_at'].endswith('Z')

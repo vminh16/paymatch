@@ -188,20 +188,15 @@ def is_invoice_bulk_approvable(
     if any(code in RED_REASON_CODES for code in invoice.reason_codes):
         return False
 
-    non_ok = [c for c in invoice.reason_codes if c != "OK"]
-    if invoice.severity == "green" and not non_ok:
-        return True
+    codes = set(invoice.reason_codes)
+    if invoice.severity == "green":
+        return codes <= {"OK"}
 
-    if invoice.severity == "yellow" and non_ok:
-        # Every non-OK reason code must be covered by a mandate bulk_approvable rule whose max_amount_vnd >= amount_vnd.
-        for code in non_ok:
-            covered = any(
-                code in rule.reason_codes and amount_vnd <= rule.max_amount_vnd
-                for rule in mandate.bulk_approvable
-            )
-            if not covered:
-                return False
-        return True
+    if invoice.severity == "yellow" and codes:
+        return any(
+            codes <= set(rule.reason_codes) and amount_vnd <= rule.max_amount_vnd
+            for rule in mandate.bulk_approvable
+        )
 
     return False
 
@@ -1392,6 +1387,14 @@ def validate_escrow_release(
                     code=GateReasonCode.APPROVAL_STALE,
                     layer=GateReasonLayer.hard_rule,
                     detail=f"Approval giải ngân đang ở trạng thái '{release_approval.status}', không còn active.",
+                )
+            )
+        if release_approval.method != "single":
+            deny_reasons.append(
+                GateReasonItem(
+                    code=GateReasonCode.APPROVAL_STALE,
+                    layer=GateReasonLayer.hard_rule,
+                    detail="Giải ngân cọc bắt buộc phải được Chủ chuỗi duyệt đơn lẻ (single).",
                 )
             )
         if not release_approval.approver_user_id or not approver_is_owner:

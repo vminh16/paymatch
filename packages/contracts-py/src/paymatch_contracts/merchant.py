@@ -337,6 +337,78 @@ class ApproveVendorVerificationRequest(BaseModel):
     evidence_note: str | None = None
 
 
+class ExclusionCode(StrEnum):
+    INTENT_HASH_MISMATCH = 'INTENT_HASH_MISMATCH'
+    NOT_BULK_APPROVABLE = 'NOT_BULK_APPROVABLE'
+    INVALID_STATE = 'INVALID_STATE'
+    VERIFICATION_REQUIRED = 'VERIFICATION_REQUIRED'
+    GATE_DENIED = 'GATE_DENIED'
+
+
+type InvoiceId = Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class ApprovalBatchPreviewRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_ids: Annotated[list[InvoiceId], Field(max_length=200, min_length=1)]
+
+
+class CreateApprovalBatchRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    preview_id: str
+    auth_proof: Annotated[str, Field(min_length=1)]
+
+
+type IntentHash = Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+
+
+type SignedMoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND có dấu (integer trong khoảng safe integer [-9007199254740991, 9007199254740991], đơn vị đồng; có thể âm trên hóa đơn điều chỉnh TCHDon 2/4).',
+        ge=-9007199254740991,
+        le=9007199254740991,
+        title='SignedMoneyVnd',
+    ),
+]
+
+
+class Result2(StrEnum):
+    approved = 'approved'
+    excluded = 'excluded'
+
+
+class Item1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    intent_hash: IntentHash | None
+    result: Result2
+    excluded_reason: ExclusionCode | None
+    approval_id: str | None
+
+
+class ApprovalBatch(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    batch_id: str
+    preview_id: str
+    mandate_version: Annotated[int, Field(ge=1)]
+    created_by: str
+    created_at: Timestamp
+    items: list[Item1]
+
+
 class Action(StrEnum):
     approve_vendor_verification = 'approve_vendor_verification'
     sign_mandate = 'sign_mandate'
@@ -420,17 +492,6 @@ class MeResponse(BaseModel):
     permissions: list[str]
 
 
-type SignedMoneyVnd = Annotated[
-    int,
-    Field(
-        description='Số tiền VND có dấu (integer trong khoảng safe integer [-9007199254740991, 9007199254740991], đơn vị đồng; có thể âm trên hóa đơn điều chỉnh TCHDon 2/4).',
-        ge=-9007199254740991,
-        le=9007199254740991,
-        title='SignedMoneyVnd',
-    ),
-]
-
-
 class InvoiceStatus(StrEnum):
     new = 'new'
     investigating = 'investigating'
@@ -467,9 +528,6 @@ class Store(BaseModel):
     name: str
     kind: Kind2
     address: str
-
-
-type InvoiceId = Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
 class NotificationKind(StrEnum):
@@ -514,13 +572,19 @@ class ReinvestigateInvoiceResponse(BaseModel):
     job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
+class Result3(StrEnum):
+    confirmed = 'confirmed'
+    not_reachable = 'not_reachable'
+    denied_by_vendor = 'denied_by_vendor'
+
+
 class Verification(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
     called_phone_on_file: Literal[True]
-    result: Result
+    result: Result3
     note: str | None = None
     at: Timestamp
 
@@ -1027,6 +1091,31 @@ class ApproveVendorVerificationResponse(BaseModel):
     )
     verification: VendorVerification
     account: VendorAccount
+
+
+class Item(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    intent_hash: IntentHash | None
+    eligible: bool
+    excluded_reason: ExclusionCode | None
+    amount_vnd: SignedMoneyVnd | None
+
+
+class ApprovalBatchPreview(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    preview_id: str
+    mandate_version: Annotated[int, Field(ge=1)]
+    action_hash: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    items: list[Item]
+    eligible_total_vnd: MoneyVnd
+    expires_at: Timestamp
 
 
 class StepUpPreviewRequest(BaseModel):

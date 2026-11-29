@@ -1076,3 +1076,63 @@ def test_payee_verification_code_requires_verification() -> None:
     assert needs_verification(["PAYEE_VERIFICATION_REQUIRED"])
     assert needs_verification(["CROSS_ALERT_HIT"])
     assert not needs_verification(["VAT_DEDUCTION_RISK"])
+
+
+def test_bulk_yellow_codes_must_fit_one_rule():
+    from gate.domain import is_invoice_bulk_approvable
+    from gate.domain.models import BulkApprovableRule
+    invoice = replace(make_coffee_invoice(), severity='yellow', reason_codes=('NON_XML_SOURCE', 'NO_GOODS_RECEIPT'))
+    mandate = replace(make_default_mandate(), bulk_approvable=(
+        BulkApprovableRule(('NON_XML_SOURCE',), 30000000), BulkApprovableRule(('NO_GOODS_RECEIPT',), 30000000),
+    ))
+    assert not is_invoice_bulk_approvable(invoice=invoice, amount_vnd=100, mandate=mandate, verification_required=False)
+
+
+def test_escrow_invoice_requires_single_approval():
+    from types import SimpleNamespace
+    vendor, account = make_coffee_vendor()
+    invoice = replace(make_coffee_invoice(), status='pending_approval', purchase_order_id=PO_01)
+    escrow = SimpleNamespace(status=EscrowStatus.held, purchase_order_id=PO_01,
+                             vendor_account_id=account.vendor_account_id, amount_vnd=invoice.total_vnd)
+    result = evaluate_invoice(invoice=invoice, vendor=vendor, vendor_accounts=(account,),
+                              mandate=make_default_mandate(), policy=_policy(), risk_signals=RiskSignals(),
+                              indicators=(), daily_budget=DailyBudgetSnapshot(budget_date=NOW_VN.date()),
+                              vendor_suspended=False, has_settled_ledger=False, held_po_escrow=escrow, now=NOW_VN)
+    assert result.channel == Channel.escrow
+    assert result.allowed_methods == (AllowedMethod.single,)
+
+
+@pytest.mark.parametrize('method', ['single', 'bulk', 'mandate', 'unknown'])
+@pytest.mark.parametrize('severity', ['green', 'yellow'])
+def test_escrow_release_requires_single_approval(severity, method):
+    from types import SimpleNamespace
+    vendor, account = make_coffee_vendor()
+    invoice = replace(make_coffee_invoice(), status='approved', purchase_order_id=PO_01, severity=severity,
+                      reason_codes=() if severity == 'green' else ('NON_XML_SOURCE',))
+    escrow = SimpleNamespace(status=EscrowStatus.held, tenant_id=TENANT_A, purchase_order_id=PO_01,
+                             vendor_account_id=account.vendor_account_id, amount_vnd=invoice.total_vnd)
+    approval = make_approval_for_invoice(invoice, payee_account_id=account.vendor_account_id, channel='escrow', method=method)
+    result = validate_escrow_release(escrow=escrow, release_approval=approval, release_invoice=invoice,
+                                    goods_receipt=SimpleNamespace(purchase_order_id=PO_01, tenant_id=TENANT_A),
+                                    po=SimpleNamespace(vendor_id=invoice.vendor_id), vendor=vendor, vendor_account=account,
+                                    latest_completed_job_id=approval.job_id, has_settled_ledger=False,
+                                    mandate=replace(make_default_mandate(), bulk_approvable=()), policy=_policy(),
+                                    risk_signals=RiskSignals(), indicators=(), now=NOW_VN)
+    assert result.decision == (GateDecision.ALLOW if method == 'single' else GateDecision.DENY)
+    if method != 'single':
+        assert GateReasonCode.APPROVAL_STALE in {r.code for r in result.reasons}
+
+
+@pytest.mark.parametrize(('severity', 'codes', 'eligible'), [
+    ('green', ('NON_XML_SOURCE',), False),
+    ('yellow', ('OK', 'NON_XML_SOURCE'), False),
+    ('green', (), True),
+    ('green', ('OK',), True),
+    ('green', ('OK', 'NON_XML_SOURCE'), False),
+    ('green', ('UNKNOWN_REASON',), False),
+])
+def test_bulk_eligibility_matches_owner_decision(severity, codes, eligible):
+    from gate.domain import is_invoice_bulk_approvable
+    invoice = replace(make_coffee_invoice(), severity=severity, reason_codes=codes)
+    assert is_invoice_bulk_approvable(invoice=invoice, amount_vnd=100, mandate=make_default_mandate(),
+                                     verification_required=False) is eligible

@@ -44,6 +44,8 @@ def truncate_all(conn: psycopg.Connection) -> None:
             core.idempotency_keys,
             core.used_auth_proofs,
             core.approval_previews,
+            core.approval_batch_previews,
+            core.approval_batches,
             core.payment_intent_links,
             core.notifications,
             core.adjustment_requests,

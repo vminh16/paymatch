@@ -228,6 +228,9 @@ ApprovalSummary: {approval_id, method, status, approver_user_id, created_at}
 # Core đặt approval active → superseded khi: job mới hoàn tất cho hóa đơn, có Finding hệ thống mới, payment.failed,
 # payment.denied, chủ chuỗi hủy chi. Core đặt → consumed khi payment.executed / escrow.released.
 
+# Batch dùng action = approve_batch, resource_id = preview_id; payload_hash chỉ gồm eligible đã lưu.
+# intent_hash null cho mục bị loại trước Gate; ExclusionCode dùng cả trong preview.
+# amount_vnd của từng mục = SignedMoneyVnd | null, giữ tổng thực của hóa đơn bị loại (chưa có tổng hoặc điều chỉnh giảm).
 ApprovalBatchPreview: {preview_id, mandate_version, action_hash, items: [{invoice_id, intent_hash, eligible, excluded_reason, amount_vnd}], eligible_total_vnd, expires_at}
 ApprovalBatch:
   batch_id, preview_id, mandate_version, created_by, created_at

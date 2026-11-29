@@ -31,6 +31,7 @@ from core.merchant.application.serializers import (
     serialize_job,
 )
 from core.merchant.domain.adjustment import adjustment_request_applies, build_adjustment_request_template
+from core.merchant.domain.bulk_approval import bulk_exclusion
 from core.merchant.domain.mandates import mandate_validation_error
 from core.merchant.domain.operational_documents import price_purchase_order_lines
 from core.merchant.domain.vendor_verification import (
@@ -45,7 +46,7 @@ from core.risk.domain.aggregation import REASON_CODE_RULES, SEVERITY_RANK
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
 from core.shared.errors import ProblemError, install_error_handlers
-from core.shared.hashing import action_hash, mask_account_number, mask_phone, payload_hash_approval, sha256_jcs
+from core.shared.hashing import action_hash, mask_account_number, mask_phone, payload_hash_approval, payload_hash_batch, sha256_jcs
 from core.shared.ids import new_id
 from core.shared.jwt_tokens import ALLOWED_STRONG_AMR, Ed25519KeyManager, HttpJwksVerifier, JwksVerifier
 from core.tools.adapters.http_gate import HttpGateAdapter
@@ -404,25 +405,6 @@ def _serialize_vendor_verification(row: dict[str, Any]) -> dict[str, Any]:
     return {
         key: row[key] for key in merchant_models.VendorVerification.model_fields if key != "decided_at"
     } | {"decided_at": fmt_ts(row["decided_at"])}
-
-
-def _is_bulk_approvable(inv: dict[str, Any], mandate: dict[str, Any] | None) -> bool:
-    if mandate is None or mandate.get("mode") == "review_only":
-        return False
-    if inv.get("verification_required") or inv.get("severity") == "red" or inv.get("status") != "pending_approval":
-        return False
-    if inv.get("severity") == "green":
-        return True
-    codes = set(inv.get("reason_codes") or [])
-    total = inv.get("total_vnd")
-    if total is None:
-        return False
-    for rule in mandate.get("bulk_approvable") or []:
-        allowed_codes = set(rule.get("reason_codes") or [])
-        max_amt = int(rule.get("max_amount_vnd", 0))
-        if codes and codes <= allowed_codes and total <= max_amt:
-            return True
-    return False
 
 
 def create_merchant_app(
@@ -949,6 +931,224 @@ def create_merchant_app(
             _store_idempotency(conn, **idem, status_code=200, response_body=response, now=now)
         return JSONResponse(status_code=200, content=response)
 
+    # ---- Approval batches (merchant-api.md §4) ----
+
+    def batch_mandate(conn: psycopg.Connection, tenant_id: str) -> dict[str, Any]:
+        _require_payment_mandate(conn, tenant_id=tenant_id, status="pending_approval")
+        return conn.execute(
+            "SELECT * FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
+            (tenant_id,),
+        ).fetchone()
+
+    def batch_evaluation(invoice_id: str, tenant_id: str):
+        try:
+            return gate_adapter.evaluate_invoice(invoice_id=invoice_id, tenant_id=tenant_id)
+        except UpstreamToolError as exc:
+            raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable",
+                               "Không kết nối được Payment Gate.") from exc
+
+    def batch_job(conn: psycopg.Connection, tenant_id: str, invoice_id: str) -> str | None:
+        row = conn.execute(
+            "SELECT job_id FROM core.jobs WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed' "
+            "ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 1", (tenant_id, invoice_id),
+        ).fetchone()
+        return row["job_id"] if row else None
+
+    @app.post("/m/approval-batches:preview", status_code=201, response_model=merchant_models.ApprovalBatchPreview)
+    def preview_approval_batch(
+        body: merchant_models.ApprovalBatchPreviewRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if cached := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("mandate:" + principal.tenant_id,))
+            mandate = batch_mandate(conn, principal.tenant_id)
+            items, snapshots = [], {}
+            preview_id = new_id("prv")
+            for invoice_id in dict.fromkeys(body.invoice_ids):
+                inv = conn.execute(
+                    "SELECT i.*, EXISTS (SELECT 1 FROM core.escrow_links l "
+                    "WHERE l.tenant_id = i.tenant_id AND l.purchase_order_id = i.purchase_order_id "
+                    "AND l.status = 'held') AS has_held_escrow FROM core.invoices i "
+                    "WHERE i.tenant_id = %s AND i.invoice_id = %s",
+                    (principal.tenant_id, invoice_id),
+                ).fetchone()
+                if inv is None:
+                    raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+                reason = bulk_exclusion(inv, mandate)
+                intent = None
+                if reason is None:
+                    ev = batch_evaluation(invoice_id, principal.tenant_id)
+                    intent = ev.intent_hash
+                    if ev.channel == "escrow":
+                        reason = "NOT_BULK_APPROVABLE"
+                    elif ev.verification_required:
+                        reason = "VERIFICATION_REQUIRED"
+                    elif ev.decision == "DENY" or ev.payee_account_id is None or "bulk" not in ev.allowed_methods:
+                        reason = "GATE_DENIED"
+                    job_id = batch_job(conn, principal.tenant_id, invoice_id)
+                    if reason is None and job_id is None:
+                        reason = "INVALID_STATE"
+                    snapshots[invoice_id] = {"version": inv["version"], "job_id": job_id}
+                items.append({"invoice_id": invoice_id, "intent_hash": intent, "eligible": reason is None,
+                              "excluded_reason": reason, "amount_vnd": inv["total_vnd"]})
+            expected = action_hash("approve_batch", preview_id, payload_hash_batch(
+                preview_id, [(item["invoice_id"], item["intent_hash"]) for item in items if item["eligible"]],
+            ))
+            now = sec_clk.now()
+            expires_at = now + timedelta(seconds=cfg.approval_preview_ttl_seconds)
+            conn.execute(
+                "INSERT INTO core.approval_batch_previews "
+                "(preview_id, tenant_id, user_id, mandate_version, items, snapshots, action_hash, created_at, expires_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (preview_id, principal.tenant_id, principal.user_id, mandate["version"], Jsonb(items),
+                 Jsonb(snapshots), expected, now, expires_at),
+            )
+            result = {"preview_id": preview_id, "mandate_version": mandate["version"], "action_hash": expected,
+                      "items": items, "eligible_total_vnd": sum(i["amount_vnd"] for i in items if i["eligible"]),
+                      "expires_at": expires_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=clk.now())
+        return JSONResponse(status_code=201, content=result)
+
+    def load_batch_preview(conn: psycopg.Connection, principal: SessionPrincipal, preview_id: str) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT * FROM core.approval_batch_previews WHERE tenant_id = %s AND preview_id = %s "
+            "AND user_id = %s FOR UPDATE", (principal.tenant_id, preview_id, principal.user_id),
+        ).fetchone()
+        if row is None or row["expires_at"] <= sec_clk.now():
+            raise ProblemError(409, "INVALID_STATE", "Preview expired or consumed",
+                               "Bản xem trước đã hết hạn hoặc đã được sử dụng.")
+        return row
+
+    def validate_batch_proof_time(claims: dict[str, Any], preview: dict[str, Any]) -> None:
+        now = sec_clk.now()
+        issued, expires = claims.get("iat"), claims.get("exp")
+        created = preview["created_at"].timestamp()
+        valid_issued = isinstance(issued, (int, float)) and not isinstance(issued, bool)
+        if (not valid_issued or issued < (created if isinstance(issued, float) else int(created))
+                or not isinstance(expires, (int, float)) or isinstance(expires, bool) or expires <= now.timestamp()):
+            raise ProblemError(403, "STEP_UP_INVALID", "Invalid proof time", "Thời hạn xác thực không hợp lệ.")
+        if preview["expires_at"] <= now:
+            raise ProblemError(409, "INVALID_STATE", "Preview expired", "Bản xem trước đã hết hạn.")
+
+    @app.post("/m/approval-batches", status_code=201, response_model=merchant_models.ApprovalBatch)
+    def create_approval_batch(
+        body: merchant_models.CreateApprovalBatchRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if cached := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            preview = load_batch_preview(conn, principal, body.preview_id)
+            # Same lock as mandate signing: no version can be added during batch writes.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("mandate:" + principal.tenant_id,))
+            mandate = conn.execute(
+                "SELECT * FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
+                (principal.tenant_id,),
+            ).fetchone()
+            if mandate is None or mandate["version"] != preview["mandate_version"]:
+                raise ProblemError(409, "INVALID_STATE", "Mandate changed", "Mandate đã thay đổi; hãy xem trước lại.",
+                                   errors=[{"field": "mandate", "code": "MANDATE_CHANGED"}])
+            _require_payment_mandate(conn, tenant_id=principal.tenant_id, status="pending_approval")
+            expected = action_hash("approve_batch", body.preview_id, payload_hash_batch(
+                body.preview_id, [(i["invoice_id"], i["intent_hash"]) for i in preview["items"] if i["eligible"]],
+            ))
+            claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected)
+            if expected != preview["action_hash"]:
+                raise ProblemError(403, "STEP_UP_INVALID", "Preview hash mismatch", "Bản xem trước không hợp lệ.")
+            validate_batch_proof_time(claims, preview)
+            batch_id, now, trace_id = new_id("bat"), clk.now(), _extract_trace_id(traceparent)
+            items = []
+            for item in preview["items"]:
+                invoice_id = item["invoice_id"]
+                result = {"invoice_id": invoice_id, "intent_hash": item["intent_hash"], "result": "excluded",
+                          "excluded_reason": item["excluded_reason"], "approval_id": None}
+                if item["eligible"]:
+                    inv = conn.execute(
+                        "SELECT i.*, EXISTS (SELECT 1 FROM core.escrow_links l "
+                    "WHERE l.tenant_id = i.tenant_id AND l.purchase_order_id = i.purchase_order_id "
+                    "AND l.status = 'held') AS has_held_escrow FROM core.invoices i "
+                    "WHERE i.tenant_id = %s AND i.invoice_id = %s FOR UPDATE",
+                        (principal.tenant_id, invoice_id),
+                    ).fetchone()
+                    reason = "INVALID_STATE" if inv is None else bulk_exclusion(inv, mandate)
+                    snapshot = preview["snapshots"][invoice_id]
+                    if reason is None and (inv["version"] != snapshot["version"] or
+                                           batch_job(conn, principal.tenant_id, invoice_id) != snapshot["job_id"]):
+                        reason = "INTENT_HASH_MISMATCH"
+                    if reason is None:
+                        ev = batch_evaluation(invoice_id, principal.tenant_id)
+                        if ev.channel == "escrow":
+                            reason = "NOT_BULK_APPROVABLE"
+                        elif ev.verification_required:
+                            reason = "VERIFICATION_REQUIRED"
+                        elif ev.intent_hash != item["intent_hash"]:
+                            reason = "INTENT_HASH_MISMATCH"
+                        elif ev.decision == "DENY" or ev.payee_account_id is None or "bulk" not in ev.allowed_methods:
+                            reason = "GATE_DENIED"
+                    result["excluded_reason"] = reason
+                    if reason is None:
+                        approval_id = new_id("apv")
+                        _supersede_invoice_approval(conn, inv=inv, now=now, reason="NEW_JOB")
+                        conn.execute(
+                            "INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, job_id, status, "
+                            "amount_vnd, payee_account_id, channel, intent_hash, approver_user_id, method, "
+                            "mandate_version, bulk_batch_id, auth_proof_jti, created_at) "
+                            "VALUES (%s, %s, %s, %s, 'active', %s, %s, %s, %s, %s, 'bulk', %s, %s, %s, %s)",
+                            (approval_id, principal.tenant_id, invoice_id, snapshot["job_id"], ev.amount_vnd,
+                             ev.payee_account_id, ev.channel, ev.intent_hash, principal.user_id, mandate["version"],
+                             batch_id, claims["jti"], now),
+                        )
+                        updated = conn.execute(
+                            "UPDATE core.invoices SET status = 'approved', version = version + 1, updated_at = %s "
+                            "WHERE tenant_id = %s AND invoice_id = %s AND status = 'pending_approval' AND version = %s "
+                            "RETURNING *", (now, principal.tenant_id, invoice_id, inv["version"]),
+                        ).fetchone()
+                        if updated is None:
+                            raise ProblemError(409, "INVALID_STATE", "Concurrent update", "Hóa đơn đã thay đổi.")
+                        conn.execute(
+                            "INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data) "
+                            "VALUES (%s, 'approval.created', 1, %s, %s, %s, %s)",
+                            (new_id("evt"), now, principal.tenant_id, trace_id, Jsonb({"approval_id": approval_id,
+                             "invoice_id": invoice_id, "purchase_order_id": None, "method": "bulk", "reason": None})),
+                        )
+                        emit_invoice_status_changed(conn, previous_status=inv["status"], inv=updated, now=now, trace_id=trace_id)
+                        result.update(result="approved", approval_id=approval_id)
+                items.append(result)
+            # Gate calls/row locks can take time; enforce wall-clock proof and preview validity again before commit.
+            validate_batch_proof_time(claims, preview)
+            _consume_step_up_proof(conn, principal, claims["jti"], expected, now)
+            result = {"batch_id": batch_id, "preview_id": body.preview_id, "mandate_version": mandate["version"],
+                      "created_by": principal.user_id, "created_at": fmt_ts(now), "items": items}
+            conn.execute(
+                "INSERT INTO core.approval_batches (batch_id, tenant_id, result) VALUES (%s, %s, %s)",
+                (batch_id, principal.tenant_id, Jsonb(result)),
+            )
+            conn.execute("DELETE FROM core.approval_batch_previews WHERE tenant_id = %s AND preview_id = %s",
+                         (principal.tenant_id, body.preview_id))
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=now)
+        return JSONResponse(status_code=201, content=result)
+
+    @app.get("/m/approval-batches/{batch_id}", response_model=merchant_models.ApprovalBatch)
+    def get_approval_batch(
+        batch_id: str,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            row = conn.execute("SELECT result FROM core.approval_batches WHERE tenant_id = %s AND batch_id = %s",
+                               (principal.tenant_id, batch_id)).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Batch not found", "Không tìm thấy lượt duyệt.")
+        return row["result"]
+
     # ---- Mandates and auto-pay suspensions (merchant-api.md §5) ----
 
     def platform_limits(conn: psycopg.Connection) -> dict[str, Any]:
@@ -993,9 +1193,13 @@ def create_merchant_app(
         }).model_dump(mode="json")
 
     def suspension_data(row: dict[str, Any]) -> dict[str, Any]:
-        return AutoPaySuspension.model_validate({
+        data = AutoPaySuspension.model_validate({
             key: row[key] for key in AutoPaySuspension.model_fields
         }).model_dump(mode="json")
+        for field in ("suspended_at", "lifted_at"):
+            if data[field] is not None:
+                data[field] = datetime.fromisoformat(data[field]).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        return data
 
     @app.get("/m/platform-limits", response_model=merchant_models.PlatformLimits)
     def get_platform_limits(
@@ -3147,7 +3351,10 @@ def create_merchant_app(
             ).fetchone()
             rows = conn.execute(
                 """
-                SELECT i.*, v.name AS vendor_name_reg
+                SELECT i.*, v.name AS vendor_name_reg,
+                       EXISTS (SELECT 1 FROM core.escrow_links l
+                               WHERE l.tenant_id = i.tenant_id AND l.purchase_order_id = i.purchase_order_id
+                                 AND l.status = 'held') AS has_held_escrow
                 FROM core.invoices i
                 LEFT JOIN core.vendors v ON v.vendor_id = i.vendor_id
                 WHERE i.tenant_id = %s AND i.status IN ('pending_approval', 'blocked')
@@ -3159,7 +3366,7 @@ def create_merchant_app(
         groups_map: dict[str, dict[str, Any]] = {}
         for r in rows:
             summary = build_invoice_summary(r, vendor_name=r.get("vendor_name_reg"))
-            bulk_ok = _is_bulk_approvable(r, mandate)
+            bulk_ok = bulk_exclusion(r, mandate) is None
             if group_by == "vendor":
                 if r.get("vendor_id"):
                     key = r["vendor_id"]

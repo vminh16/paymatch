@@ -2488,6 +2488,108 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /m/approval-batches:preview:
+    post:
+      operationId: previewApprovalBatch
+      summary: Xem trước duyệt hàng loạt (O)
+      description: Lưu 5 phút, gắn người tạo. Chỉ eligible trong preview được ký; ID lặp được gộp, ID ngoài tenant trả 404.
+      tags:
+      - Approvals
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '201':
+          description: Batch approval result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalBatchPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalBatchPreviewRequest'
+  /m/approval-batches:
+    post:
+      operationId: createApprovalBatch
+      summary: Duyệt hàng loạt (O, step-up)
+      description: Một lần xác thực cho eligible đã lưu. Kiểm lại hash, trạng thái và mandate version; mandate đổi trả 409 MANDATE_CHANGED. Gate lỗi trả 503 và rollback.
+      tags:
+      - Approvals
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '201':
+          description: Batch approval result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalBatch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApprovalBatchRequest'
+  /m/approval-batches/{batch_id}:
+    get:
+      operationId: getApprovalBatch
+      summary: Đọc lượt duyệt hàng loạt (O A)
+      description: Chỉ đọc batch trong tenant hiện tại.
+      tags:
+      - Approvals
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Batch approval result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalBatch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /m/approval-queue:
     get:
       operationId: getApprovalQueue
@@ -3988,6 +4090,148 @@ components:
           $ref: ../schemas/vendor-verification.schema.json
         account:
           $ref: ../schemas/vendor-account.schema.json
+    ExclusionCode:
+      description: NOT_BULK_APPROVABLE includes escrow-channel invoices and GREEN invoices with non-OK reason codes.
+      type: string
+      enum:
+      - INTENT_HASH_MISMATCH
+      - NOT_BULK_APPROVABLE
+      - INVALID_STATE
+      - VERIFICATION_REQUIRED
+      - GATE_DENIED
+    ApprovalBatchPreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - invoice_ids
+      properties:
+        invoice_ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: string
+            pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+    CreateApprovalBatchRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - preview_id
+      - auth_proof
+      properties:
+        preview_id:
+          type: string
+        auth_proof:
+          type: string
+          minLength: 1
+    ApprovalBatchPreview:
+      type: object
+      additionalProperties: false
+      required:
+      - preview_id
+      - mandate_version
+      - action_hash
+      - items
+      - eligible_total_vnd
+      - expires_at
+      properties:
+        preview_id:
+          type: string
+        mandate_version:
+          type: integer
+          minimum: 1
+        action_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - invoice_id
+            - intent_hash
+            - eligible
+            - excluded_reason
+            - amount_vnd
+            properties:
+              invoice_id:
+                type: string
+                pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+              intent_hash:
+                anyOf:
+                - type: string
+                  pattern: ^[0-9a-f]{64}$
+                - type: 'null'
+              eligible:
+                type: boolean
+              excluded_reason:
+                anyOf:
+                - $ref: '#/components/schemas/ExclusionCode'
+                - type: 'null'
+              amount_vnd:
+                anyOf:
+                - $ref: ../schemas/signed-money-vnd.schema.json
+                - type: 'null'
+        eligible_total_vnd:
+          $ref: ../schemas/money-vnd.schema.json
+        expires_at:
+          $ref: ../schemas/timestamp.schema.json
+    ApprovalBatch:
+      type: object
+      additionalProperties: false
+      required:
+      - batch_id
+      - preview_id
+      - mandate_version
+      - created_by
+      - created_at
+      - items
+      properties:
+        batch_id:
+          type: string
+        preview_id:
+          type: string
+        mandate_version:
+          type: integer
+          minimum: 1
+        created_by:
+          type: string
+        created_at:
+          $ref: ../schemas/timestamp.schema.json
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - invoice_id
+            - intent_hash
+            - result
+            - excluded_reason
+            - approval_id
+            properties:
+              invoice_id:
+                type: string
+                pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+              intent_hash:
+                anyOf:
+                - type: string
+                  pattern: ^[0-9a-f]{64}$
+                - type: 'null'
+              result:
+                type: string
+                enum:
+                - approved
+                - excluded
+              excluded_reason:
+                anyOf:
+                - $ref: '#/components/schemas/ExclusionCode'
+                - type: 'null'
+              approval_id:
+                anyOf:
+                - type: string
+                - type: 'null'
     StepUpPreviewRequest:
       type: object
       additionalProperties: false

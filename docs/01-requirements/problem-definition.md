@@ -59,7 +59,7 @@ Một chuỗi 15 quán + 1 bếp trung tâm phát sinh **~550 hóa đơn/tháng 
 | Cách duyệt | Áp cho | Người làm gì |
 |---|---|---|
 | **Tự động theo mandate** | 🟢 trong chế độ tự chi, trong hạn mức (≤ 30 triệu/HĐ, ≤ 50 triệu/ngày theo D9) | Không làm gì; nhận tóm tắt cuối ngày |
-| **Duyệt hàng loạt** | 🟢 trong chế độ "hỏi trước khi chi" hoặc 🟢 vượt trần ngày D9 (khi tổng chi 50–80 triệu/ngày); 🟡 có **mã lý do nhẹ** do chủ chuỗi chọn sẵn (ví dụ `NON_XML_SOURCE` dưới 2 triệu) | Xem danh sách gộp theo NCC/lý do → một lần xác thực → hệ thống tạo N bản ghi duyệt, mỗi bản ký vào intent của một hóa đơn |
+| **Duyệt hàng loạt** | 🟢 không có mã khác `OK`, ở `pending_approval` trong `ask_first` và `auto_pay`; 🟡 khi mọi mã lý do thuộc một rule `mandate.bulk_approvable` và tổng tiền ≤ ngưỡng của rule. Không mandate, `review_only`, 🔴 hoặc cần xác minh luôn không đủ điều kiện | Xem danh sách gộp theo NCC/lý do → một lần xác thực → hệ thống tạo N bản ghi duyệt, mỗi bản ký vào intent của một hóa đơn |
 | **Duyệt từng hóa đơn** | 🟡 còn lại; 🔴 sau khi đã gỡ nguyên nhân (mục 6b) | Đọc tờ trình 5 dòng, bấm Duyệt/Từ chối |
 
 Kỳ vọng: với ~18 hóa đơn/ngày, nếu ~80% hóa đơn xanh (`18 × 80% = 14,4 HĐ/ngày`) và tỷ lệ báo nhầm ≤ 10% (MT4): số hóa đơn vàng/đỏ thực là `18 × (1 − 80%) = 3,6 HĐ/ngày`, cộng tối đa `14,4 × 10% ≈ 1,4 HĐ/ngày` báo nhầm trên nhóm xanh → tổng là `3,6 + 1,4 = 5,0` (**khoảng 4–5 hóa đơn/ngày**; trừ phần nhỏ vàng nhẹ duyệt hàng loạt thì chủ chuỗi đọc kỹ khoảng **3–5 hóa đơn/ngày**). Phần hóa đơn xanh trong trần D9 tự chi theo mandate; phần xanh vượt trần ngày gom vào một lần duyệt hàng loạt cuối ngày.
