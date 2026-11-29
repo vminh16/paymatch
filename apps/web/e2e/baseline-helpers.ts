@@ -55,6 +55,8 @@ export async function railPanel(page: Page, name: string) {
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
   const panel = nav.locator('xpath=..').locator(`aside[aria-label="${name}"]`)
   await expect(async () => {
+    // Hover only opens on pointer entry, so each retry must leave the rail first.
+    await page.mouse.move(700, 400)
     await nav.getByRole('button', { name, exact: true }).hover()
     await expect(panel).toBeVisible({ timeout: 1000 })
   }).toPass({ timeout: 8000 })
