@@ -1539,8 +1539,8 @@ def test_i3_heartbeat_503_retries_and_persistent_503_routes_to_fail():
     asyncio.run(_run())
 
 
-def test_worker_calls_fail_on_unrecoverable_llm_error_and_handles_question_stub():
-    """Unrecoverable LLM error calls :fail; question/report task types complete cleanly via stub."""
+def test_worker_calls_fail_on_unrecoverable_llm_error_and_handles_report_stub():
+    """Unrecoverable LLM error calls :fail; report jobs complete cleanly via stub."""
 
     async def _run() -> None:
         server = FakeInternalApiServer()
@@ -1561,11 +1561,8 @@ def test_worker_calls_fail_on_unrecoverable_llm_error_and_handles_question_stub(
                 tenant_id=make_ulid("ten", 1),
                 invoice_id=make_ulid("inv", 20),
                 invoice_type=InvoiceType.goods,
-                task_type=TaskType.question,
-                subject_override={
-                    "conversation_id": make_ulid("cnv", 20),
-                    "message_id": make_ulid("cmg", 20),
-                },
+                task_type=TaskType.report,
+                subject_override={"report_id": make_ulid("rpt", 20)},
             )
         )
 

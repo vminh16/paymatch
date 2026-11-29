@@ -212,6 +212,18 @@ def _sanitize_question_history(raw_messages: list[dict[str, Any]]) -> list[dict[
     return sanitized
 
 
+def _question_invoice_visible(
+    conn: psycopg.Connection, *, tenant_id: str, invoice_id: str | None, store_ids: list[str] | None,
+) -> bool:
+    """Same rule as creating the conversation: the invoice is in the tenant and, for S, in an assigned store."""
+    if not invoice_id:
+        return False
+    row = conn.execute(
+        "SELECT store_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s", (tenant_id, invoice_id)
+    ).fetchone()
+    return row is not None and (store_ids is None or row["store_id"] in store_ids)
+
+
 def _build_session_payload(
     conn: psycopg.Connection,
     *,
@@ -244,9 +256,12 @@ def _build_session_payload(
         context = {
             "messages": _sanitize_question_history(subject.get("messages", [])),
             "user": subject.get("user", {"role": "owner", "store_ids": []}),
+            "today": now.date().isoformat(),
         }
         u_ctx = context["user"]
         store_ids_claim = u_ctx.get("store_ids") if u_ctx.get("role") == "store_manager" else None
+        if _question_invoice_visible(conn, tenant_id=tid, invoice_id=subject.get("invoice_id"), store_ids=store_ids_claim):
+            context["invoice_id"] = subject["invoice_id"]
     else:
         context = {
             "report_id": subject["report_id"],

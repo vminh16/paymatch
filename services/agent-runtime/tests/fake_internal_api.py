@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 from paymatch_contracts.internal import (
+    BotAnswerSubmission,
     BotSessionGrant,
     BotSkillContent,
     ClaimedJobResponse,
@@ -29,6 +30,7 @@ from paymatch_contracts.internal import (
     Kind1,
     OpenJobSessionRequest,
     Provenance,
+    QuestionSessionContext,
     ReasonCode,
     RenewedCapabilityToken,
     SessionBudget,
@@ -161,6 +163,8 @@ class JobFixture:
     transient_500_tools: dict[str, int] = field(default_factory=dict)
     tool_delay_s: dict[str, float] = field(default_factory=dict)
     subject_override: dict[str, Any] | None = None
+    # task_type=question: QuestionSessionContext payload returned by /session
+    question_context: dict[str, Any] | None = None
 
 
 class FakeInternalApiServer:
@@ -196,6 +200,7 @@ class FakeInternalApiServer:
         self.progress_events: list[JobProgressEventItem] = []
         self.heartbeats: list[JobHeartbeatRequest] = []
         self.submitted_findings: dict[str, list[FindingSubmission]] = {}
+        self.submitted_bot_answers: dict[str, list[BotAnswerSubmission]] = {}
         self.stored_findings_for_sup: dict[str, list[FindingForSupervisor]] = {}
         self.completed_jobs: dict[str, dict[str, Any]] = {}
         self.failed_jobs: dict[str, list[FailJobRequest]] = {}
@@ -300,6 +305,10 @@ class FakeInternalApiServer:
         m_find = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26})/findings", path)
         if method == "POST" and m_find:
             return self._handle_submit_finding(request, m_find.group(1), body)
+
+        m_ans = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26})/bot-answers", path)
+        if method == "POST" and m_ans:
+            return self._handle_submit_bot_answer(request, m_ans.group(1), body)
 
         m_comp = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26}):complete", path)
         if method == "POST" and m_comp:
@@ -443,9 +452,10 @@ class FakeInternalApiServer:
             bots=bot_grants,
             required_bot_ids=required_ids,
             skipped=list(fix.skipped),
-            context=InvestigateSessionContext(
-                invoice_id=fix.invoice_id,
-                invoice_type=fix.invoice_type,
+            context=(
+                QuestionSessionContext.model_validate(fix.question_context)
+                if fix.question_context is not None
+                else InvestigateSessionContext(invoice_id=fix.invoice_id, invoice_type=fix.invoice_type)
             ),
         )
         return httpx.Response(200, json=session.model_dump(mode="json"))
@@ -698,6 +708,33 @@ class FakeInternalApiServer:
         stored.append(sup_finding)
         return httpx.Response(201, json=sup_finding.model_dump(mode="json"))
 
+    def _handle_submit_bot_answer(
+        self, request: httpx.Request, job_id: str, body: dict[str, Any]
+    ) -> httpx.Response:
+        """Like core: numbers must appear in the cited call of this bot; strings only in trusted output."""
+        rec = self._check_capability_auth(request)
+        if isinstance(rec, httpx.Response):
+            return rec
+        sub = BotAnswerSubmission.model_validate(body)
+        if rec.job_id != job_id or sub.bot_id != rec.holder:
+            return self._problem(403, "FORBIDDEN", "bot_id/job does not match capability token")
+        self.submitted_bot_answers.setdefault(job_id, []).append(sub)
+        fix = self._jobs[job_id]
+        verified = []
+        for fact in sub.facts:
+            call = self._server_tool_calls.get(fact.tool_call_id)
+            if call is None or (call.job_id, call.attempt, call.holder) != (job_id, rec.attempt, rec.holder):
+                continue
+            output = json.loads(call.serialized_data)
+            trusted = fix.tool_provenance.get(call.tool_id, Provenance.trusted) == Provenance.trusted
+            if (isinstance(fact.value, str) and not trusted) or not _leaf_equals(output, fact.value):
+                continue
+            verified.append({**fact.model_dump(mode="json"), "verified": True})
+        return httpx.Response(
+            201,
+            json={"bot_id": sub.bot_id, "facts": verified, "reason_codes": [c.value for c in sub.reason_codes]},
+        )
+
     def _handle_complete(
         self, request: httpx.Request, job_id: str, body: dict[str, Any]
     ) -> httpx.Response:
@@ -797,3 +834,13 @@ class FakeInternalApiServer:
             return lease_err
         self.failed_jobs.setdefault(job_id, []).append(req)
         return httpx.Response(200, json={"will_retry": req.attempt < 2})
+
+
+def _leaf_equals(obj: Any, value: str | float) -> bool:
+    if isinstance(obj, dict):
+        return any(_leaf_equals(v, value) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_leaf_equals(v, value) for v in obj)
+    if isinstance(value, str) or isinstance(obj, (bool, str)) or obj is None:
+        return obj == value
+    return float(obj) == float(value)

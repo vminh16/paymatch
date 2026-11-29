@@ -190,6 +190,25 @@ def test_message_idempotency_pending_guard_and_history_reach_the_session(chat):
 
 
 @pytest.mark.db
+def test_session_carries_today_and_the_conversation_invoice_while_the_asker_can_see_it(chat):
+    conversation_id = _open(chat, "store_manager", {"context": {"invoice_id": chat["own_invoice"]}})
+    asked = _ask(chat, "store_manager", conversation_id, "Vì sao hóa đơn này vàng?")
+    claimed = _claim(chat)
+    assert claimed["subject"] == {"conversation_id": conversation_id, "message_id": asked["reply_message_id"]}
+    context = _session(chat, asked["job_id"])["context"]
+    internal_models.QuestionSessionContext.model_validate(context)
+    assert (context["today"], context["invoice_id"]) == ("2026-11-26", chat["own_invoice"])
+    _complete(chat, asked["job_id"], {"text": "Xong.", "citations": [], "proposed_actions": []})
+
+    # The store is reassigned after the conversation opened: the next turn no longer names the invoice.
+    with chat["db"].connect() as conn:
+        conn.execute("UPDATE core.invoices SET store_id = %s WHERE invoice_id = %s", (OTHER_STORE, chat["own_invoice"]))
+    second = _ask(chat, "store_manager", conversation_id, "Còn hóa đơn đó?")
+    _claim(chat)
+    assert "invoice_id" not in _session(chat, second["job_id"])["context"]
+
+
+@pytest.mark.db
 def test_completion_removes_untraced_numbers_and_filters_actions_for_the_asker(chat):
     m, h = chat["m"], chat["h"]
     conversation_id = _open(chat, "store_manager")

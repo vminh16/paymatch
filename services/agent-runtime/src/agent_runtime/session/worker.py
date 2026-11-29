@@ -25,13 +25,11 @@ from agent_runtime.plugins.loader import RuntimePrompts, load_runtime_prompts
 from agent_runtime.session.heartbeat import HeartbeatManager
 from agent_runtime.session.port import InternalApiClient, InternalApiError, LeaseLostError
 from agent_runtime.session.token_store import TokenStore
-from agent_runtime.supervisor.graph import SupervisorRunner
+from agent_runtime.supervisor.graph import QuestionRunResult, SupervisorRunner
 
 logger = logging.getLogger(__name__)
 
-_UNSUPPORTED_TASK_MESSAGE = (
-    "Loại tác vụ hỏi đáp/báo cáo chưa được hỗ trợ trong phiên bản agent-runtime hiện tại."
-)
+_UNSUPPORTED_TASK_MESSAGE = "Loại tác vụ báo cáo chưa được hỗ trợ trong phiên bản agent-runtime hiện tại."
 
 
 class AgentWorker:
@@ -96,7 +94,7 @@ class AgentWorker:
 
     async def process_claimed_job(self, claimed: ClaimedJobResponse) -> JobRunOutcome:
         """Execute a claimed job through its full lifecycle."""
-        if claimed.task_type in (TaskType.question, TaskType.report):
+        if claimed.task_type == TaskType.report:
             return await self._handle_unsupported_stub(claimed)
 
         if not self._model_configs:
@@ -152,17 +150,16 @@ class AgentWorker:
             safety_frame=self._prompts.safety_frame,
             chief_accountant_prompt=self._prompts.chief_accountant,
             brief_model_name=self._brief_model_name(),
+            question_prompt=self._prompts.chief_accountant_question,
+            bot_question_prompt=self._prompts.bot_question,
             bot_max_steps=self._config.bot_max_steps,
             bot_timeout_s=self._config.bot_timeout_s,
             on_progress=_send_progress,
         )
 
+        run = supervisor.run_question if claimed.task_type == TaskType.question else supervisor.run_investigation
         run_task = asyncio.create_task(
-            supervisor.run_investigation(
-                job_id=claimed.job_id,
-                session=session,
-                token_store=token_store,
-            ),
+            run(job_id=claimed.job_id, session=session, token_store=token_store),
             name=f"job-{claimed.job_id}",
         )
         heartbeat.attach_target_task(run_task)
@@ -205,7 +202,11 @@ class AgentWorker:
                 job_id=claimed.job_id,
                 worker_id=self._config.worker_id,
                 attempt=claimed.attempt,
-                result=CompleteInvestigateResult(brief=run_result.brief),
+                result=(
+                    CompleteAnswerResult(answer=run_result.answer)
+                    if isinstance(run_result, QuestionRunResult)
+                    else CompleteInvestigateResult(brief=run_result.brief)
+                ),
             )
         except LeaseLostError:
             return JobRunOutcome(
@@ -221,6 +222,8 @@ class AgentWorker:
                 claimed, error_code="UPSTREAM_UNAVAILABLE", detail=str(exc)
             )
 
+        if isinstance(run_result, QuestionRunResult):
+            return JobRunOutcome(job_id=claimed.job_id, attempt=claimed.attempt, status="completed")
         if isinstance(complete_resp, CompleteInvestigateResponse):
             return JobRunOutcome(
                 job_id=claimed.job_id,
@@ -238,7 +241,7 @@ class AgentWorker:
         )
 
     async def _handle_unsupported_stub(self, claimed: ClaimedJobResponse) -> JobRunOutcome:
-        """Clean stub for question/report jobs (out of scope for phase-1)."""
+        """Clean stub for report jobs (not built yet)."""
         try:
             await self._api.complete_job(
                 job_id=claimed.job_id,

@@ -35,6 +35,8 @@ class RuntimePrompts:
 
     safety_frame: str
     chief_accountant: str
+    chief_accountant_question: str = ""
+    bot_question: str = ""
 
 
 def default_prompts_dir() -> pathlib.Path:
@@ -128,9 +130,11 @@ def load_all_system_bot_plugins(
 
 
 def load_runtime_prompts(prompts_dir: pathlib.Path | None = None) -> RuntimePrompts:
-    """Load safety_frame.md and chief_accountant.md from prompts/."""
+    """Load the safety frame, chief-accountant and question-mode prompts from prompts/."""
     root = prompts_dir or default_prompts_dir()
     return RuntimePrompts(
         safety_frame=(root / "safety_frame.md").read_text(encoding="utf-8"),
         chief_accountant=(root / "chief_accountant.md").read_text(encoding="utf-8"),
+        chief_accountant_question=(root / "chief_accountant_question.md").read_text(encoding="utf-8"),
+        bot_question=(root / "bot_question.md").read_text(encoding="utf-8"),
     )

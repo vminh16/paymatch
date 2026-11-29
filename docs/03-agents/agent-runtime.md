@@ -43,8 +43,8 @@ Khi điều phối gọi `ask_<bot_id>`, nó chỉ đưa **câu hỏi có cấu 
 3. **Điều phối không đọc chữ không đáng tin.** Token của điều phối không có tool trả chữ `untrusted` (`inbox`, `chat_messages`, phần chữ của `invoices`). Kết quả từ bot chuyên môn tới điều phối bị core lọc bỏ `reason` và mọi trường chữ.
 4. **Không có tool hành động.** Mọi tool chỉ-đọc. Hỏi đáp chỉ có thể trả `proposed_actions` (ví dụ "mở hóa đơn X", "duyệt hàng loạt 5 hóa đơn này"); UI hiện thành nút, người dùng bấm và xác thực mạnh như bình thường.
 5. **Thống kê bằng truy vấn viết sẵn.** Tool thống kê có tham số (khoảng ngày, quán, NCC, nhóm theo), code chạy truy vấn; không có SQL tự do.
-6. **Số trong câu trả lời phải có nguồn.** Câu trả lời có `citations`; core kiểm mỗi con số xuất hiện trong output của tool_call được trích, không khớp → gỡ con số đó và gắn cờ.
-7. **Ngân sách và giới hạn bước** theo loại việc (mục 2); `recursion_limit` + `RemainingSteps` trong LangGraph. Hết ngân sách → điều tra: vàng; hỏi đáp: trả lời một phần, nói rõ chưa đủ.
+6. **Số trong câu trả lời phải có nguồn.** Câu trả lời có `citations`; core kiểm mỗi con số xuất hiện trong output của tool_call được trích, không khớp → gỡ con số đó và gắn cờ. Runtime không chỉ tin model: mọi cụm có chữ số trong `text` được tra trong output trusted mà điều phối đã nhận ở lượt này (output tool thống kê, fact bot đã được core kiểm) và tự thêm trích dẫn; cụm không tìm được nguồn bị thay `[?]` ngay trong `answer.delta`.
+7. **Ngân sách và giới hạn bước** theo loại việc (mục 2); `recursion_limit` + `RemainingSteps` trong LangGraph. Hết ngân sách → điều tra: vàng; hỏi đáp: trả lời một phần, nói rõ chưa đủ (lượt model cuối được nhắc trả lời ngay bằng dữ liệu đã có; vẫn hết bước/giờ thì code viết câu trả lời một phần gồm các fact bot đã kiểm).
 8. **Quyền theo vai người dùng.** Hội thoại của store manager chỉ thấy dữ liệu quán mình: token của phiên mang `store_ids`, tool lọc theo đó.
 
 ## 5. Finding (hợp đồng)
@@ -93,6 +93,7 @@ Runtime lọc mã trước khi nộp: bỏ mã không thuộc bot (cột *Sinh b
 - Prompt = khung an toàn + vai + skill + schema đầu ra. Dữ liệu từ tool nằm trong khối có nhãn `provenance`, đánh dấu là dữ liệu, không phải lệnh.
 - Ngân sách mỗi lần được gọi: 6 bước tool, 180 giây (`BOT_TIMEOUT_S`). Hết → Finding vàng `BOT_TIMEOUT`.
 - Output sai schema → thử lại 1 lần → vẫn sai → `BOT_INVALID_OUTPUT`.
+- Job `question`: bot nhận thêm hướng dẫn chế độ hỏi đáp (`prompts/bot_question.md`), không chạy `prefetch` (luật của Finding), trả `BotAnswer` qua `/bot-answers`; hết giờ/bước → `BotAnswer` rỗng với `BOT_TIMEOUT`, sai schema hai lần → `BOT_INVALID_OUTPUT`. Điều phối dùng `prompts/chief_accountant_question.md`.
 - Skill có thể khai báo `prefetch`: runtime gọi trước các tool chắc chắn cần, đỡ một lượt LLM.
 - Mức ReAct tùy bot: `fraud-control` điều tra sâu (đọc thư, tin nhắn, tự quyết tra thêm); các bot còn lại thường 1–3 bước.
 - v1 không có memory (lộ trình, xem agent-lifecycle-and-memory.md).

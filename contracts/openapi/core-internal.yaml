@@ -283,6 +283,7 @@ paths:
                       user:
                         role: owner
                         store_ids: []
+                      today: '2026-11-26'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1500,6 +1501,7 @@ components:
       required:
       - messages
       - user
+      - today
       properties:
         messages:
           type: array
@@ -1507,6 +1509,13 @@ components:
             $ref: '#/components/schemas/QuestionHistoryMessage'
         user:
           $ref: '#/components/schemas/SessionUserContext'
+        today:
+          $ref: ../schemas/local-date.schema.json
+          description: Ngày hiện tại theo đồng hồ của core (giờ VN; đồng hồ sim-world khi demo).
+        invoice_id:
+          type: string
+          pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+          description: '`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.'
     ReportSessionContext:
       title: ReportSessionContext
       type: object

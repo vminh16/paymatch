@@ -15,17 +15,27 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
 from paymatch_contracts.internal import (
+    AnswerSubmission,
+    BotAnswerFactInput,
     BotSessionGrant,
     BriefSubmission,
     FindingForSupervisor,
     InvestigateSessionContext,
     JobProgressEventItem,
     JobSessionResponse,
+    Provenance,
+    QuestionSessionContext,
     Type as ProgressEventType,
 )
 from pydantic import ValidationError
 
 from agent_runtime.bots.runner import BotRunner
+from agent_runtime.domain.answers import (
+    FinalAnswer,
+    build_partial_answer,
+    finalize_answer,
+    supervisor_answer_json_schema,
+)
 from agent_runtime.domain.budgets import BOT_MAX_STEPS, BOT_TIMEOUT_S
 from agent_runtime.domain.models import BotQueryInput, RecordedToolCall
 from agent_runtime.domain.safety import (
@@ -85,6 +95,20 @@ class SupervisorRunResult:
     steps_executed: int
 
 
+@dataclass(frozen=True)
+class QuestionRunResult:
+    """Output of the supervisor run for a `question` job."""
+
+    answer: AnswerSubmission
+    steps_executed: int
+
+
+_FINAL_TURN_NOTICE = (
+    "Đây là lượt cuối của ngân sách: không gọi thêm tool. Trả lời ngay bằng JSON với dữ liệu đã có "
+    "và nói rõ phần nào chưa đủ dữ liệu."
+)
+
+
 class _SupervisorGraphState(TypedDict, total=False):
     raw_brief_text: str
     brief_model: str
@@ -103,6 +127,8 @@ class SupervisorRunner:
         safety_frame: str,
         chief_accountant_prompt: str,
         brief_model_name: str,
+        question_prompt: str = "",
+        bot_question_prompt: str = "",
         bot_max_steps: int = BOT_MAX_STEPS,
         bot_timeout_s: float = BOT_TIMEOUT_S,
         on_progress: ProgressCallback | None = None,
@@ -111,6 +137,8 @@ class SupervisorRunner:
         self._llm = llm
         self._safety_frame = safety_frame
         self._chief_prompt = chief_accountant_prompt
+        self._question_prompt = question_prompt
+        self._bot_question_prompt = bot_question_prompt
         self._brief_model_name = brief_model_name
         self._bot_max_steps = bot_max_steps
         self._bot_timeout_s = bot_timeout_s
@@ -319,3 +347,163 @@ class SupervisorRunner:
             description=description,
             args_schema=BotQueryInput,
         )
+
+    async def run_question(
+        self,
+        *,
+        job_id: str,
+        session: JobSessionResponse,
+        token_store: TokenStore,
+    ) -> QuestionRunResult:
+        """Answer the last user turn of a `question` session with cited, read-only data.
+
+        Same prebuilt ReAct agent as investigations: trusted statistics tools plus `ask_<bot_id>`
+        for the session's bots only (a bot channel's session holds just that bot). Bots return
+        core-verified facts, never text. Out of steps or time -> partial answer that says so.
+        """
+        if not isinstance(session.context, QuestionSessionContext):
+            raise TypeError(f"Expected QuestionSessionContext, got {type(session.context).__name__}")
+        ctx = session.context
+        supervisor_tool_calls: list[RecordedToolCall] = []
+        facts: list[BotAnswerFactInput] = []
+        bot_runner = BotRunner(
+            api=self._api,
+            llm=self._llm,
+            token_store=token_store,
+            safety_frame=self._safety_frame,
+            job_id=job_id,
+            max_steps=self._bot_max_steps,
+            timeout_s=self._bot_timeout_s,
+            on_progress=self._on_progress,
+        )
+        tools: list[StructuredTool] = [
+            self._make_ask_bot_question_tool(
+                bot_grant=bot_grant, bot_runner=bot_runner, facts=facts, default_invoice_id=ctx.invoice_id
+            )
+            for bot_grant in session.bots
+        ]
+        tools += build_internal_tools(
+            api=self._api,
+            token_store=token_store,
+            holder="supervisor",
+            tool_definitions=filter_supervisor_tools(session.supervisor.tools),
+            recorded_calls=supervisor_tool_calls,
+            supervisor_boundary=True,
+        )
+
+        max_turns = session.budget.max_steps
+        step_counter = {"count": 0}
+
+        async def _pre_model_hook(state: dict[str, Any]) -> dict[str, Any]:
+            if step_counter["count"] >= max_turns:
+                raise _SupervisorStepLimitError(f"Supervisor reached max_steps={max_turns}")
+            step_counter["count"] += 1
+            await self._emit(
+                JobProgressEventItem(
+                    type=ProgressEventType.supervisor_step, step=step_counter["count"], at=_now_utc()
+                )
+            )
+            if step_counter["count"] == max_turns:
+                return {"llm_input_messages": [*state["messages"], HumanMessage(content=_FINAL_TURN_NOTICE)]}
+            return {}
+
+        react_agent = create_react_agent(
+            model=PortChatModel(self._llm, output_schema=supervisor_answer_json_schema()),
+            tools=tools,
+            prompt=SystemMessage(content=self._question_prompt),
+            pre_model_hook=_pre_model_hook,
+            name="chief-accountant",
+        )
+        user_payload = {
+            "task_type": "question",
+            "today": ctx.today.isoformat(),
+            "invoice_id": ctx.invoice_id,
+            "user": ctx.user.model_dump(mode="json"),
+            "active_bots": [b.bot_id for b in session.bots],
+            "messages": [m.model_dump(mode="json") for m in ctx.messages],
+        }
+        user_prompt = "Ngữ cảnh hỏi đáp có cấu trúc:\n" + json.dumps(user_payload, ensure_ascii=False, sort_keys=True)
+        raw_text = ""
+        try:
+            result_state = await asyncio.wait_for(
+                react_agent.ainvoke(
+                    {"messages": [HumanMessage(content=user_prompt)]},
+                    config={"recursion_limit": max(10, 4 * max_turns + 4)},
+                ),
+                timeout=float(session.budget.seconds),
+            )
+            last = result_state.get("messages", [])[-1:]
+            # A final turn that still asks for tools is not an answer.
+            if last and isinstance(last[0], AIMessage) and not last[0].tool_calls:
+                raw_text = _extract_last_ai_text(last)
+        except LeaseLostError:
+            raise
+        except (TimeoutError, GraphRecursionError, _SupervisorStepLimitError):
+            raw_text = ""
+
+        sources = _citation_sources(supervisor_tool_calls, facts)
+        final: FinalAnswer = (
+            finalize_answer(raw_text, sources) if raw_text.strip() else build_partial_answer(sources, facts)
+        )
+        if final.stream_text:
+            await self._emit(
+                JobProgressEventItem(type=ProgressEventType.answer_delta, text_delta=final.stream_text, at=_now_utc())
+            )
+        return QuestionRunResult(answer=final.submission, steps_executed=step_counter["count"])
+
+    def _make_ask_bot_question_tool(
+        self,
+        *,
+        bot_grant: BotSessionGrant,
+        bot_runner: BotRunner,
+        facts: list[BotAnswerFactInput],
+        default_invoice_id: str | None,
+    ) -> StructuredTool:
+        bound_grant = bot_grant
+
+        async def _ask_bot(
+            invoice_id: str | None = None,
+            focus: list[str] | None = None,
+            question_code: str | None = None,
+        ) -> str:
+            query = BotQueryInput(
+                invoice_id=invoice_id or default_invoice_id, focus=focus, question_code=question_code
+            )
+            answer = await bot_runner.run_question(bound_grant, query, question_prompt=self._bot_question_prompt)
+            verified = [
+                BotAnswerFactInput(key=f.key.value, value=f.value, tool_call_id=f.tool_call_id)
+                for f in answer.facts
+                if f.verified
+            ]
+            facts.extend(verified)
+            # Dual LLM: only structured, core-verified facts and reason codes reach the supervisor.
+            return json.dumps(
+                {
+                    "bot_id": answer.bot_id,
+                    "facts": [f.model_dump(mode="json") for f in verified],
+                    "reason_codes": [c.value for c in answer.reason_codes],
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+
+        return StructuredTool.from_function(
+            coroutine=_ask_bot,
+            name=ask_tool_name(bot_grant.bot_id),
+            description=bot_grant.description or bot_grant.manifest.description,
+            args_schema=BotQueryInput,
+        )
+
+
+def _citation_sources(
+    supervisor_tool_calls: list[RecordedToolCall], facts: list[BotAnswerFactInput]
+) -> dict[str, Any]:
+    """What the supervisor actually received: projected trusted tool outputs and verified bot facts."""
+    sources: dict[str, Any] = {
+        call.tool_call_id: call.data
+        for call in supervisor_tool_calls
+        if call.tool_call_id and call.error_code is None and call.provenance == Provenance.trusted
+    }
+    for fact in facts:
+        sources.setdefault(fact.tool_call_id, []).append(fact.value)
+    return sources

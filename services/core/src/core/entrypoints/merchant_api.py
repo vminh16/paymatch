@@ -3262,8 +3262,9 @@ def create_merchant_app(
                 "messages": _question_history(messages, body.text),
                 "user": {"role": principal.role, "store_ids": list(principal.store_ids)},
             }
-            if context.get("bot_id"):
-                subject["bot_id"] = context["bot_id"]
+            for key in ("bot_id", "invoice_id"):
+                if context.get(key):
+                    subject[key] = context[key]
             conn.execute(
                 """
                 INSERT INTO core.jobs (job_id, tenant_id, task_type, subject, status, attempt, created_at, updated_at)

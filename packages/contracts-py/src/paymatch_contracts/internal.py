@@ -197,6 +197,14 @@ class QuestionHistoryUserMessage(BaseModel):
     text_trusted: str
 
 
+type LocalDate = Annotated[
+    date_aliased,
+    Field(
+        description='Ngày theo giờ Việt Nam, định dạng YYYY-MM-DD.', title='LocalDate'
+    ),
+]
+
+
 class Kind(StrEnum):
     daily_summary = 'daily_summary'
     spending_by_vendor = 'spending_by_vendor'
@@ -204,12 +212,16 @@ class Kind(StrEnum):
     price_changes = 'price_changes'
 
 
-type LocalDate = Annotated[
-    date_aliased,
-    Field(
-        description='Ngày theo giờ Việt Nam, định dạng YYYY-MM-DD.', title='LocalDate'
-    ),
-]
+class ReportSessionContext(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    report_id: Annotated[str, Field(pattern='^rpt_[0-9A-HJKMNP-TV-Z]{26}$')]
+    kind: Kind
+    from_: Annotated[LocalDate, Field(alias='from')]
+    to: LocalDate
+    user: SessionUserContext
 
 
 class JobHeartbeatRequest(BaseModel):
@@ -1859,18 +1871,19 @@ class QuestionSessionContext(BaseModel):
     )
     messages: list[QuestionHistoryMessage]
     user: SessionUserContext
-
-
-class ReportSessionContext(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    report_id: Annotated[str, Field(pattern='^rpt_[0-9A-HJKMNP-TV-Z]{26}$')]
-    kind: Kind
-    from_: Annotated[LocalDate, Field(alias='from')]
-    to: LocalDate
-    user: SessionUserContext
+    today: Annotated[
+        LocalDate,
+        Field(
+            description='Ngày hiện tại theo đồng hồ của core (giờ VN; đồng hồ sim-world khi demo).'
+        ),
+    ]
+    invoice_id: Annotated[
+        str | None,
+        Field(
+            description='`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.',
+            pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
+        ),
+    ] = None
 
 
 class JobProgressEventItem(BaseModel):
