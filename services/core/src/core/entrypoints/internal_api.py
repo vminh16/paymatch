@@ -15,7 +15,13 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, Request, Response
 from psycopg.types.json import Jsonb
 
-from core.merchant.application.serializers import fmt_ts
+from core.merchant.application.serializers import fmt_ts, public_job_subject
+from core.merchant.domain.conversation_answer import (
+    proposed_action_label,
+    proposed_action_shape_ok,
+    proposed_action_target_kind,
+    verify_answer,
+)
 from core.persistence.db import Database
 from core.persistence.default_bots import SUPERVISOR_TRUSTED_TOOLS, UNTRUSTED_TEXT_TOOLS
 from core.persistence.job_lease import (
@@ -299,11 +305,15 @@ def _build_session_payload(
     required_bot_ids: list[str] = []
     skipped: list[dict[str, str]] = []
 
+    # A conversation opened with context.bot_id is a private channel: only that bot is callable.
+    channel_bot_id = subject.get("bot_id") if task_type == "question" else None
     for brow in bot_rows:
         manifest = dict(brow["manifest"])
         bot_id = brow["bot_id"]
         bot_task_types = manifest.get("task_types") or ["investigate_invoice"]
         if task_type not in bot_task_types:
+            continue
+        if channel_bot_id is not None and bot_id != channel_bot_id:
             continue
 
         if task_type == "investigate_invoice" and invoice_type is not None:
@@ -851,6 +861,185 @@ def _complete_investigation_job(
     }
 
 
+QUESTION_FAILED_TEXT = "Chưa trả lời được."
+
+
+def _complete_question_job(
+    conn: psycopg.Connection,
+    *,
+    job: dict[str, Any],
+    answer: dict[str, Any],
+    now: datetime,
+    trace_id: str | None,
+) -> dict[str, Any]:
+    """Store the verified answer, complete the job and announce it, all in the caller's transaction."""
+    tid = job["tenant_id"]
+    rows = conn.execute(
+        "SELECT tool_call_id, output FROM core.tool_calls WHERE tenant_id = %s AND job_id = %s AND attempt = %s",
+        (tid, job["job_id"], job["attempt"]),
+    ).fetchall()
+    verified = verify_answer(answer, {r["tool_call_id"]: r["output"] for r in rows})
+    actions = _visible_proposed_actions(conn, tenant_id=tid, user=job["subject"]["user"], actions=answer["proposed_actions"])
+    stored = _finish_question_message(
+        conn,
+        job=job,
+        status="completed",
+        text=verified.text,
+        citations=verified.citations,
+        unverified_values=verified.unverified_values,
+        tables=verified.tables,
+        proposed_actions=actions,
+        now=now,
+    )
+    if not stored:
+        raise ProblemError(409, "INVALID_STATE", "Reply is not pending", "Tin trả lời của job này không còn ở trạng thái pending.")
+    conn.execute(
+        "UPDATE core.jobs SET status = 'completed', completed_at = %s, updated_at = %s WHERE tenant_id = %s AND job_id = %s",
+        (now, now, tid, job["job_id"]),
+    )
+    _announce_question_finished(conn, job=job, status="completed", now=now, trace_id=trace_id)
+    return {
+        "status": "completed",
+        "message_id": job["subject"]["message_id"],
+        "unverified_values": verified.unverified_values,
+    }
+
+
+def _fail_question_job(
+    conn: psycopg.Connection,
+    *,
+    job: dict[str, Any],
+    error: dict[str, Any],
+    now: datetime,
+    trace_id: str | None,
+) -> None:
+    """Out of attempts: the reply becomes a failed message instead of staying pending."""
+    conn.execute(
+        """
+        UPDATE core.jobs
+        SET status = 'failed', last_error = %s, completed_at = %s, updated_at = %s
+        WHERE tenant_id = %s AND job_id = %s
+        """,
+        (Jsonb(error), now, now, job["tenant_id"], job["job_id"]),
+    )
+    _finish_question_message(
+        conn, job=job, status="failed", text=QUESTION_FAILED_TEXT,
+        citations=[], unverified_values=[], tables=[], proposed_actions=[], now=now,
+    )
+    _announce_question_finished(conn, job=job, status="failed", now=now, trace_id=trace_id)
+
+
+def _finish_question_message(
+    conn: psycopg.Connection,
+    *,
+    job: dict[str, Any],
+    status: str,
+    text: str,
+    citations: list[dict[str, Any]],
+    unverified_values: list[str],
+    tables: list[dict[str, Any]],
+    proposed_actions: list[dict[str, Any]],
+    now: datetime,
+) -> bool:
+    tid = job["tenant_id"]
+    row = conn.execute(
+        """
+        UPDATE core.conversation_messages
+        SET text = %s, status = %s, citations = %s, unverified_values = %s, tables = %s, proposed_actions = %s
+        WHERE tenant_id = %s AND message_id = %s AND job_id = %s AND role = 'assistant' AND status = 'pending'
+        RETURNING conversation_id
+        """,
+        (
+            text, status, Jsonb(citations), Jsonb(unverified_values), Jsonb(tables), Jsonb(proposed_actions),
+            tid, job["subject"]["message_id"], job["job_id"],
+        ),
+    ).fetchone()
+    if row is None:
+        return False
+    conn.execute(
+        "UPDATE core.conversations SET updated_at = %s WHERE tenant_id = %s AND conversation_id = %s",
+        (now, tid, row["conversation_id"]),
+    )
+    return True
+
+
+def _announce_question_finished(
+    conn: psycopg.Connection,
+    *,
+    job: dict[str, Any],
+    status: str,
+    now: datetime,
+    trace_id: str | None,
+) -> None:
+    """job.completed closes the job SSE either way (the client then reads the stored message); message.completed per events.md."""
+    tid, job_id, subject = job["tenant_id"], job["job_id"], job["subject"]
+    evt_id = new_id("evt")
+    if status == "completed":
+        conn.execute(
+            """
+            INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+            VALUES (%s, 'job.completed', 1, %s, %s, %s, %s)
+            """,
+            (evt_id, now, tid, trace_id, Jsonb({"job_id": job_id, "task_type": "question"})),
+        )
+    conn.execute(
+        """
+        INSERT INTO core.sse_events (event_id, stream_type, stream_key, tenant_id, event_type, data, created_at)
+        VALUES (%s, 'job', %s, %s, 'job.completed', %s, %s)
+        """,
+        (evt_id, job_id, tid, Jsonb({"job_id": job_id, "task_type": "question", "at": fmt_ts(now)}), now),
+    )
+    conn.execute(
+        """
+        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+        VALUES (%s, 'message.completed', 1, %s, %s, %s, %s)
+        """,
+        (
+            new_id("evt"), now, tid, trace_id,
+            Jsonb({
+                "conversation_id": subject["conversation_id"],
+                "message_id": subject["message_id"],
+                "job_id": job_id,
+                "status": status,
+            }),
+        ),
+    )
+
+
+def _visible_proposed_actions(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: str,
+    user: dict[str, Any],
+    actions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep only actions whose every target is in the tenant and, for a store manager, in their stores."""
+    role, store_ids = user["role"], set(user.get("store_ids") or [])
+    kept = []
+    for action in actions:
+        kind, targets = action["kind"], list(dict.fromkeys(action["target_ids"]))
+        if not proposed_action_shape_ok(kind, targets, role):
+            continue
+        target_kind = proposed_action_target_kind(kind)
+        if target_kind == "inv":
+            rows = conn.execute(
+                "SELECT invoice_id, store_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = ANY(%s)",
+                (tenant_id, targets),
+            ).fetchall()
+            visible = {r["invoice_id"] for r in rows if role != "store_manager" or r["store_id"] in store_ids}
+        elif target_kind == "ven":
+            rows = conn.execute(
+                "SELECT vendor_id FROM core.vendors WHERE tenant_id = %s AND vendor_id = ANY(%s)",
+                (tenant_id, targets),
+            ).fetchall()
+            visible = {r["vendor_id"] for r in rows}
+        else:
+            visible = set()
+        if set(targets) <= visible:
+            kept.append({"kind": kind, "target_ids": targets, "label": proposed_action_label(kind)})
+    return kept
+
+
 def create_internal_app(
     settings: CoreSettings | None = None,
     *,
@@ -1033,7 +1222,7 @@ def create_internal_app(
             "tenant_id": updated["tenant_id"],
             "attempt": updated["attempt"],
             "lease_expires_at": fmt_ts(updated["lease_expires_at"]),
-            "subject": updated["subject"],
+            "subject": public_job_subject(updated["task_type"], updated["subject"]),
         }
 
     @app.post("/internal/jobs/{job_id}/session")
@@ -1595,6 +1784,14 @@ def create_internal_app(
                     raise ProblemError(
                         400, "VALIDATION_FAILED", "Expected answer result", "question/report cần result.answer."
                     )
+                if job["task_type"] == "question":
+                    return _complete_question_job(
+                        conn,
+                        job=job,
+                        answer=body.result.answer.model_dump(mode="json"),
+                        now=now,
+                        trace_id=trace_id,
+                    )
                 ans = body.result.answer
                 tcs = conn.execute(
                     "SELECT tool_call_id, output FROM core.tool_calls WHERE tenant_id = %s AND job_id = %s AND attempt = %s",
@@ -1683,6 +1880,8 @@ def create_internal_app(
                     _complete_investigation_job(
                         conn, job=job, brief_submission=None, now=now, trace_id=trace_id
                     )
+                elif job["task_type"] == "question":
+                    _fail_question_job(conn, job=job, error=err_payload, now=now, trace_id=trace_id)
                 else:
                     conn.execute(
                         """

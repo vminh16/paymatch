@@ -407,6 +407,119 @@ def _serialize_vendor_verification(row: dict[str, Any]) -> dict[str, Any]:
     } | {"decided_at": fmt_ts(row["decided_at"])}
 
 
+def _serialize_conversation(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "conversation_id": row["conversation_id"], "user_id": row["user_id"], "title": row["title"],
+        "context": row["context"], "status": row["status"],
+        "created_at": fmt_ts(row["created_at"]), "updated_at": fmt_ts(row["updated_at"]),
+    }
+
+
+def _serialize_message(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: row[key]
+        for key in (
+            "message_id", "conversation_id", "role", "text", "status", "citations",
+            "unverified_values", "tables", "proposed_actions", "job_id",
+        )
+    } | {"created_at": fmt_ts(row["created_at"])}
+
+
+def _own_conversation(
+    conn: psycopg.Connection, principal: SessionPrincipal, conversation_id: str, *, lock: bool = False,
+) -> dict[str, Any]:
+    # Another user's conversation is reported as missing, like another tenant's resource.
+    row = conn.execute(
+        f"""
+        SELECT * FROM core.conversations
+        WHERE tenant_id = %s AND conversation_id = %s AND user_id = %s
+        {"FOR UPDATE" if lock else ""}
+        """,
+        (principal.tenant_id, conversation_id, principal.user_id),
+    ).fetchone()
+    if row is None:
+        raise ProblemError(404, "NOT_FOUND", "Conversation not found", "Không tìm thấy hội thoại.")
+    return row
+
+
+def _conversation_messages(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> list[dict[str, Any]]:
+    return conn.execute(
+        """
+        SELECT * FROM core.conversation_messages
+        WHERE tenant_id = %s AND conversation_id = %s
+        ORDER BY seq
+        """,
+        (tenant_id, conversation_id),
+    ).fetchall()
+
+
+def _question_history(messages: list[dict[str, Any]], question: str) -> list[dict[str, Any]]:
+    """Session history as internal-api reads it: user text is trusted, assistant turns carry only ids and citations."""
+    history: list[dict[str, Any]] = []
+    for message in messages:
+        if message["role"] == "user":
+            history.append({"role": "user", "text_trusted": message["text"]})
+        else:
+            history.append({"role": "assistant", "message_id": message["message_id"], "citations": message["citations"]})
+    return history + [{"role": "user", "text_trusted": question}]
+
+
+def _validate_conversation_context(
+    conn: psycopg.Connection, principal: SessionPrincipal, context: Any,
+) -> dict[str, str] | None:
+    values = context.model_dump(exclude_none=True) if context is not None else {}
+    if bot_id := values.get("bot_id"):
+        bot = conn.execute(
+            """
+            SELECT v.manifest FROM control.bot_definitions d
+            JOIN control.bot_versions v
+              ON v.bot_id = d.bot_id AND v.tenant_id = d.tenant_id AND v.version = d.active_version
+            WHERE (d.tenant_id = '' OR d.tenant_id = %s) AND d.bot_id = %s
+              AND d.enabled AND NOT d.archived AND v.status = 'active'
+            """,
+            (principal.tenant_id, bot_id),
+        ).fetchone()
+        task_types = (bot["manifest"].get("task_types") or ["investigate_invoice"]) if bot else []
+        if bot_id == "chief-accountant" or "question" not in task_types:
+            raise ProblemError(
+                400, "VALIDATION_FAILED", "Bot not available", "Bot không tồn tại hoặc không hoạt động.",
+                errors=[{"field": "context.bot_id", "code": "invalid"}],
+            )
+    if invoice_id := values.get("invoice_id"):
+        invoice = conn.execute(
+            "SELECT store_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+            (principal.tenant_id, invoice_id),
+        ).fetchone()
+        hidden = invoice is None or (
+            principal.role == "store_manager" and invoice["store_id"] not in principal.store_ids
+        )
+        if hidden:
+            raise ProblemError(
+                400, "VALIDATION_FAILED", "Invoice not available", "Không tìm thấy hóa đơn.",
+                errors=[{"field": "context.invoice_id", "code": "invalid"}],
+            )
+    return values or None
+
+
+def _require_job_reader(conn: psycopg.Connection, principal: SessionPrincipal, job: dict[str, Any] | None) -> None:
+    """Question jobs (they stream answer text) are readable only by the asker; other jobs by O and A."""
+    if job is not None and job["task_type"] == "question":
+        asker = conn.execute(
+            "SELECT 1 FROM core.conversations WHERE tenant_id = %s AND conversation_id = %s AND user_id = %s",
+            (principal.tenant_id, job["subject"]["conversation_id"], principal.user_id),
+        ).fetchone()
+        if asker is not None:
+            return
+        job = None
+    if job is None:
+        raise ProblemError(404, "NOT_FOUND", "Job not found", "Không tìm thấy job.")
+    if principal.role not in {"owner", "accountant"}:
+        raise ProblemError(
+            403, "ROLE_NOT_ALLOWED", "Role not allowed",
+            f"Vai trò '{principal.role}' không có quyền thực hiện thao tác này.",
+        )
+
+
 def create_merchant_app(
     settings: CoreSettings | None = None,
     *,
@@ -3052,20 +3165,170 @@ def create_merchant_app(
             assert adj is not None
         return adj
 
+    # ---- Conversations (merchant-api.md §3a) ----
+
+    @app.post("/m/conversations", status_code=201)
+    def create_conversation(
+        body: merchant_models.CreateConversationRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> JSONResponse:
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if existing := _check_idempotency(conn, **idem):
+                if existing[1].get("user_id") != principal.user_id:
+                    raise ProblemError(
+                        409, "IDEMPOTENCY_KEY_REUSED", "Idempotency key reused with different payload",
+                        "Idempotency-Key đã được dùng cho một yêu cầu khác trong 24 giờ qua.",
+                    )
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            context = _validate_conversation_context(conn, principal, body.context)
+            row = conn.execute(
+                """
+                INSERT INTO core.conversations (
+                    conversation_id, tenant_id, user_id, title, context, status, created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, 'open', %s, %s)
+                RETURNING *
+                """,
+                (
+                    new_id("cnv"), principal.tenant_id, principal.user_id, body.title,
+                    Jsonb(context) if context else None, now, now,
+                ),
+            ).fetchone()
+            result = _serialize_conversation(row)
+            _store_idempotency(conn, **idem, status_code=201, response_body=result, now=now)
+        return JSONResponse(status_code=201, content=result)
+
+    @app.get("/m/conversations")
+    def list_conversations(
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        offset = int(cursor) if cursor and cursor.isdigit() else 0
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM core.conversations WHERE tenant_id = %s AND user_id = %s
+                ORDER BY updated_at DESC, conversation_id DESC LIMIT %s OFFSET %s
+                """,
+                (principal.tenant_id, principal.user_id, limit + 1, offset),
+            ).fetchall()
+        return {
+            "items": [_serialize_conversation(row) for row in rows[:limit]],
+            "next_cursor": str(offset + limit) if len(rows) > limit else None,
+        }
+
+    @app.get("/m/conversations/{conversation_id}")
+    def get_conversation(
+        conversation_id: str,
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            conversation = _own_conversation(conn, principal, conversation_id)
+            messages = _conversation_messages(conn, principal.tenant_id, conversation_id)
+        return _serialize_conversation(conversation) | {"messages": [_serialize_message(m) for m in messages]}
+
+    @app.post("/m/conversations/{conversation_id}/messages", status_code=202)
+    def post_conversation_message(
+        conversation_id: str,
+        body: merchant_models.PostConversationMessageRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> JSONResponse:
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            conversation = _own_conversation(conn, principal, conversation_id, lock=True)
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            messages = _conversation_messages(conn, principal.tenant_id, conversation_id)
+            # One question at a time: the next turn's history must include the previous answer.
+            if conversation["status"] != "open" or any(m["status"] == "pending" for m in messages):
+                raise ProblemError(
+                    409, "INVALID_STATE", "Conversation cannot take a message",
+                    "Hội thoại đã lưu trữ hoặc còn câu trả lời đang chờ.",
+                    current_status=conversation["status"],
+                )
+            message_id, reply_id, job_id = new_id("cmg"), new_id("cmg"), new_id("job")
+            context = conversation["context"] or {}
+            subject: dict[str, Any] = {
+                "conversation_id": conversation_id,
+                "message_id": reply_id,
+                "messages": _question_history(messages, body.text),
+                "user": {"role": principal.role, "store_ids": list(principal.store_ids)},
+            }
+            if context.get("bot_id"):
+                subject["bot_id"] = context["bot_id"]
+            conn.execute(
+                """
+                INSERT INTO core.jobs (job_id, tenant_id, task_type, subject, status, attempt, created_at, updated_at)
+                VALUES (%s, %s, 'question', %s, 'queued', 0, %s, %s)
+                """,
+                (job_id, principal.tenant_id, Jsonb(subject), now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO core.conversation_messages
+                    (message_id, tenant_id, conversation_id, role, text, status, job_id, created_at)
+                VALUES (%s, %s, %s, 'user', %s, NULL, %s, %s), (%s, %s, %s, 'assistant', '', 'pending', %s, %s)
+                """,
+                (
+                    message_id, principal.tenant_id, conversation_id, body.text, job_id, now,
+                    reply_id, principal.tenant_id, conversation_id, job_id, now,
+                ),
+            )
+            conn.execute(
+                "UPDATE core.conversations SET updated_at = %s WHERE tenant_id = %s AND conversation_id = %s",
+                (now, principal.tenant_id, conversation_id),
+            )
+            result = {"message_id": message_id, "reply_message_id": reply_id, "job_id": job_id}
+            _store_idempotency(conn, **idem, status_code=202, response_body=result, now=now)
+        return JSONResponse(status_code=202, content=result)
+
+    @app.post("/m/conversations/{conversation_id}:archive")
+    def archive_conversation(
+        conversation_id: str,
+        body: merchant_models.ArchiveConversationRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> JSONResponse:
+        now = clk.now()
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            _own_conversation(conn, principal, conversation_id, lock=True)
+            if existing := _check_idempotency(conn, **idem):
+                return JSONResponse(status_code=existing[0], content=existing[1])
+            row = conn.execute(
+                """
+                UPDATE core.conversations SET status = 'archived', updated_at = %s
+                WHERE tenant_id = %s AND conversation_id = %s
+                RETURNING *
+                """,
+                (now, principal.tenant_id, conversation_id),
+            ).fetchone()
+            result = _serialize_conversation(row)
+            _store_idempotency(conn, **idem, status_code=200, response_body=result, now=now)
+        return JSONResponse(status_code=200, content=result)
+
     # ---- Jobs & SSE ----
 
     @app.get("/m/jobs/{job_id}")
     def get_job(
         job_id: str,
-        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+        principal: SessionPrincipal = Depends(require_principal),
     ) -> dict[str, Any]:
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             row = conn.execute(
                 "SELECT * FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
                 (principal.tenant_id, job_id),
             ).fetchone()
-            if row is None:
-                raise ProblemError(404, "NOT_FOUND", "Job not found", "Không tìm thấy job.")
+            _require_job_reader(conn, principal, row)
         return serialize_job(row)
 
     def _format_sse(event_type: str, event_id: str, data: dict[str, Any]) -> str:
@@ -3091,7 +3354,7 @@ def create_merchant_app(
         job_id: str,
         request: Request,
         last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+        principal: SessionPrincipal = Depends(require_principal),
     ) -> StreamingResponse:
         # I2 & N5: Run clk.now() (which may call sim-world HTTP in DEMO_MODE) AND initial DB checks
         # inside asyncio.to_thread so no synchronous HTTP or DB I/O blocks the async event loop.
@@ -3099,11 +3362,10 @@ def create_merchant_app(
             min_time = clk.now() - timedelta(seconds=cfg.sse_replay_window_seconds)
             with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
                 job = conn.execute(
-                    "SELECT job_id, status FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
+                    "SELECT job_id, status, task_type, subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
                     (principal.tenant_id, job_id),
                 ).fetchone()
-                if job is None:
-                    raise ProblemError(404, "NOT_FOUND", "Job not found", "Không tìm thấy job.")
+                _require_job_reader(conn, principal, job)
                 if last_event_id:
                     anchor = conn.execute(
                         """

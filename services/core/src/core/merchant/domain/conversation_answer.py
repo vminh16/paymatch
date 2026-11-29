@@ -1,0 +1,217 @@
+"""Verify an assistant answer before it is shown: numbers must trace to cited tool_call output.
+
+merchant-api.md §3a: "Con số nào không trỏ được tới tool_call bị core gỡ và đánh dấu unverified".
+A digit-bearing token in the text is kept only when it equals a citation value that was itself found
+in the trusted part of the cited tool_call output; table cells are checked against the table's tool_call.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+UNVERIFIED_PLACEHOLDER = "[?]"
+
+_WORD = re.compile(r"[\w.,%:/-]+")
+_NUMBER_WITH_UNIT = re.compile(r"(-?\d+(?:[.,]\d+)*)(?:đ|%|vnd|vnđ)?", re.IGNORECASE)
+_PLAIN_DECIMAL = re.compile(r"-?\d+(?:\.\d+)?")
+_DOT_GROUPED = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?")
+_COMMA_GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?")
+_COMMA_DECIMAL = re.compile(r"\d+,\d+")
+
+# kind -> (target id prefix or None, exact target count or None for 1+, roles that can use the button)
+_ACTION_RULES: dict[str, tuple[str | None, int | None, frozenset[str]]] = {
+    "open_invoice": ("inv", 1, frozenset({"owner", "accountant", "store_manager"})),
+    "reinvestigate_invoice": ("inv", 1, frozenset({"owner", "accountant"})),
+    "preview_bulk_approval": ("inv", None, frozenset({"owner"})),
+    "open_approval_queue": (None, 0, frozenset({"owner", "accountant"})),
+    "open_vendor": ("ven", 1, frozenset({"owner", "accountant"})),
+    "open_account_change": ("ven", 1, frozenset({"owner", "accountant"})),
+}
+_ACTION_LABELS: dict[str, str] = {
+    "open_invoice": "Mở hóa đơn",
+    "reinvestigate_invoice": "Điều tra lại hóa đơn",
+    "preview_bulk_approval": "Xem trước duyệt hàng loạt",
+    "open_approval_queue": "Mở hàng chờ duyệt",
+    "open_vendor": "Mở nhà cung cấp",
+    "open_account_change": "Mở yêu cầu đổi tài khoản",
+}
+_ID_PATTERN = r"_[0-9A-HJKMNP-TV-Z]{26}"
+
+
+@dataclass(frozen=True)
+class VerifiedAnswer:
+    text: str
+    citations: list[dict[str, Any]]
+    unverified_values: list[str]
+    tables: list[dict[str, Any]]
+
+
+def parse_number(token: str) -> Decimal | None:
+    """Read a number written as 125.400.000 / 125,400,000 / 12,5 / 12.5; None when not a plain number."""
+    negative = token.startswith("-")
+    body = token[1:] if negative else token
+    if _DOT_GROUPED.fullmatch(body):
+        canonical = body.replace(".", "").replace(",", ".")
+    elif _COMMA_GROUPED.fullmatch(body):
+        canonical = body.replace(",", "")
+    elif _COMMA_DECIMAL.fullmatch(body):
+        canonical = body.replace(",", ".")
+    elif _PLAIN_DECIMAL.fullmatch(body):
+        canonical = body
+    else:
+        return None
+    return -Decimal(canonical) if negative else Decimal(canonical)
+
+
+def value_in_output(output: Any, value: str) -> bool:
+    """True when value appears in the trusted part of a tool output (numbers compared by value)."""
+    core = _core(value.strip())
+    number = parse_number(core)
+    for leaf in _trusted_leaves(output):
+        if number is not None:
+            if _leaf_number(leaf) == number:
+                return True
+        elif leaf == core:
+            return True
+    return False
+
+
+def verify_answer(answer: dict[str, Any], tool_outputs: dict[str, Any]) -> VerifiedAnswer:
+    """tool_outputs: tool_call_id -> output for tool_calls of this job and attempt only."""
+    unverified: list[str] = []
+    citations: list[dict[str, Any]] = []
+    verified_values: list[str] = []
+    for citation in answer.get("citations") or []:
+        output = tool_outputs.get(citation["tool_call_id"])
+        kept = []
+        for value in citation["values"]:
+            if citation["tool_call_id"] in tool_outputs and value_in_output(output, value):
+                kept.append(value)
+            else:
+                _add_unverified(unverified, value)
+        if kept:
+            citations.append({"tool_call_id": citation["tool_call_id"], "values": kept})
+            verified_values.extend(kept)
+
+    text = _scrub(
+        answer.get("text") or "",
+        lambda token: any(_same_value(token, value) for value in verified_values),
+        unverified,
+    )
+    tables = [
+        _verify_table(table, tool_outputs[table["tool_call_id"]], unverified)
+        for table in answer.get("tables") or []
+        if table["tool_call_id"] in tool_outputs
+    ]
+    return VerifiedAnswer(text=text, citations=citations, unverified_values=unverified, tables=tables)
+
+
+def proposed_action_shape_ok(kind: str, target_ids: list[str], role: str) -> bool:
+    """Kind is known, targets have the right id type and count, and the asker's role can use the button."""
+    rule = _ACTION_RULES.get(kind)
+    if rule is None:
+        return False
+    prefix, count, roles = rule
+    if role not in roles:
+        return False
+    if count is not None and len(target_ids) != count:
+        return False
+    if count is None and not target_ids:
+        return False
+    return prefix is None or all(re.fullmatch(prefix + _ID_PATTERN, t) for t in target_ids)
+
+
+def proposed_action_target_kind(kind: str) -> str | None:
+    """'inv', 'ven' or None: which table the code must check the targets against."""
+    return _ACTION_RULES[kind][0]
+
+
+def proposed_action_label(kind: str) -> str:
+    return _ACTION_LABELS[kind]
+
+
+def _verify_table(table: dict[str, Any], output: Any, unverified: list[str]) -> dict[str, Any]:
+    def in_output(token: str) -> bool:
+        return value_in_output(output, token)
+
+    title = table.get("title")
+    return {
+        "title": None if title is None else _scrub(title, in_output, unverified),
+        "columns": [_scrub(column, in_output, unverified) for column in table["columns"]],
+        "rows": [[_verify_cell(cell, output, unverified) for cell in row] for row in table["rows"]],
+        "tool_call_id": table["tool_call_id"],
+    }
+
+
+def _verify_cell(cell: Any, output: Any, unverified: list[str]) -> Any:
+    if isinstance(cell, str):
+        return _scrub(cell, lambda token: value_in_output(output, token), unverified)
+    if isinstance(cell, float) and cell.is_integer():
+        cell = int(cell)
+    number = Decimal(str(cell))
+    if any(_leaf_number(leaf) == number for leaf in _trusted_leaves(output)):
+        return cell
+    _add_unverified(unverified, str(cell))
+    return UNVERIFIED_PLACEHOLDER
+
+
+def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        word = match.group(0)
+        lead = len(word) - len(word.lstrip(".,:/"))
+        trail = len(word) - len(word.rstrip(".,:/-"))
+        inner = word[lead : len(word) - trail]
+        if not any(ch.isdigit() for ch in inner):
+            return word
+        core = _core(inner)
+        if is_verified(core):
+            return word
+        _add_unverified(unverified, core)
+        return word[:lead] + UNVERIFIED_PLACEHOLDER + word[len(word) - trail :]
+
+    return _WORD.sub(replace, text)
+
+
+def _core(token: str) -> str:
+    match = _NUMBER_WITH_UNIT.fullmatch(token)
+    return match.group(1) if match else token
+
+
+def _same_value(left: str, right: str) -> bool:
+    left_number, right_number = parse_number(_core(left)), parse_number(_core(right))
+    if left_number is not None and right_number is not None:
+        return left_number == right_number
+    return _core(left) == _core(right)
+
+
+def _add_unverified(unverified: list[str], value: str) -> None:
+    if not any(_same_value(value, existing) for existing in unverified):
+        unverified.append(value)
+
+
+def _leaf_number(leaf: Any) -> Decimal | None:
+    if isinstance(leaf, bool):
+        return None
+    if isinstance(leaf, (int, float)):
+        return Decimal(str(leaf))
+    if isinstance(leaf, str) and _PLAIN_DECIMAL.fullmatch(leaf):
+        return Decimal(leaf)
+    return None
+
+
+def _trusted_leaves(obj: Any) -> Iterator[Any]:
+    if isinstance(obj, dict):
+        if obj.get("provenance") == "untrusted":
+            return
+        for key, value in obj.items():
+            if key != "untrusted":
+                yield from _trusted_leaves(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _trusted_leaves(value)
+    else:
+        yield obj

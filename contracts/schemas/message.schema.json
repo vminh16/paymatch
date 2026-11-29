@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/message.schema.json",
+  "title": "Message",
+  "description": "Tin nhắn trong hội thoại. role=user: chữ trusted do người trong tenant viết; role=assistant: hiển thị như UntrustedText, số không có nguồn đã bị core gỡ và liệt kê ở unverified_values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "message_id",
+    "conversation_id",
+    "role",
+    "text",
+    "status",
+    "citations",
+    "unverified_values",
+    "tables",
+    "proposed_actions",
+    "job_id",
+    "created_at"
+  ],
+  "properties": {
+    "message_id": {
+      "type": "string",
+      "pattern": "^cmg_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "conversation_id": {
+      "type": "string",
+      "pattern": "^cnv_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "user",
+        "assistant"
+      ]
+    },
+    "text": {
+      "type": "string"
+    },
+    "status": {
+      "description": "Chỉ tin assistant; tin user luôn null.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "pending",
+            "completed",
+            "failed"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "title": "MessageCitation",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool_call_id",
+          "values"
+        ],
+        "properties": {
+          "tool_call_id": {
+            "type": "string",
+            "pattern": "^tcl_[0-9A-HJKMNP-TV-Z]{26}$"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "unverified_values": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "title": "MessageTable",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "columns",
+          "rows",
+          "tool_call_id"
+        ],
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            }
+          },
+          "tool_call_id": {
+            "type": "string",
+            "pattern": "^tcl_[0-9A-HJKMNP-TV-Z]{26}$"
+          }
+        }
+      }
+    },
+    "proposed_actions": {
+      "type": "array",
+      "items": {
+        "$ref": "./proposed-action.schema.json"
+      }
+    },
+    "job_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "created_at": {
+      "$ref": "./timestamp.schema.json"
+    }
+  }
+}

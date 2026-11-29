@@ -46,6 +46,8 @@ tags:
 
   - name: Mandates
     description: Ủy nhiệm chi và tạm ngưng tự chi theo nhà cung cấp
+  - name: Conversations
+    description: Hỏi đáp chỉ-đọc với trợ lý
 
 paths:
   /m/platform-limits:
@@ -2269,7 +2271,7 @@ paths:
     get:
       operationId: getJob
       summary: Trạng thái hiện tại của một job agent-runtime
-      description: Vai được phép — `owner`, `accountant`. Dùng để theo dõi tiến trình từng bot hoặc làm fallback polling khi không nối SSE.
+      description: Vai được phép — `owner`, `accountant`; job `question` chỉ người hỏi (mọi vai, kể cả `store_manager`), người khác nhận `404`. Dùng để theo dõi tiến trình từng bot hoặc làm fallback polling khi không nối SSE.
       tags: [Jobs]
       parameters:
         - $ref: '#/components/parameters/JobId'
@@ -2378,7 +2380,7 @@ paths:
       operationId: streamJobEvents
       summary: Luồng SSE tiến trình chạy của một job
       description: |
-        Vai được phép — `owner`, `accountant`.
+        Vai được phép — `owner`, `accountant`; job `question` chỉ người hỏi (mọi vai, kể cả `store_manager`), người khác nhận `404`.
         Xác thực qua header `Authorization: Bearer <session_jwt>` (frontend dùng `@microsoft/fetch-event-source`, không truyền token qua query string).
         Hỗ trợ `Last-Event-ID` để phát lại sự kiện trong 10 phút; quá hạn server gửi `event: resync`.
         Đóng luồng sau sự kiện `job.completed`.
@@ -2487,6 +2489,135 @@ paths:
                     : keep-alive
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /m/conversations:
+    get:
+      operationId: listConversations
+      summary: Hội thoại của chính người dùng (O A S)
+      tags: [Conversations]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Trang `Conversation` của chính người dùng, mới cập nhật trước
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      operationId: createConversation
+      summary: Mở hội thoại mới (O A S)
+      description: |
+        `context.bot_id` (bot `active` của tenant có `task_types` chứa `question`, khác `chief-accountant`) = kênh riêng với bot đó.
+        Bot không tồn tại/không active → `400 VALIDATION_FAILED` field `context.bot_id`.
+        `context.invoice_id` phải là hóa đơn S được thấy (quán được gán) → nếu không `400 VALIDATION_FAILED` field `context.invoice_id`.
+      tags: [Conversations]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConversationRequest'
+      responses:
+        '201':
+          description: Hội thoại vừa tạo
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/conversation.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/conversations/{conversation_id}:
+    get:
+      operationId: getConversation
+      summary: Hội thoại và tin nhắn (O A S, chỉ người tạo)
+      tags: [Conversations]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: '`Conversation` + `messages: [Message]` theo thứ tự thời gian'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /m/conversations/{conversation_id}/messages:
+    post:
+      operationId: postConversationMessage
+      summary: Gửi câu hỏi; tạo job `question` (O A S, chỉ người tạo)
+      description: |
+        Trong cùng transaction: tin `user`, tin `assistant` `pending` và job `question`.
+        Theo dõi qua SSE `GET /m/jobs/{job_id}/events` (`answer.delta`, rồi `job.completed`), sau đó `GET` hội thoại để lấy bản đã kiểm trích dẫn.
+        Hội thoại `archived` hoặc còn tin trả lời `pending` → `409 INVALID_STATE`.
+      tags: [Conversations]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostConversationMessageRequest'
+      responses:
+        '202':
+          description: Đã nhận câu hỏi và xếp hàng job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostConversationMessageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/conversations/{conversation_id}:archive:
+    post:
+      operationId: archiveConversation
+      summary: Lưu trữ hội thoại (O A S, chỉ người tạo)
+      tags: [Conversations]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveConversationRequest'
+      responses:
+        '200':
+          description: Hội thoại ở trạng thái `archived`
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/conversation.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /m/approval-batches:preview:
     post:
@@ -3678,6 +3809,13 @@ components:
       schema:
         type: string
 
+    ConversationId:
+      name: conversation_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^cnv_[0-9A-HJKMNP-TV-Z]{26}$'
     PurchaseOrderId:
       name: purchase_order_id
       in: path
@@ -4855,3 +4993,74 @@ components:
             $ref: '../schemas/goods-receipt.schema.json'
         next_cursor:
           type: [string, 'null']
+    ConversationPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '../schemas/conversation.schema.json'
+        next_cursor:
+          type: [string, 'null']
+    CreateConversationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: [string, 'null']
+          maxLength: 200
+        context:
+          anyOf:
+            - $ref: '../schemas/conversation.schema.json#/$defs/ConversationContext'
+            - type: 'null'
+    ConversationDetail:
+      type: object
+      additionalProperties: false
+      required: [conversation_id, user_id, title, context, status, created_at, updated_at, messages]
+      properties:
+        conversation_id:
+          $ref: '../schemas/conversation.schema.json#/properties/conversation_id'
+        user_id:
+          $ref: '../schemas/conversation.schema.json#/properties/user_id'
+        title:
+          $ref: '../schemas/conversation.schema.json#/properties/title'
+        context:
+          $ref: '../schemas/conversation.schema.json#/properties/context'
+        status:
+          $ref: '../schemas/conversation.schema.json#/properties/status'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        updated_at:
+          $ref: '../schemas/timestamp.schema.json'
+        messages:
+          type: array
+          items:
+            $ref: '../schemas/message.schema.json'
+    PostConversationMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    PostConversationMessageResponse:
+      type: object
+      additionalProperties: false
+      required: [message_id, reply_message_id, job_id]
+      properties:
+        message_id:
+          type: string
+          pattern: '^cmg_[0-9A-HJKMNP-TV-Z]{26}$'
+        reply_message_id:
+          type: string
+          pattern: '^cmg_[0-9A-HJKMNP-TV-Z]{26}$'
+        job_id:
+          type: string
+          pattern: '^job_[0-9A-HJKMNP-TV-Z]{26}$'
+    ArchiveConversationRequest:
+      type: object
+      additionalProperties: false

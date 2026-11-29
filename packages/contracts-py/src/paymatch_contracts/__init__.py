@@ -15,6 +15,7 @@ from .schemas.brief_schema import Brief
 from .schemas.capability_token_claims_schema import CapabilityTokenClaims
 from .schemas.channel_schema import Channel
 from .schemas.contract_item_schema import ContractItem
+from .schemas.conversation_schema import Conversation
 from .schemas.decimal_schema import Decimal
 from .schemas.escrow_status_schema import EscrowStatus
 from .schemas.escrow_schema import Escrow
@@ -39,6 +40,7 @@ from .schemas.kill_switch_scope_schema import KillSwitchScope
 from .schemas.local_date_schema import LocalDate
 from .schemas.mandate_mode_schema import MandateMode
 from .schemas.mandate_schema import Mandate
+from .schemas.message_schema import Message
 from .schemas.model_config_schema import ModelConfig
 from .schemas.money_vnd_schema import MoneyVnd
 from .schemas.notification_kind_schema import NotificationKind
@@ -81,6 +83,7 @@ __all__ = [
     "CapabilityTokenClaims",
     "Channel",
     "ContractItem",
+    "Conversation",
     "Decimal",
     "Escrow",
     "EscrowStatus",
@@ -105,6 +108,7 @@ __all__ = [
     "LocalDate",
     "Mandate",
     "MandateMode",
+    "Message",
     "ModelConfig",
     "MoneyVnd",
     "Notification",

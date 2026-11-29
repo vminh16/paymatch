@@ -354,12 +354,19 @@ def serialize_finding(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def public_job_subject(task_type: str, subject: dict[str, Any]) -> dict[str, Any]:
+    """A question job stores its session history in subject; only the contract ids ever leave core."""
+    if task_type == "question":
+        return {"conversation_id": subject["conversation_id"], "message_id": subject["message_id"]}
+    return subject
+
+
 def serialize_job(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "job_id": row["job_id"],
         "task_type": row["task_type"],
         "tenant_id": row["tenant_id"],
-        "subject": row["subject"],
+        "subject": public_job_subject(row["task_type"], row["subject"]),
         "status": row["status"],
         "attempt": row["attempt"],
         "bots_called": list(row.get("bots_called") or []),

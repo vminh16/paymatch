@@ -42,6 +42,8 @@ def truncate_all(conn: psycopg.Connection) -> None:
             core.poll_cursors,
             core.webhook_events,
             core.idempotency_keys,
+            core.conversation_messages,
+            core.conversations,
             core.used_auth_proofs,
             core.approval_previews,
             core.approval_batch_previews,

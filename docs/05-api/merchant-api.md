@@ -55,8 +55,8 @@ Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 
 | Method | Path | Vai | Kết quả |
 |---|---|---|---|
-| GET | `/m/jobs/{job_id}` | O A | `Job` |
-| GET | `/m/jobs/{job_id}/events` | O A | **SSE**. Sự kiện: `supervisor.step`, `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `answer.delta` (chỉ hỏi đáp), `job.completed`. Hỗ trợ `Last-Event-ID`. Đóng luồng sau `job.completed`. Chi tiết ở [events.md §3](events.md#3-sse) |
+| GET | `/m/jobs/{job_id}` | O A; job `question`: chỉ người hỏi (O A S) | `Job` (job `question`: `subject` chỉ gồm `{conversation_id, message_id}`; người khác nhận `404`) |
+| GET | `/m/jobs/{job_id}/events` | O A; job `question`: chỉ người hỏi (O A S) | **SSE**. Sự kiện: `supervisor.step`, `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `answer.delta` (chỉ hỏi đáp), `job.completed`. Hỗ trợ `Last-Event-ID`. Đóng luồng sau `job.completed`. Chi tiết ở [events.md §3](events.md#3-sse) |
 | GET | `/m/events` | O A S | **SSE** mức tenant: `invoice.status_changed`, `notification.created`, `payment.updated`. Cho hàng chờ tự cập nhật |
 
 ## 3a. Hỏi đáp với trợ lý (v1)
@@ -74,6 +74,14 @@ Người dùng hỏi bằng chữ; agent điều phối trả lời bằng dữ 
 | GET | `/m/reports/{report_id}` | O A | `Report` |
 
 Câu hỏi người dùng là `trusted` (người trong tenant viết) nhưng câu trả lời luôn hiển thị như `untrusted` (LLM viết). Con số nào không trỏ được tới tool_call bị core gỡ và đánh dấu `unverified`.
+
+Quy tắc hội thoại (v1):
+- Hội thoại chỉ người tạo thấy và thao tác (người khác, kể cả O, nhận `404`). Ba `POST` đều cần `Idempotency-Key`; key đã dùng cho hội thoại của người khác → `409 IDEMPOTENCY_KEY_REUSED`.
+- `context.bot_id` phải là bot `active` có `task_types` chứa `question`. `context.invoice_id` phải là hóa đơn người tạo được thấy (S: quán được gán), nếu không → `400 VALIDATION_FAILED` field `context.invoice_id` (không tiết lộ hóa đơn có tồn tại).
+- Mỗi hội thoại chỉ một câu hỏi đang chờ: còn tin `assistant` `pending` hoặc hội thoại `archived` → `409 INVALID_STATE`. `:archive` không hủy job đang chạy.
+- Job `question` mang lịch sử các lượt trước (tin `user` = chữ trusted, tin `assistant` = `{message_id, citations}` đã kiểm) cùng câu hỏi mới và `{role, store_ids}` của người hỏi; có `context.bot_id` thì phiên chỉ cấp token cho bot đó.
+- Lúc `:complete`: mọi cụm có chữ số trong `text` (số, ngày, mã) chỉ được giữ nếu khớp một giá trị trích dẫn đã tìm thấy trong phần trusted của output tool_call được trích (cùng job, cùng attempt); số so theo giá trị (`125.400.000đ` = `125400000`), cụm khác so đúng chuỗi. Cụm không khớp được thay bằng `[?]` và ghi vào `unverified_values`; giá trị trích dẫn không khớp bị bỏ khỏi `citations`. Bảng phải trỏ tới tool_call thật của job và attempt đó (không thì bỏ cả bảng); ô và chữ trong bảng kiểm với output của chính tool_call đó. `proposed_actions` chỉ giữ hành động mà mọi `target_ids` thuộc tenant (S: hóa đơn thuộc quán được gán) và vai người hỏi gọi được endpoint đích; `label` do code sinh theo `kind`.
+- Job hết lượt thử → tin trả lời `failed` với chữ "Chưa trả lời được."; SSE job vẫn kết thúc bằng `job.completed`, client đọc trạng thái tin qua `GET` hội thoại.
 
 ## 4. Hàng chờ và duyệt hàng loạt
 

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/conversation.schema.json",
+  "title": "Conversation",
+  "description": "Hội thoại hỏi đáp của một người dùng với trợ lý; chỉ người tạo thấy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "conversation_id",
+    "user_id",
+    "title",
+    "context",
+    "status",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "conversation_id": {
+      "type": "string",
+      "pattern": "^cnv_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "user_id": {
+      "type": "string",
+      "pattern": "^usr_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "context": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ConversationContext"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "archived"
+      ]
+    },
+    "created_at": {
+      "$ref": "./timestamp.schema.json"
+    },
+    "updated_at": {
+      "$ref": "./timestamp.schema.json"
+    }
+  },
+  "$defs": {
+    "ConversationContext": {
+      "title": "ConversationContext",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "invoice_id": {
+          "type": "string",
+          "pattern": "^inv_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "bot_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

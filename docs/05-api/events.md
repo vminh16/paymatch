@@ -72,9 +72,9 @@ data: {"job_id":"job_…","bot_id":"procurement","severity":"yellow","at":"2026-
 
 | Luồng | Sự kiện | Kết thúc |
 |---|---|---|
-| `GET /m/jobs/{job_id}/events` | `supervisor.step`, `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `answer.delta` (chỉ hỏi đáp), `job.completed` | sau `job.completed` |
+| `GET /m/jobs/{job_id}/events` | `supervisor.step`, `bot.started`, `bot.tool_called`, `bot.finished`, `bot.failed`, `answer.delta` (chỉ hỏi đáp), `job.completed` (job `question` hết lượt thử cũng kết thúc bằng sự kiện này; trạng thái tin trả lời đọc qua REST) | sau `job.completed` |
 | `GET /m/events` | `invoice.status_changed`, `notification.created`, `payment.updated` (loại riêng của SSE, gộp mọi `payment.*` thành `{invoice_id, payment_intent_id, status}`) | không; `: keep-alive` mỗi 15 s |
 
-Xác thực: `EventSource` của trình duyệt không gửi được header, nên frontend dùng SSE qua `fetch` (bộ đọc luồng trong `apps/web/src/api/sse.ts`, nối lại kèm `Last-Event-ID`) để gửi `Authorization: Bearer`. Không đưa token vào query string. Store manager chỉ nhận sự kiện của hóa đơn thuộc quán mình.
+Xác thực: `EventSource` của trình duyệt không gửi được header, nên frontend dùng SSE qua `fetch` (bộ đọc luồng trong `apps/web/src/api/sse.ts`, nối lại kèm `Last-Event-ID`) để gửi `Authorization: Bearer`. Không đưa token vào query string. Store manager chỉ nhận sự kiện của hóa đơn thuộc quán mình. Luồng của job `question` (có `answer.delta`) chỉ mở cho người hỏi.
 
 SSE chỉ mang id, trạng thái, màu, mã lý do; **không có chữ `untrusted`**, trừ `answer.delta` (chữ câu trả lời đang viết, client hiển thị như untrusted và thay bằng bản đã kiểm khi `job.completed`). Server giữ sự kiện 10 phút để phát lại theo `Last-Event-ID`; quá hạn → `event: resync`, client tải lại bằng REST.

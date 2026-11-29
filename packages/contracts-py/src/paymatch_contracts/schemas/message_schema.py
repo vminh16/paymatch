@@ -1,0 +1,61 @@
+# generated — do not edit
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import proposed_action_schema, timestamp_schema
+
+
+class Role(StrEnum):
+    user = 'user'
+    assistant = 'assistant'
+
+
+class Status(StrEnum):
+    pending = 'pending'
+    completed = 'completed'
+    failed = 'failed'
+
+
+class MessageCitation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
+    values: list[str]
+
+
+class MessageTable(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    title: str | None
+    columns: list[str]
+    rows: list[list[str | float]]
+    tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
+    conversation_id: Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    role: Role
+    text: str
+    status: Annotated[
+        Status | None, Field(description='Chỉ tin assistant; tin user luôn null.')
+    ]
+    citations: list[MessageCitation]
+    unverified_values: list[str]
+    tables: list[MessageTable]
+    proposed_actions: list[proposed_action_schema.ProposedAction]
+    job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+    created_at: timestamp_schema.Timestamp

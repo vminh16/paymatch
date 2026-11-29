@@ -81,6 +81,10 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/auto-pay-suspensions",
     "/m/auto-pay-suspensions/{vendor_id}:lift",
     "/m/demo:reset",
+    "/m/conversations",
+    "/m/conversations/{conversation_id}",
+    "/m/conversations/{conversation_id}/messages",
+    "/m/conversations/{conversation_id}:archive",
 }
 
 EXPECTED_INTERNAL_PATHS = {
@@ -875,6 +879,21 @@ def test_generated_models_import_and_roundtrip_examples():
     schema_samples.update(
         VendorVerification=(pc.VendorVerification, verification),
         VendorContract=(pc.VendorContract, contract),
+        Conversation=(pc.Conversation, {
+            "conversation_id": "cnv_01M885AXP309SER6BAC46N5FJT", "user_id": "usr_01M885AXP309SER6BAC46N5FJT",
+            "title": None, "context": {"bot_id": "treasury"}, "status": "open",
+            "created_at": "2026-11-26T09:10:00+07:00", "updated_at": "2026-11-26T09:10:12+07:00",
+        }),
+        Message=(pc.Message, {
+            "message_id": "cmg_01M885AXP309SER6BAC46N5FJV", "conversation_id": "cnv_01M885AXP309SER6BAC46N5FJT",
+            "role": "assistant", "text": "Số dư ví là 350.000.000đ, còn [?] hóa đơn chờ.", "status": "completed",
+            "citations": [{"tool_call_id": "tcl_01M885AXP309SER6BAC46N5FJW", "values": ["350000000"]}],
+            "unverified_values": ["3"],
+            "tables": [{"title": None, "columns": ["Ví", "Số dư"], "rows": [["Chính", "350000000"]],
+                        "tool_call_id": "tcl_01M885AXP309SER6BAC46N5FJW"}],
+            "proposed_actions": [{"kind": "open_approval_queue", "target_ids": [], "label": "Mở hàng chờ duyệt"}],
+            "job_id": "job_01M8805YK9HV0SN8KFN95Y0RPC", "created_at": "2026-11-26T09:10:12+07:00",
+        }),
     )
 
     # Ensure every schema file in contracts/schemas/ is covered by schema_samples

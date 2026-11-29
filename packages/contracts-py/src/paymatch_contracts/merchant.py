@@ -973,6 +973,121 @@ class GoodsReceiptPage(BaseModel):
     next_cursor: str | None
 
 
+class Status6(StrEnum):
+    open = 'open'
+    archived = 'archived'
+
+
+class ConversationContext(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: Annotated[str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
+    bot_id: Annotated[str | None, Field(min_length=1)] = None
+
+
+class CreateConversationRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    title: Annotated[str | None, Field(max_length=200)] = None
+    context: ConversationContext | None = None
+
+
+type ConversationId = Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type UserId = Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type Title = Annotated[str | None, Field(max_length=200)]
+
+
+type Context = ConversationContext | None
+
+
+class Role2(StrEnum):
+    user = 'user'
+    assistant = 'assistant'
+
+
+class Status7(StrEnum):
+    pending = 'pending'
+    completed = 'completed'
+    failed = 'failed'
+
+
+class MessageCitation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
+    values: list[str]
+
+
+class MessageTable(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    title: str | None
+    columns: list[str]
+    rows: list[list[str | float]]
+    tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class Kind3(StrEnum):
+    open_invoice = 'open_invoice'
+    open_approval_queue = 'open_approval_queue'
+    preview_bulk_approval = 'preview_bulk_approval'
+    open_vendor = 'open_vendor'
+    open_account_change = 'open_account_change'
+    reinvestigate_invoice = 'reinvestigate_invoice'
+
+
+type TargetId = Annotated[str, Field(min_length=1)]
+
+
+class ProposedAction(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: Kind3
+    target_ids: list[TargetId]
+    label: Annotated[str, Field(min_length=1)]
+
+
+class PostConversationMessageRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    text: Annotated[str, Field(max_length=2000, min_length=1)]
+
+
+class PostConversationMessageResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
+    reply_message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
+    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class ArchiveConversationRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+
+
 class MandateSignature(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1401,6 +1516,40 @@ class PurchaseOrderPage(BaseModel):
     next_cursor: str | None
 
 
+class Conversation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    conversation_id: Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    user_id: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    title: Annotated[str | None, Field(max_length=200)]
+    context: ConversationContext | None
+    status: Status6
+    created_at: Timestamp
+    updated_at: Timestamp
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
+    conversation_id: Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    role: Role2
+    text: str
+    status: Annotated[
+        Status7 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
+    ]
+    citations: list[MessageCitation]
+    unverified_values: list[str]
+    tables: list[MessageTable]
+    proposed_actions: list[ProposedAction]
+    job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+    created_at: Timestamp
+
+
 type Mandate = Mandate1
 
 
@@ -1473,6 +1622,30 @@ class EscrowPage(BaseModel):
     )
     items: list[Escrow]
     next_cursor: str | None
+
+
+class ConversationPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[Conversation]
+    next_cursor: str | None
+
+
+class ConversationDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    conversation_id: ConversationId
+    user_id: UserId
+    title: Title
+    context: Context
+    status: Status6
+    created_at: Timestamp
+    updated_at: Timestamp
+    messages: list[Message]
 
 
 class VendorDetail(BaseModel):

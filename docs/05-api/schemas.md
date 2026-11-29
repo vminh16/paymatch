@@ -400,15 +400,15 @@ BotErrorGroup: {bot_id, tool_id | null, error: timeout | invalid_output | tool_e
 ## 9. Hội thoại và báo cáo
 
 ```yaml
-Conversation: {conversation_id, user_id, title, context: {invoice_id?, bot_id?} | null, status: open | archived, created_at, updated_at}
+Conversation: {conversation_id, user_id, title: string | null, context: {invoice_id?, bot_id?} | null, status: open | archived, created_at, updated_at}   # title ≤ 200 ký tự
 Message:
   message_id, conversation_id
   role: user | assistant
   text: string                        # role=user: trusted; role=assistant: hiển thị như UntrustedText
-  status: pending | completed | failed   # chỉ assistant
+  status: pending | completed | failed | null   # chỉ assistant; tin user luôn null
   citations: [{tool_call_id, values: [string]}]
-  unverified_values: [string]         # số core đã gỡ vì không có nguồn
-  tables: [{title, columns: [string], rows: [[string | number]], tool_call_id}]
+  unverified_values: [string]         # số core đã gỡ vì không có nguồn (trong text/bảng thay bằng "[?]")
+  tables: [{title: string | null, columns: [string], rows: [[string | number]], tool_call_id}]
   proposed_actions: [ProposedAction]
   job_id: string | null
   created_at
