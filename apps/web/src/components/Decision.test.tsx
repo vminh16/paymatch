@@ -178,7 +178,7 @@ it('previews the confirmed verification, verifies the OTP and approves with the 
 it('refetches vendor and invoice data and restores callback controls after STEP_UP_INVALID', async () => {
   const { fetch } = showAccountChange('owner', { callback: 'confirmed', stale: true })
   await signAccountChange()
-  expect(await screen.findByRole('alert')).toHaveTextContent('Dữ liệu xác minh đã thay đổi.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Xác thực chưa được chấp nhận')
   expect(await screen.findByRole('button', { name: confirmedButton })).toBeEnabled()
   expect(screen.queryByLabelText(/Mã OTP/)).toBeNull()
   for (const path of [VENDOR_API, VERIFICATIONS_API, `/m/invoices/${ACCOUNT_CHANGE_INVOICE_ID}`]) {
@@ -298,3 +298,25 @@ it('lets a store manager confirm goods for their store without reading escrow or
   expect(fetch.mock.calls.some(([url]) => url.startsWith('/m/escrows') || url.endsWith('/approval-preview'))).toBe(false)
   expect(screen.queryByText(/giải ngân|giữ cọc|8\.424\.000đ|Từ chối/)).toBeNull()
 })
+
+it('T9d-scan vendor refusal feedback scrolls into view beside the verification action', async () => {
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  showAccountChange('owner')
+  await submitAccount('Nguyễn Văn A')
+  const alert = await screen.findByRole('alert')
+  expect(scroll.mock.contexts).toContain(alert)
+  scroll.mockRestore()
+})
+
+it.each([['server error', () => Promise.resolve(new Response('{"code":"INTERNAL_ERROR","detail":"Internal Server Error"}', { status: 500 }))], ['network failure', () => Promise.reject(new TypeError('Failed to fetch'))]])(
+  'a failed verification read (%s) never implies an unknown write outcome',
+  async (_, fail) => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'owner', store_ids: [] }, momo_token: 'momo-token' })
+    const base = accountChangeFetch()
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => (url === VERIFICATIONS_API ? fail() : base(url, init))))
+    render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={ACCOUNT_CHANGE_INVOICE_ID} /></QueryClientProvider>)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Không tải được dữ liệu')
+    expect(alert).not.toHaveTextContent(/kết quả thao tác|Failed to fetch|Internal Server Error/)
+  },
+)

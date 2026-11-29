@@ -104,6 +104,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   // Proposed actions are buttons that lead to the normal screens; nothing here approves or pays.
   const runAction = (a: ProposedAction) => {
     if (a.kind === 'open_invoice' && a.target_ids[0]) setPane({ kind: 'invoice', invoiceId: a.target_ids[0] })
+    if (a.kind === 'preview_bulk_approval' && user.role === 'owner') setPane({ kind: 'bulk' })
     if (a.kind === 'open_approval_queue') setPane({ kind: 'queue' })
     if (a.kind === 'open_account_change' && a.target_ids[0]) {
       const blocked = getState().invoices.find((i) => i.vendor_id === a.target_ids[0] && i.status === 'blocked')

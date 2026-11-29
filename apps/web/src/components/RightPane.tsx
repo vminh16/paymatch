@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { listInvoices, toSummary } from '../api/invoices'
+import { useApprovalQueue } from '../api/operation-queries'
 import { ChevronDown, MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
@@ -16,7 +19,7 @@ import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { DocumentView } from './DocumentView'
 import { EvidenceList } from './Evidence'
-import { BulkView, HistoryView, MandateView, SummaryView } from './Operations'
+import { BulkEntry, OperationError, BulkView, HistoryView, MandateView, SummaryView } from './Operations'
 import { ExpensesView, StatsView } from './Reports'
 import { Button } from './ui/button'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
@@ -62,6 +65,7 @@ export const vendorLabel = (i: InvoiceSummary) => i.vendor_name ?? 'Người bá
 type Props = { pane: Pane; userName: string; onClose: () => void; onPane: (p: Pane) => void; onChat: (target: ChatTarget) => void }
 
 export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
+  if ((pane.kind === 'mandate' && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
   const title = TITLE[pane.kind]
   return (
     <motion.aside
@@ -270,11 +274,19 @@ function TraceSection({ invoiceId }: { invoiceId: string }) {
 }
 
 function QueueView({ onPane }: { onPane: (p: Pane) => void }) {
-  // shortcut: step 9 will supply bulk eligibility from the merchant API.
-  const queue = useInvoiceSummaries().filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
+  const remote = useApprovalQueue()
+  const local = useQuery({ queryKey: ['invoices'], queryFn: listInvoices, retry: false })
+  const localQueue = readSession()?.user.role === 'store_manager' || !readSession()
+  const summaries = useInvoiceSummaries()
+  const queue = localQueue
+    ? summaries.filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
+    : remote.data?.groups.flatMap((g) => g.invoices.map((i) => ({ ...toSummary(i, []), store_name: summaries.find((x) => x.invoice_id === i.invoice_id)?.store_name ?? (local.isPending ? 'Chưa tải xong quán' : local.error ? 'Không tải được quán' : i.store_id ? 'Chưa tải được tên quán' : 'Chưa gắn quán') }))) ?? []
   const groups: [Severity, string][] = [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
+  if (localQueue ? local.error : remote.error) return <OperationError error={localQueue ? local.error : remote.error} retry={localQueue ? local.refetch : remote.refetch} />
+  if ((localQueue ? local.isPending : remote.isPending)) return <p role="status" className="p-5 text-sm text-muted">Đang tải hàng chờ…</p>
   return (
     <>
+      <BulkEntry onOpen={() => onPane({ kind: 'bulk' })} />
       {queue.length === 0 && <p className="p-5 text-sm text-muted">Không còn hóa đơn nào chờ bạn.</p>}
       {groups.map(([sev, label]) => {
         const list = queue.filter((i) => i.severity === sev)

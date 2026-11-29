@@ -45,7 +45,6 @@ export type SandboxState = {
   notifications: SandboxNotification[]
   adjustments: AdjustmentRequest[]
   expenses: ExpenseRecord[]
-  bulkPreviews: { preview_id: string; mandate_version: number; action_hash: string; items: { invoice_id: string; intent_hash: string; eligible: boolean; excluded_reason: string | null; amount_vnd: number }[]; expires_at: number }[]
   challenges: { challenge_id: string; action_hash: string; otp: string; expires_at: number; verified: boolean }[]
   usedJti: string[]
   trace: TraceEvent[]

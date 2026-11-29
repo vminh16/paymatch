@@ -166,7 +166,6 @@ function base(): SandboxState {
       { expense_id: 'exp_ice_q3', store_id: 'st_q3', amount_vnd: 180_000, payee_name: 'Chị Tư bán đá', reason: 'Mua đá gấp khi hết hàng', spent_on: '2026-11-22', recorded_by: 'Quản lý Quán 3', created_at: '2026-11-22T15:40:00+07:00' },
       { expense_id: 'exp_gas_kitchen', store_id: 'st_kitchen', amount_vnd: 420_000, payee_name: 'Đại lý gas Minh Tâm', reason: 'Đổi bình gas 12 kg, không xuất hóa đơn', spent_on: '2026-11-24', recorded_by: 'Kế toán Hoa', created_at: '2026-11-24T10:05:00+07:00' },
     ],
-    bulkPreviews: [],
     challenges: [],
     usedJti: [],
     trace: [],

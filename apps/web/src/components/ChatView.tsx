@@ -1,3 +1,4 @@
+import { useApprovalQueue } from '../api/operation-queries'
 import { ArrowUp, FileCode2, Paperclip, PanelRightOpen, SquarePen, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
 import type { BotId, ConversationDetail, InvoiceSummary, Message, ProposedAction } from '../api/types'
@@ -203,8 +204,9 @@ function UserMessage({ message }: { message: Message }) {
 function AssistantMessage({ message, bot, onAction }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void }) {
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
-  // shortcut: step 9 will wire bulk approval to merchant data.
-  const actions = message.proposed_actions.filter((a) => a.kind !== 'preview_bulk_approval')
+  const queue = useApprovalQueue(true)
+  const canBulk = readSession()?.user.role === 'owner' && !queue.error && !queue.isFetching && queue.data?.groups.some((g) => g.bulk_approvable_count > 0)
+  const actions = message.proposed_actions.filter((a) => a.kind !== 'preview_bulk_approval' || canBulk)
   return (
     <article className="flex gap-3">
       <BotAvatar id={bot} size={40} className="-mt-1" mood={pending ? 'thinking' : 'idle'} />

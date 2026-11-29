@@ -1,8 +1,9 @@
 import { ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError } from '../api/http'
+import { operationMessage } from '../api/operation-errors'
 import { createStepUpChallenge, verifyStepUpChallenge } from '../api/step-up'
 import * as core from '../sandbox/core'
+import { ActionFeedback } from './ui/action-feedback'
 import { Button } from './ui/button'
 
 const OTP_LEN = 6
@@ -23,13 +24,8 @@ export function RealStepUp(props: Props<string>) {
   return <StepUpForm key={props.actionHash} {...props} create={createStepUpChallenge} verify={verifyStepUpChallenge} />
 }
 
-function stepUpError(error: unknown) {
-  if (error instanceof ApiError) {
-    return error.status === 401
-      ? `${error.message} Vui lòng đăng xuất và đăng nhập lại để xác thực MoMo.`
-      : error.message
-  }
-  return error instanceof core.ApiError ? error.message : 'Không xác thực được'
+function stepUpError(error: unknown, context: 'read' | 'write' | 'challenge' = 'read') {
+  return error instanceof core.ApiError ? error.message : operationMessage(error, context)
 }
 
 // MoMo step-up for one action_hash: the proof only signs exactly what the owner saw.
@@ -38,6 +34,7 @@ function StepUpForm<Proof>({ actionHash, summary, onProof, onCancel, create, ver
   verify: (id: string, otp: string) => Proof | Promise<Proof>
 }) {
   const [challenge, setChallenge] = useState<Challenge | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [otp, setOtp] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -52,16 +49,19 @@ function StepUpForm<Proof>({ actionHash, summary, onProof, onCancel, create, ver
     )
     input.current?.focus()
     return () => { active = false }
-  }, [actionHash, create])
+  }, [actionHash, create, attempt])
 
   const submit = async () => {
     if (!challenge || submitting || otp.length !== OTP_LEN) return
     setSubmitting(true)
     setError(null)
+    let verified = false
     try {
-      await onProof(await verify(challenge.challenge_id, otp))
+      const proof = await verify(challenge.challenge_id, otp)
+      verified = true
+      await onProof(proof)
     } catch (e) {
-      setError(stepUpError(e))
+      setError(stepUpError(e, verified ? 'write' : 'challenge'))
     } finally {
       setSubmitting(false)
     }
@@ -96,7 +96,7 @@ function StepUpForm<Proof>({ actionHash, summary, onProof, onCancel, create, ver
         />
       </label>
       {challenge?.demo_otp && <p className="text-xs text-muted">Môi trường thử: mã là <span className="font-medium text-ink tabular-nums">{challenge.demo_otp}</span></p>}
-      {error && <p role="alert" className="text-[13px] text-red">{error}</p>}
+      {error && <><ActionFeedback message={error} /><Button type="button" variant="outline" disabled={submitting} onClick={() => { request.current = null; setChallenge(null); setOtp(''); setError(null); setAttempt((n) => n + 1) }}>Xin mã mới</Button></>}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" className="flex-1" disabled={!challenge || otp.length !== OTP_LEN || submitting}>Xác nhận</Button>
         <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>Quay lại</Button>

@@ -1,10 +1,10 @@
 import type { InvoiceStatus } from '../api/types'
 import { BOTS } from '../bots'
 import { vnd } from '../lib/format'
-import { autoPaidToday, channelOf, escrowHashOf, evaluate, heldEscrowOf, bulkAllowed } from './gate'
+import { autoPaidToday, channelOf, escrowHashOf, evaluate, heldEscrowOf } from './gate'
 import { hashOf } from './hash'
 import { botsFor, FIRST_TOOL, investigate, packOf, perUnit } from './investigate'
-import type { AdjustmentRequest, Approval, ExpenseRecord, Finding, Invoice, Job, JobEvent, Mandate, ParsedInvoice, PaymentIntent, UntrustedMessage, Verification } from './model'
+import type { AdjustmentRequest, Approval, ExpenseRecord, Finding, Invoice, Job, JobEvent, ParsedInvoice, PaymentIntent, UntrustedMessage, Verification } from './model'
 import { floorSeverity, maxSeverity, QT03 } from './reasons'
 import { mandateOf, type SandboxState, type TraceEvent } from './state'
 import { arithmeticOk, parseInvoiceXml } from './xml'
@@ -256,14 +256,14 @@ function routeAfterInvestigation(inv: Invoice, payOn: string) {
   schedule(inv, payOn, 'core')
 }
 
-function newApproval(inv: Invoice, intent_hash: string, payee: string, channel: Approval['channel'], method: Approval['method'], verification: Verification | null, jti: string | null, batch: string | null = null): Approval {
+function newApproval(inv: Invoice, intent_hash: string, payee: string, channel: Approval['channel'], method: Approval['method'], verification: Verification | null, jti: string | null): Approval {
   const a: Approval = {
     approval_id: nextId('apr'), invoice_id: inv.invoice_id, purchase_order_id: null, source_invoice_id: null, job_id: inv.job_id, status: 'active',
     intent_hash, amount_vnd: inv.parsed.total_vnd, payee_account_id: payee, channel, method, approver: 'owner',
-    mandate_version: mandateOf(state).version, bulk_batch_id: batch, verification, auth_proof_jti: jti, created_at: nowIso(), superseded_reason: null,
+    mandate_version: mandateOf(state).version, bulk_batch_id: null, verification, auth_proof_jti: jti, created_at: nowIso(), superseded_reason: null,
   }
   state.approvals.push(a)
-  trace({ event: 'approval.created', actor: method === 'mandate' ? 'core' : 'owner', invoice_id: inv.invoice_id, detail: method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${a.mandate_version}` : method === 'bulk' ? 'Duyệt hàng loạt' : 'Chủ chuỗi duyệt' })
+  trace({ event: 'approval.created', actor: method === 'mandate' ? 'core' : 'owner', invoice_id: inv.invoice_id, detail: method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${a.mandate_version}` : 'Chủ chuỗi duyệt' })
   return a
 }
 
@@ -609,68 +609,6 @@ function releaseEscrow(inv: Invoice): boolean {
   trace({ event: 'escrow.released', actor: 'gate', invoice_id: inv.invoice_id, purchase_order_id: inv.purchase_order_id, detail: `Giải ngân ${vnd(escrow.amount_vnd)} từ cọc cho người bán.` })
   move(inv, 'paid', 'core', 'Đã giải ngân cọc')
   return true
-}
-
-// ---------- bulk approval ----------
-export function bulkPreview() {
-  return mutate(() => {
-    const items = state.invoices.filter((i) => i.status === 'pending_approval').map((inv) => {
-      const ev = evaluate(state, inv, nowIso())
-      const excluded_reason = ev.decision === 'DENY' ? 'GATE_DENIED' : inv.verification_required ? 'VERIFICATION_REQUIRED' : !bulkAllowed(state, inv) ? 'NOT_BULK_APPROVABLE' : null
-      return { invoice_id: inv.invoice_id, intent_hash: ev.intent_hash, eligible: !excluded_reason, excluded_reason, amount_vnd: inv.parsed.total_vnd }
-    })
-    const preview_id = nextId('bpv')
-    const eligible = items.filter((i) => i.eligible)
-    const p = { preview_id, mandate_version: mandateOf(state).version, action_hash: hashOf({ action: 'approval_batch.create', preview_id, items: eligible.map((i) => [i.invoice_id, i.intent_hash]) }), items, expires_at: nowMs() + 5 * 60_000 }
-    state.bulkPreviews.push(p)
-    return { ...p, eligible_total_vnd: eligible.reduce((s, i) => s + i.amount_vnd, 0) }
-  })
-}
-export function bulkApprove(preview_id: string, auth_proof?: AuthProof) {
-  return mutate(() => {
-    const p = state.bulkPreviews.find((x) => x.preview_id === preview_id)
-    if (!p || p.expires_at < nowMs()) throw new ApiError(410, 'PREVIEW_EXPIRED', 'Danh sách đã cũ, xem lại')
-    if (p.mandate_version !== mandateOf(state).version) throw new ApiError(409, 'MANDATE_CHANGED', 'Quy tắc chi tiền vừa đổi, xem lại danh sách')
-    checkProof(auth_proof, p.action_hash)
-    const batch_id = nextId('bat')
-    const items = p.items.filter((i) => i.eligible).map((item) => {
-      const inv = invoiceOf(item.invoice_id)
-      const ev = evaluate(state, inv, nowIso())
-      if (inv.status !== 'pending_approval' || ev.intent_hash !== item.intent_hash || ev.decision === 'DENY') return { ...item, result: 'excluded' as const, excluded_reason: 'INTENT_HASH_MISMATCH', approval_id: null }
-      const a = newApproval(inv, ev.intent_hash, ev.payee!.vendor_account_id, ev.channel, 'bulk', null, auth_proof!.jti, batch_id)
-      move(inv, 'approved', 'owner', 'Duyệt hàng loạt')
-      schedule(inv, approvalPreview(inv.invoice_id).pay_on, 'core')
-      return { ...item, result: 'approved' as const, approval_id: a.approval_id }
-    })
-    return { batch_id, preview_id, items }
-  })
-}
-
-// ---------- mandate, QT-03 ----------
-export const mandateActionHash = (m: Omit<Mandate, 'version' | 'signed_at'>) => hashOf({ action: 'mandate.create', ...m })
-export function updateMandate(next: Omit<Mandate, 'version' | 'signed_at'>, auth_proof?: AuthProof) {
-  return mutate(() => {
-    if (next.limits.per_invoice_vnd > state.platform.per_invoice_vnd || next.limits.per_day_vnd > state.platform.per_day_vnd)
-      throw new ApiError(422, 'MANDATE_ABOVE_PLATFORM_CEILING', `Hạn mức không được vượt trần MoMo: ${vnd(state.platform.per_invoice_vnd)} mỗi hóa đơn, ${vnd(state.platform.per_day_vnd)} mỗi ngày`)
-    if (next.limits.per_invoice_vnd > next.limits.per_day_vnd) throw new ApiError(400, 'VALIDATION_FAILED', 'Hạn mức mỗi hóa đơn không được lớn hơn hạn mức ngày')
-    if (next.bulk_approvable.some((r) => r.reason_codes.some((c) => floorSeverity('green', [c]) === 'red'))) throw new ApiError(422, 'VALIDATION_FAILED', 'Không được duyệt hàng loạt các lý do mức đỏ')
-    checkProof(auth_proof, mandateActionHash(next))
-    const m: Mandate = { ...next, version: mandateOf(state).version + 1, signed_at: nowIso() }
-    state.mandates.push(m)
-    trace({ event: 'mandate.created', actor: 'owner', invoice_id: null, detail: `Quy tắc chi tiền v${m.version}.` })
-    return m
-  })
-}
-export const liftActionHash = (vendor_id: string) => hashOf({ action: 'auto_pay_suspension.lift', vendor_id })
-export function liftSuspension(vendor_id: string, auth_proof?: AuthProof) {
-  return mutate(() => {
-    const s = state.suspensions.find((x) => x.vendor_id === vendor_id && !x.lifted_at)
-    if (!s) throw new ApiError(409, 'INVALID_STATE', 'Nhà cung cấp không bị tạm dừng')
-    checkProof(auth_proof, liftActionHash(vendor_id))
-    s.lifted_at = nowIso()
-    trace({ event: 'auto_pay.lifted', actor: 'owner', invoice_id: s.source_invoice_id, detail: `Mở lại tự chi cho ${state.vendors.find((v) => v.vendor_id === vendor_id)?.name}.` })
-    return s
-  })
 }
 
 export function markNotificationsRead() {

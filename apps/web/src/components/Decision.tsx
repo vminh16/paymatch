@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
 import { createEscrow, getEscrow, getEscrowPreview } from '../api/escrows'
 import { ApiError } from '../api/http'
+import { operationMessage } from '../api/operation-errors'
 import { listStores, type MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
 import { confirmGoodsReceipt, getPurchaseOrder, type PurchaseOrderDetail } from '../api/purchase-orders'
@@ -23,6 +24,7 @@ import { useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
 import { RealStepUp, StepUp } from './StepUp'
 import { TOOL_LABEL } from './ThinkingTimeline'
+import { ActionFeedback } from './ui/action-feedback'
 import { Button } from './ui/button'
 
 // Everything the owner can do with one invoice, by status. Used in the right pane and inline in chat.
@@ -44,7 +46,7 @@ function useRun() {
   }
   return { error, run, setError }
 }
-const ErrorLine = ({ error }: { error: string | null }) => (error ? <p role="alert" className="text-[13px] text-red">{error}</p> : null)
+const ErrorLine = ({ error }: { error: string | null }) => (error ? <ActionFeedback message={error} /> : null)
 
 const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="divide-y divide-line rounded-xl border border-line text-[13px]">
@@ -176,7 +178,10 @@ type PreviewView = Pick<ApprovalPreview, 'channel' | 'amount_vnd' | 'gate_decisi
 type PrepareApproval = (payOn: string, result: Verification['result'] | null) => RenderSigning | Promise<RenderSigning | null>
 type RenderSigning = (summary: string, onCancel: () => void, onError: (error: string) => void) => ReactNode
 
-const actionError = (error: unknown) => error instanceof ApiError || error instanceof core.ApiError ? error.message : 'Có lỗi, thử lại'
+const actionError = (error: unknown) => error instanceof core.ApiError ? error.message : operationMessage(error)
+const loadError = (error: unknown) => operationMessage(error, 'read')
+// A failed write outranks a failed load: only the write can leave the outcome unknown.
+const feedbackOf = (write: unknown, load: unknown) => write ? actionError(write) : load ? loadError(load) : null
 
 function invalidateInvoice(qc: QueryClient, id: string) {
   return Promise.all([
@@ -218,7 +223,7 @@ function RealPendingDecision({ invoice }: { invoice: InvoiceView }) {
     preview={preview.data}
     // shortcut: mandate review_only is wired in step 9.
     reviewOnly={false}
-    error={preview.error?.message ?? staleError}
+    error={preview.error ? operationMessage(preview.error, 'read') : staleError}
     approvalLoading={preview.isFetching || preview.isError}
     renderApprove={canApprove ? (onCancel) => preview.data && <RealApproveFlow
       invoice={invoice}
@@ -369,7 +374,7 @@ function ApprovalForm({ preview: p, dueOn, today, phone, prepare, onCancel }: {
       const render = await prepare(payOn, p.verification_required ? verification : null)
       if (render) setSigning({ render, summary: `${escrow ? 'giải ngân' : 'trả'} ${vnd(p.amount_vnd)} cho ${p.payee?.account_name}` })
     } catch (error) {
-      setError(actionError(error))
+      setError(loadError(error))
     } finally {
       setPreparing(false)
     }
@@ -629,7 +634,7 @@ function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () 
   return <RejectionForm
     invoice={invoice}
     onCancel={onCancel}
-    error={reject.error?.message ?? adjustment.error?.message ?? null}
+    error={feedbackOf(reject.error, adjustment.error)}
     busy={reject.isPending}
     selectedReason={reason}
     onReasonChange={setReason}
@@ -706,7 +711,7 @@ function RealRejected({ invoiceId }: { invoiceId: string }) {
     queryFn: () => getAdjustmentRequest(invoiceId),
     retry: false,
   })
-  return <Rejected adj={adjustment.data} error={adjustment.error ? actionError(adjustment.error) : null} />
+  return <Rejected adj={adjustment.data} error={adjustment.error ? loadError(adjustment.error) : null} />
 }
 
 function Rejected({ rejection, flagged, adj, error = null }: {
@@ -799,8 +804,7 @@ function RealAccountChange({ vendorId, invoiceId, onAsk }: { vendorId: string; i
     mutationFn: (id: string) => previewVendorVerification(id),
     onSuccess: ({ action_hash }, id) => setSigning({ id, actionHash: action_hash }),
   })
-  const error = write.error ?? preview.error ?? vendor.error ?? verification.error
-  const message = error ? actionError(error) : null
+  const message = feedbackOf(write.error, preview.error ?? vendor.error ?? verification.error)
   if (!vendor.data || verification.data === undefined || vendor.isError || verification.isError) return <ErrorLine error={message} />
 
   const v = verification.data
@@ -1010,8 +1014,8 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
   })
   if (!known) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
   if (!poId) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
-  const error = write.error ?? previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error
-  if (!po.data || !vendor.data || pending.data === undefined) return <ErrorLine error={error ? actionError(error) : null} />
+  const message = feedbackOf(write.error, previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error)
+  if (!po.data || !vendor.data || pending.data === undefined) return <ErrorLine error={message} />
 
   const label = (a: VendorAccount) => `${a.bank_name ?? a.bank_code ?? ''} ${a.account_number_masked ?? ''}, ${a.account_name}`.trim()
   const p = pending.data
@@ -1023,7 +1027,7 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
     expiresOn={expiresOn || undefined}
     preview={preview.data && { ...preview.data, amount_vnd: po.data.total_vnd }}
     busy={busy}
-    error={error ? actionError(error) : null}
+    error={message}
     accountForm={<ProposedAccountForm busy={busy} submitLabel="Ghi nhận tài khoản công ty (chỉ nhận cọc)" onSubmit={(proposed) => write.mutate(() => createAccountChange(vendorId!, invoice.invoice_id, proposed, 'escrow_only'))} />}
     expiryField={<label className="block">
       <span className="text-xs text-muted">Ngày hết hạn cọc, quá hạn tự hoàn về ví</span>
@@ -1181,7 +1185,7 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
     </div>
   )
   if (storeManager) {
-    if (!order) return <ErrorLine error={po.error ? actionError(po.error) : 'Không tải được đơn đặt hàng. Vui lòng thử lại.'} />
+    if (!order) return <ErrorLine error={po.error ? loadError(po.error) : 'Không tải được đơn đặt hàng. Vui lòng thử lại.'} />
     if (!user.store_ids.includes(order.store_id)) return null
     return (
       <div className="space-y-3 text-[13px]">
@@ -1192,8 +1196,8 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
       </div>
     )
   }
-  const error = receive.error ?? escrow.error ?? po.error ?? preview.error
-  if (!escrow.data || !order) return <ErrorLine error={error ? actionError(error) : 'Không tải được cọc tạm giữ. Vui lòng thử lại.'} />
+  const message = feedbackOf(receive.error, escrow.error ?? po.error ?? preview.error)
+  if (!escrow.data || !order) return <ErrorLine error={message ?? 'Không tải được cọc tạm giữ. Vui lòng thử lại.'} />
 
   return <EscrowHeld
     amount_vnd={escrow.data.amount_vnd}
@@ -1205,7 +1209,7 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
     goods={goods}
     busy={receive.isPending}
     approveLoading={preview.isFetching || preview.isError}
-    error={staleError ?? (error ? actionError(error) : null)}
+    error={staleError ?? message}
     onConfirm={owner ? () => receive.mutate(order) : undefined}
     renderApprove={owner ? (onCancel) => preview.data && <RealApproveFlow
       invoice={invoice}

@@ -64,7 +64,7 @@ export async function listInvoices(): Promise<ApiInvoiceSummary[]> {
 
 export function toSummary(i: ApiInvoiceSummary, stores: Store[]): InvoiceSummary {
   return {
-    invoice_id: i.invoice_id, store_name: stores.find((s) => s.store_id === i.store_id)?.name ?? 'Chưa gắn quán', vendor_name: i.vendor_name,
+    invoice_id: i.invoice_id, store_name: stores.find((s) => s.store_id === i.store_id)?.name ?? (i.store_id ? 'Chưa tải được tên quán' : 'Chưa gắn quán'), vendor_name: i.vendor_name,
     symbol: i.symbol, number: i.number, total_vnd: i.total_vnd, status: i.status, severity: i.severity, reason_codes: i.reason_codes,
     due_on: i.scheduled_for ?? i.due_on, updated_at: i.updated_at,
   }

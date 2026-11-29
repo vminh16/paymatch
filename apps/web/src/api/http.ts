@@ -4,10 +4,12 @@ import { readSession } from '../lib/session'
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
-  constructor(status: number, code: string, message: string) {
+  readonly errors: { field: string; code: string }[]
+  constructor(status: number, code: string, message: string, errors: { field: string; code: string }[] = []) {
     super(message)
     this.status = status
     this.code = code
+    this.errors = errors
   }
 }
 
@@ -27,6 +29,6 @@ export async function http<T>(path: string, { method, body, token, headers: extr
   })
   const data = await res.json().catch(() => null)
   // Errors are RFC 9457 problem+json with a `code` (docs/05-api/README.md).
-  if (!res.ok) throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.detail ?? data?.title ?? res.statusText)
+  if (!res.ok) throw new ApiError(res.status, data?.code ?? 'HTTP_ERROR', data?.detail ?? data?.title ?? res.statusText, data?.errors ?? [])
   return data as T
 }

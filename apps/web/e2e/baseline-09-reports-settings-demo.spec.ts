@@ -1,6 +1,7 @@
+import type { Mandate, PlatformLimits } from '../src/api/operations'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { apiGet, stepUp, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -80,32 +81,52 @@ test('reports rail panel: history, daily summary, expenses (record only) with va
   err.expectNone()
 })
 
-test('mandate: rail summary, edit limits above the platform ceiling is refused, valid change needs step-up and bumps the version', async ({ page }) => {
-  const err = watchErrors(page)
+test('mandate reads live limits and rules; signed versions are intercepted', async ({ page }) => {
+  let saved: Mandate | undefined
+  let writes = 0
+  await page.route('**/m/approval-batches', (route) => route.fulfill({ status: 500, json: { code: 'UNEXPECTED_WRITE' } }))
+  await page.route('**/m/auto-pay-suspensions/*:lift', (route) => route.fulfill({ status: 500, json: { code: 'UNEXPECTED_WRITE' } }))
+  await page.route('**/m/mandate', (route) => saved ? route.fulfill({ json: saved }) : route.continue())
+  await page.route('**/m/mandates', async (route) => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    const { auth_proof, ...payload } = route.request().postDataJSON()
+    expect(auth_proof).toBeTruthy()
+    writes++
+    saved = { ...payload, mandate_id: current?.mandate_id ?? 'man_00000000000000000000000000', version: (current?.version ?? 0) + 1, signed: { at: new Date().toISOString() }, created_at: new Date().toISOString() }
+    await route.fulfill({ status: 201, json: saved })
+  })
   await signIn(page)
+  const limits = await apiGet<PlatformLimits>(page, '/m/platform-limits')
+  const current = await apiGet<Mandate>(page, '/m/mandate')
   const panel = await railPanel(page, 'Quy tắc chi tiền')
-  await expect(panel).toContainText('Tự chi trong hạn mức')
-  await expect(panel).toContainText('30.000.000đ')
-  await expect(panel).toContainText('Cấp nước Gia Định, Bao bì Minh Phát, Sữa Đồng Xanh') // QT-03 suspensions
+  await expect(panel).toContainText(`Phiên bản${current.version}`)
   await panel.getByRole('button', { name: 'Sửa quy tắc, mở lại tự chi' }).click()
   const pane = rightPane(page, 'Quy tắc chi tiền')
-  await expect(pane.getByText('Tự động hạ quyền: đang tạm dừng tự chi')).toBeVisible()
-  await shot(page, '13-mandate-pane')
-
-  await pane.getByLabel('Mỗi hóa đơn (triệu)').fill('60')
-  await expect(pane.getByRole('alert')).toContainText('Không vượt trần MoMo: 30.000.000đ mỗi hóa đơn, 50.000.000đ mỗi ngày')
-  await expect(pane.getByRole('button', { name: /Xác thực và lưu phiên bản 4/ })).toBeDisabled()
-  await pane.getByLabel('Mỗi hóa đơn (triệu)').fill('25')
+  const perInvoice = pane.getByLabel('Mỗi hóa đơn (triệu)')
+  await perInvoice.fill('')
+  await expect(pane.getByRole('alert')).toContainText('Nhập hạn mức hợp lệ')
+  await expect(pane.getByRole('button', { name: /Xác thực và lưu phiên bản/ })).toBeDisabled()
+  await perInvoice.fill(String(limits.auto_pay_per_invoice_vnd / 1_000_000 + 1))
+  await expect(pane.getByRole('alert')).toContainText('Không vượt trần MoMo')
+  const sign = pane.getByRole('button', { name: `Xác thực và lưu phiên bản ${current.version + 1}` })
+  await expect(sign).toBeDisabled()
+  const next = current.limits.per_invoice_vnd > 0 ? 0 : limits.auto_pay_per_invoice_vnd
+  await perInvoice.fill(String(next / 1_000_000))
+  await expect(perInvoice.locator('..')).toContainText(`Sẽ ký: ${next.toLocaleString('vi-VN')}đ`)
+  await expect(pane.getByText('Kênh thanh toán sẽ ký (chỉ đọc)')).toBeVisible()
+  await pane.getByText(current.mode === 'review_only' ? 'Hỏi trước khi chi' : 'Chỉ đối soát', { exact: true }).click()
   await expect(pane.getByRole('alert')).toHaveCount(0)
-  await pane.getByRole('button', { name: /Xác thực và lưu phiên bản 4/ }).click()
-  const hint = pane.getByText(/Môi trường thử: mã là/)
-  const otp = (await hint.innerText()).match(/\d{6}/)![0]
-  await pane.getByLabel('Mã OTP gửi tới số của chủ chuỗi').fill(otp)
-  await pane.getByRole('button', { name: 'Xác nhận' }).click()
-  await expect(pane.getByRole('status')).toContainText('Đã lưu phiên bản 4')
+  await sign.click()
+  await stepUp(page, pane)
+  await expect(pane.getByRole('status')).toHaveText(`Đã lưu phiên bản ${current.version + 1}.`)
+  expect(writes).toBe(1)
+  expect(saved!.channel_rules).toEqual(current.channel_rules)
+  expect(saved!.bulk_approvable).toEqual(current.bulk_approvable)
+  await expect(await railPanel(page, 'Quy tắc chi tiền')).toContainText(`Phiên bản${current.version + 1}`)
+  await perInvoice.fill(String((next + 1) / 1_000_000).replace('.', ','))
+  await expect(pane.getByText(/Đã lưu phiên bản/)).toHaveCount(0)
   await shot(page, '13-mandate-saved')
-  await expect((await railPanel(page, 'Quy tắc chi tiền'))).toContainText('25.000.000đ')
-  err.expectNone()
 })
 
 test('settings: theme dark/light, accent, avatar kind; persisted per user; sign-out clears data', async ({ page }) => {

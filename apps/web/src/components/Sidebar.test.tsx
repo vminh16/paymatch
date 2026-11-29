@@ -86,8 +86,8 @@ describe('Sidebar', () => {
 
     fireEvent.mouseLeave(screen.getByRole('navigation').parentElement!)
     await waitFor(() => expect(panel('Thông báo')).toBeNull())
-    expect(posts()).toEqual([
+    await waitFor(() => expect(posts()).toEqual([
       [`/m/notifications/${NOTIFICATIONS[0].notification_id}:read`, expect.objectContaining({ method: 'POST' })],
-    ])
+    ]))
   })
 })

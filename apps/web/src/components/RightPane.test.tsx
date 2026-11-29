@@ -101,7 +101,7 @@ describe('RightPane', () => {
     const fetch = vi.fn(storeManagerFetch())
     vi.stubGlobal('fetch', fetch)
     await showInvoice('inv_cups_0412')
-    expect(screen.getByText('Bao bì Mẫu')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Bao bì Mẫu')).toBeVisible())
     expect(screen.queryByText(/Kết luận của từng bot/)).toBeNull()
     expect(screen.queryByRole('button', { name: /^Duyệt|Từ chối/ })).toBeNull()
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/findings'))).toBe(false)
@@ -112,7 +112,7 @@ describe('RightPane', () => {
     vi.stubGlobal('fetch', vi.fn(storeManagerFetch(decisionFetch({ detail: { status }, actions: [] }))))
     await showInvoice('inv_cups_0412')
     expect(screen.queryByRole('heading', { name: /Biên nhận|Đã từ chối|Bị khóa: cách gỡ|Đường đi của khoản chi/ })).toBeNull()
-    expect(screen.getByText('Bao bì Mẫu')).toBeVisible()
+    await waitFor(() => expect(screen.getByText('Bao bì Mẫu')).toBeVisible())
     expect(screen.getByRole('button', { name: 'Hỏi Kế toán trưởng về hóa đơn này' })).toBeVisible()
   })
 
@@ -186,7 +186,7 @@ describe('RightPane', () => {
     await openApproval()
     startStepUp()
     await submitOtp('000000')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Mã OTP không đúng')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Xác thực chưa được chấp nhận. Hãy xác thực lại.')
     expect(posts().map(([url]) => url)).toEqual([CHALLENGE_API, VERIFY_API])
   })
 
@@ -231,7 +231,7 @@ describe('RightPane', () => {
     await openApproval()
     startStepUp()
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Phiên MoMo đã hết hạn.')
+    expect(alert).toHaveTextContent('Phiên đăng nhập đã hết hạn.')
     expect(alert).toHaveTextContent(/đăng nhập lại/i)
     expect(posts().map(([url]) => url)).toEqual([CHALLENGE_API])
   })
@@ -523,10 +523,12 @@ describe('RightPane', () => {
 
   it('shows the rejection without a letter or an error when the API returns 404', async () => {
     const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' }, hasAdjustment: false })
-    await waitFor(() => expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible())
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' })))
-    expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
+    await waitFor(() => {
+      expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
   })
 
   it('points at the problem field on the original invoice', async () => {
@@ -544,7 +546,7 @@ describe('RightPane', () => {
 
   it('shows the API queue without a bulk action based on sandbox invoices', async () => {
     show({ kind: 'queue' })
-    expect(await screen.findByRole('button', { name: /Bao bì Mẫu/ })).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: /Bao bì Mẫu/ })).toBeVisible())
     expect(screen.queryByRole('button', { name: /Duyệt hàng loạt/ })).toBeNull()
   })
   it('quotes the hidden instruction itself as evidence, marked as not followed', async () => {
@@ -565,12 +567,6 @@ describe('RightPane', () => {
     // milk 33,48 + cups 24,192 + pos 12 + syrup 8,424 + water 4,2 + ice 1,6 + bread 6,696 triệu; paid vegetables left out.
     expect(screen.getByText('90,6 tr')).toBeInTheDocument()
     expect(screen.getByText('91,4 tr')).toBeInTheDocument()
-  })
-
-  it('bulk approval lists only what the mandate allows', () => {
-    show({ kind: 'bulk' })
-    expect(screen.getByRole('button', { name: /Xác thực và duyệt 3 khoản/ })).toBeInTheDocument()
-    expect(screen.getAllByText('Lý do này phải duyệt từng khoản').length).toBeGreaterThan(0)
   })
 
   it('a purchase order shows it is still waiting for goods', () => {

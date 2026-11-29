@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as core from './core'
 import { evaluate } from './gate'
 import { SAMPLE_FILES, seedState } from './seed'
-import { mandateOf } from './state'
 
 let now = 0
 const advance = (ms: number) => {
@@ -155,7 +154,7 @@ describe('intelligence loop: upload → live investigation', () => {
   })
 })
 
-describe('reject, bulk, alerts, mandate', () => {
+describe('reject and alerts', () => {
   it('reject drafts a correction request from contract numbers', () => {
     const { adjustment_request } = core.reject('inv_cups_0412', 'PRICE_ABOVE_CONTRACT', null)
     expect(adjustment_request?.cited_lines).toEqual([1])
@@ -163,18 +162,6 @@ describe('reject, bulk, alerts, mandate', () => {
     expect(adjustment_request?.body).toContain('19.872.000') // 20 × 800 × 1.150đ + 8% VAT
   })
 
-  it('bulk approval takes only the eligible items and pays them', () => {
-    const p = core.bulkPreview()
-    expect(p.items.filter((i) => i.eligible).map((i) => i.invoice_id).sort()).toEqual(['inv_ice_0930', 'inv_office_0215', 'inv_paper_0502'])
-    core.bulkApprove(p.preview_id, sign(p.action_hash))
-    expect(inv('inv_ice_0930').scheduled_for).toBe('2026-11-30') // treasury keeps the due date
-    core.payNow('inv_ice_0930')
-    core.payNow('inv_office_0215')
-    settle()
-    expect(inv('inv_ice_0930').status).toBe('paid')
-    expect(inv('inv_office_0215').status).toBe('paid')
-    expect(core.dailySummary().bulk_approved.count).toBe(3)
-  })
 
   it('a cross alert pulls a scheduled payment back and requires a callback', () => {
     core.publishCrossAlert('ven_bread')
@@ -184,21 +171,8 @@ describe('reject, bulk, alerts, mandate', () => {
     expect(inv('inv_bread_0418').status).toBe('scheduled')
   })
 
-  it('mandate changes stay under platform ceilings and never bulk-approve red codes', () => {
-    const m = mandateOf(core.getState())
-    const above = { ...m, limits: { per_invoice_vnd: 40_000_000, per_day_vnd: 50_000_000 } }
-    expect(() => core.updateMandate(above, sign(core.mandateActionHash(above)))).toThrow(/trần/)
-    const red = { ...m, bulk_approvable: [{ reason_codes: ['PERSONAL_ACCOUNT'], max_amount_vnd: 1_000_000 }] }
-    expect(() => core.updateMandate(red, sign(core.mandateActionHash(red)))).toThrow(/đỏ/)
-    const ok = { ...m, mode: 'ask_first' as const }
-    expect(core.updateMandate(ok, sign(core.mandateActionHash(ok))).version).toBe(4)
-  })
 
-  it('lifting a QT-03 suspension needs step-up', () => {
-    expect(() => core.liftSuspension('ven_cups')).toThrow(core.ApiError)
-    core.liftSuspension('ven_cups', sign(core.liftActionHash('ven_cups')))
-    expect(core.getState().suspensions.find((s) => s.vendor_id === 'ven_cups')?.lifted_at).not.toBeNull()
-  })
+
 })
 
 describe('account, reports and expense records', () => {

@@ -79,6 +79,7 @@ const reply = (status: number, body: unknown) => Promise.resolve(new Response(JS
 
 // Unexpected calls return 404 so a test can notice them.
 export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Response> | null {
+  if (url === '/m/approval-queue') return reply(200, { groups: [{ key: 'fixture', label: 'Hàng chờ', count: 3, total_vnd: 91152000, bulk_approvable_count: 0, invoices: Object.values(INVOICES).map(summary) }] })
   if (url === '/m/stores') return reply(200, [STORE])
   if (url.startsWith('/m/invoices?')) return reply(200, { items: Object.values(INVOICES).map(summary), next_cursor: null })
   if (url.startsWith('/m/notifications?') && (init?.method ?? 'GET') === 'GET') {
