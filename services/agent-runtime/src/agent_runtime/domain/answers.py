@@ -191,6 +191,24 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
                 isinstance(t, dict) and t.get("tool_call_id") in queue_sources
                 and _blocked_waiting_claim(json.dumps(t, ensure_ascii=False), output["blocked_total_vnd"])
             )]
+        # Blocking 6: never present a partial pending total as complete when invoices lack an amount.
+        missing_pending = 0
+        if isinstance(output, dict):
+            if isinstance(output.get("pending_approval_missing_amount_count"), int):
+                missing_pending = output["pending_approval_missing_amount_count"]
+            elif isinstance(output.get("missing_amount_counts"), dict) and isinstance(
+                output["missing_amount_counts"].get("awaiting_approval"), int
+            ):
+                missing_pending = output["missing_amount_counts"]["awaiting_approval"]
+        if missing_pending > 0 and not re.search(
+            r"chưa có số tiền|thiếu số tiền|chưa đủ số tiền|chưa có tổng đầy đủ|chưa nhập số tiền",
+            parsed.text,
+            re.I,
+        ):
+            parsed.text = (
+                parsed.text.rstrip()
+                + f"\nLưu ý: có {missing_pending} hóa đơn chờ duyệt chưa có số tiền nên chưa có tổng đầy đủ."
+            )
 
     parsed.text = format_answer_dates(parsed.text)
     tables = _valid_items(parsed.tables or [], AnswerTableInput)
@@ -211,7 +229,9 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
     return FinalAnswer(submission=submission, stream_text=_mask(parsed.text, uncited))
 
 
-def _blocked_waiting_claim(text: str, blocked_total: int) -> bool:
+def _blocked_waiting_claim(text: str, blocked_total: int | None) -> bool:
+    if blocked_total is None:
+        return False
     positive_claim = re.sub(r"(?:không phải|không có) (?:là )?(?:khoản )?(?:đang chờ|chờ duyệt)", "", text, flags=re.I)
     return bool(re.search(r"(?:đang chờ|chờ duyệt|khoản chờ)", positive_claim, re.I)) and any(
         parse_number(token) == blocked_total for token in digit_tokens(text)

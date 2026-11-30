@@ -134,8 +134,16 @@ def humanize_question_text(
         return f"\ue000{len(atoms) - 1}\ue001"
 
     text = re.sub(r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|[\w+-]+(?:\.[\w-]+)+", protect, text, flags=re.I)
-    for name in sorted({n for n in (*business_names, *(labels or {}).values()) if n}, key=len, reverse=True):
-        text = re.sub(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", protect, text)
+    for name in sorted(
+        {n for n in (*business_names, *(labels or {}).values()) if n and any(ch.isalpha() for ch in n)},
+        key=len,
+        reverse=True,
+    ):
+        text = re.sub(
+            "\ue000\\d+\ue001|(?<![\\w-])" + re.escape(name) + r"(?![\w-])",
+            lambda m: m[0] if m[0].startswith("\ue000") else protect(m),
+            text,
+        )
     text = re.sub(r"(?<=Bot )system(?![\w-])", "Hệ thống", text)
     text = re.sub(r"\bPayment Gate\b", "cổng thanh toán PayMatch", text)
     text = re.sub(r"(mức độ\s+)(green|yellow|red)\b", lambda m: m[1] + {"green": "xanh", "yellow": "vàng", "red": "đỏ"}[m[2]], text)
@@ -162,7 +170,11 @@ def humanize_question_text(
     )
     text = pattern.sub(lambda m: catalog[m[0]], text)
     text = _TAG.sub(" ", _ID.sub("", text))
-    text = re.sub(r"\ue000(\d+)\ue001", lambda m: atoms[int(m[1])], text)
+    text = re.sub(
+        "\ue000(\\d+)\ue001",
+        lambda m: atoms[int(m[1])] if int(m[1]) < len(atoms) else m[0],
+        text,
+    )
     return re.sub(r"[ \t]+", " ", text)
 
 
@@ -175,7 +187,7 @@ def humanize_question_answer(
     business_names = tuple(
         cell for table in answer.get("tables", []) for row in table["rows"]
         for column, cell in zip(table["columns"], row)
-        if column.lower() in name_columns and isinstance(cell, str)
+        if column.lower() in name_columns and isinstance(cell, str) and any(ch.isalpha() for ch in cell)
     )
 
     def show(value: Any) -> Any:

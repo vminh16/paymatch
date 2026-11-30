@@ -1354,7 +1354,11 @@ def _dispatch_tool(
             params.append(ctx.store_ids)
         rows = conn.execute(
             f"""
-            SELECT status, COUNT(*) AS cnt, COALESCE(SUM(total_vnd), 0) AS total, MIN(due_on) AS min_due
+            SELECT status,
+                   COUNT(*) AS cnt,
+                   COALESCE(SUM(total_vnd), 0) AS total,
+                   COUNT(*) FILTER (WHERE total_vnd IS NULL) AS missing_cnt,
+                   MIN(due_on) AS min_due
             FROM core.invoices
             WHERE {' AND '.join(clauses)}
             GROUP BY status
@@ -1364,16 +1368,58 @@ def _dispatch_tool(
         by_status = {r["status"]: r for r in rows}
         pending = by_status.get("pending_approval")
         blocked = by_status.get("blocked")
-        pending_count, pending_total = (int(pending["cnt"]), int(pending["total"])) if pending else (0, 0)
-        blocked_count, blocked_total = (int(blocked["cnt"]), int(blocked["total"])) if blocked else (0, 0)
+
+        def _fmt_vnd_q(v: int) -> str:
+            return f"{format(v, ',').replace(',', '.')}đ"
+
+        pending_count = int(pending["cnt"]) if pending else 0
+        pending_missing = int(pending.get("missing_cnt", 0)) if pending else 0
+        pending_known_total = int(pending.get("total", pending.get("known_total", 0))) if pending else 0
+        pending_total = None if pending_missing > 0 else pending_known_total
+        if pending_missing > 0:
+            known_cnt = pending_count - pending_missing
+            if known_cnt > 0:
+                pending_summary = (
+                    f"Chờ duyệt: {pending_count} hóa đơn ({pending_missing} hóa đơn chưa có số tiền nên chưa có tổng đầy đủ; "
+                    f"{known_cnt} hóa đơn đã có số tiền tổng {_fmt_vnd_q(pending_known_total)})."
+                )
+            else:
+                pending_summary = (
+                    f"Chờ duyệt: {pending_count} hóa đơn (cả {pending_missing} hóa đơn đều chưa có số tiền nên chưa có tổng)."
+                )
+        else:
+            pending_summary = f"Chờ duyệt: {pending_count} hóa đơn, tổng {_fmt_vnd_q(pending_known_total)}."
+
+        blocked_count = int(blocked["cnt"]) if blocked else 0
+        blocked_missing = int(blocked.get("missing_cnt", 0)) if blocked else 0
+        blocked_known_total = int(blocked.get("total", blocked.get("known_total", 0))) if blocked else 0
+        blocked_total = None if blocked_missing > 0 else blocked_known_total
+        if blocked_missing > 0:
+            b_known_cnt = blocked_count - blocked_missing
+            if b_known_cnt > 0:
+                blocked_summary = (
+                    f"Bị chặn: {blocked_count} hóa đơn ({blocked_missing} hóa đơn chưa có số tiền nên chưa có tổng đầy đủ; "
+                    f"{b_known_cnt} hóa đơn đã có số tiền tổng {_fmt_vnd_q(blocked_known_total)}); không phải khoản chờ duyệt."
+                )
+            else:
+                blocked_summary = (
+                    f"Bị chặn: {blocked_count} hóa đơn ({blocked_missing} hóa đơn chưa có số tiền); không phải khoản chờ duyệt."
+                )
+        else:
+            blocked_summary = f"Bị chặn: {blocked_count} hóa đơn, tổng {_fmt_vnd_q(blocked_known_total)}; không phải khoản chờ duyệt."
+
         return {
-            "pending_approval_summary": f"Chờ duyệt: {pending_count} hóa đơn, tổng {format(pending_total, ',').replace(',', '.')}đ.",
-            "blocked_summary": f"Bị chặn: {blocked_count} hóa đơn, tổng {format(blocked_total, ',').replace(',', '.')}đ; không phải khoản chờ duyệt.",
+            "pending_approval_summary": pending_summary,
+            "blocked_summary": blocked_summary,
             "counts_by_status": {status: int(r["cnt"]) for status, r in by_status.items()},
             "pending_approval_count": pending_count,
             "pending_approval_total_vnd": pending_total,
+            "pending_approval_missing_amount_count": pending_missing,
+            "pending_approval_known_total_vnd": pending_known_total,
             "blocked_count": blocked_count,
             "blocked_total_vnd": blocked_total,
+            "blocked_missing_amount_count": blocked_missing,
+            "blocked_known_total_vnd": blocked_known_total,
             "nearest_due_on": fmt_date(pending["min_due"]) if pending else None,
         }
 

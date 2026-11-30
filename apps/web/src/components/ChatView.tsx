@@ -284,8 +284,8 @@ function AssistantMessage({ message, bot, onAction, onRetry }: { message: Messag
               <ul className="mt-2 list-inside list-disc">{cited.map((value, index) => <li key={index}>{humanize(value)}</li>)}</ul>
             </details>}
             {hiddenCount > 0 && <p className="mt-2 text-sm text-amber">[?]: {hiddenCount} giá trị không truy được nguồn nên đã bị ẩn.</p>}
-            {message.tables.map((t) => (
-              <DataTable key={t.title} table={t} humanize={humanize} />
+            {message.tables.map((t, idx) => (
+              <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={humanize} />
             ))}
             {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
@@ -325,7 +325,7 @@ function DataTable({ table, humanize }: { table: Message['tables'][number]; huma
             <tr key={r} className="border-t border-line">
               {row.map((cell, c) => (
                 <td key={c} className={cn('px-4 py-2 align-top whitespace-nowrap', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
-                  {typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^(?:trạng thái|kênh|nguồn|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
+                  {cell == null ? '—' : typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^(?:trạng thái|kênh|nguồn|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
                   {isQuote(cell) && <span className="mt-1 block text-[11.5px] font-medium text-red not-italic">Nguyên văn người bán viết. Hệ thống không làm theo.</span>}
                 </td>
               ))}

@@ -198,6 +198,109 @@ def test_build_daily_digest_computes_sources_severities_p1_p2_and_p4():
     assert sm_digest["due_vs_balance"]["remaining_vnd"] is None
     assert sm_digest["due_vs_balance"]["sufficient"] is None
     assert all(a["kind"] == "open_invoice" for a in sm_digest["suggested_actions"])
+    # Unambiguous summary_table_rows separate invoice_count and total_vnd
+    rows_by_label = {r["label"]: r for r in owner_digest["summary_table_rows"]}
+    assert rows_by_label["Hóa đơn điện nước"]["invoice_count"] == 1
+    assert rows_by_label["Hóa đơn điện nước"]["total_vnd"] == 10_000_000
+    assert rows_by_label["Hóa đơn điện nước"]["total_vnd_label"] == "10.000.000đ"
+    assert owner_digest["missing_amount_counts"] == {
+        "new_today": 0,
+        "awaiting_approval": 0,
+        "blocked": 0,
+        "due_window": 0,
+    }
+
+
+def test_daily_digest_flags_invoices_without_amount_and_question_display_preserves_vnd():
+    """Blocking 1 & 6:
+    - Pending invoice without amount (PDF) sets total_vnd=None, missing_amount_counts.awaiting_approval=1,
+      and explains the missing amount explicitly in summary_lines & summary_table_rows.
+    - humanize_question_answer with 'Số hóa đơn' string counts ('14','1','0') never corrupts dotted VND
+      strings into U+E000 placeholders or '0'/'1'.
+    """
+    from core.merchant.domain.question_display import humanize_question_answer
+
+    invoices = [
+        {
+            "invoice_id": "inv_01M88D3C06B97Y4G0S9W8BVKN1",
+            "source": "email",
+            "status": "pending_approval",
+            "severity": "yellow",
+            "reason_codes": ["PRICE_ABOVE_CONTRACT"],
+            "total_vnd": 43_550_000,
+            "received_at": _ts(8),
+            "due_on": date(2026, 11, 28),
+            "vendor_name": "Bao bì Việt",
+            "store_name": "Quán 01",
+            "symbol": "1C26TBB",
+            "number": "00000412",
+            "verification_required": False,
+            "has_held_escrow": False,
+        },
+        {
+            "invoice_id": "inv_01M88D3C06B97Y4G0S9W8BVKN2",
+            "source": "upload",
+            "status": "pending_approval",
+            "severity": "yellow",
+            "reason_codes": ["NON_XML_SOURCE"],
+            "total_vnd": None,
+            "received_at": _ts(9),
+            "due_on": date(2026, 11, 29),
+            "vendor_name": "Nhà in PDF",
+            "store_name": "Quán 01",
+            "symbol": "",
+            "number": "",
+            "verification_required": False,
+            "has_held_escrow": False,
+        },
+    ]
+    dig = build_daily_digest(
+        target_date=date(2026, 11, 26),
+        as_of=_ts(12),
+        due_days=7,
+        role="owner",
+        invoices=invoices,
+        payments_today=[],
+        paid_invoice_ids=set(),
+        mandate={"mode": "auto_pay"},
+        wallet_balance={"balance_vnd": 276_085_667, "as_of": _ts(12)},
+    )
+    assert dig["awaiting_approval"] == {"count": 2, "total_vnd": None}
+    assert dig["missing_amount_counts"]["awaiting_approval"] == 1
+    assert any("1 hóa đơn chưa có số tiền" in line for line in dig["summary_lines"])
+    awaiting_row = next(r for r in dig["summary_table_rows"] if r["label"] == "Chờ duyệt hiện tại")
+    assert awaiting_row["invoice_count"] == 2
+    assert awaiting_row["total_vnd"] is None
+    assert awaiting_row["missing_amount_count"] == 1
+    assert "1 hóa đơn chưa có số tiền" in awaiting_row["total_vnd_label"]
+
+    # Blocking 1 regression: 'Số hóa đơn' column with numeric strings ('14','1','0') must NOT corrupt dotted VND!
+    humanized = humanize_question_answer(
+        {
+            "text": "Hóa đơn điện nước: 1 hóa đơn, 4.214.333đ. Xanh: 2 hóa đơn, 38.500.000đ. Số dư ví: 276.085.667đ.",
+            "citations": [{"tool_call_id": "tcl_01M88D3C06B97Y4G0S9W8BVKN1", "values": ["4.214.333", "38.500.000", "276.085.667"]}],
+            "tables": [
+                {
+                    "title": "Hóa đơn mới theo nguồn",
+                    "columns": ["Nguồn", "Số hóa đơn", "Tổng tiền"],
+                    "rows": [
+                        ["Email", "14", "Chưa đủ dữ liệu"],
+                        ["Hóa đơn điện nước", "1", "4.214.333đ"],
+                        ["Tải lên", "0", "0đ"],
+                    ],
+                    "tool_call_id": "tcl_01M88D3C06B97Y4G0S9W8BVKN1",
+                }
+            ],
+            "proposed_actions": [],
+            "unverified_values": [],
+        },
+        labels={"chief-accountant": "Kế toán trưởng"},
+    )
+    assert "4.214.333đ" in humanized["text"]
+    assert "38.500.000đ" in humanized["text"]
+    assert "276.085.667đ" in humanized["text"]
+    assert humanized["tables"][0]["rows"][1][2] == "4.214.333đ"
+    assert "\ue000" not in str(humanized) and "\ue001" not in str(humanized)
 
 
 def test_build_daily_digest_sanitizes_untrusted_xml_symbol_and_number():

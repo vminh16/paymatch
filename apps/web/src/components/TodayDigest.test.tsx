@@ -7,6 +7,7 @@ import App from '../App'
 import { saveSession } from '../lib/session'
 import { CHALLENGE_API, VERIFY_API, fakeFetch } from '../test/api-fixtures'
 import { RightPane } from './RightPane'
+import { ChatView } from './ChatView'
 import { TodayDigestCard, TodayDigestPane } from './TodayDigest'
 
 const DIGEST_OWNER: DailyDigest = {
@@ -496,5 +497,94 @@ describe('TodayDigestCard and TodayDigestPane', () => {
     expect(within(pane).queryByText('Bao bì Mẫu')).toBeNull()
     fireEvent.click(within(pane).getByRole('button', { name: 'Xem toàn bộ hàng chờ' }))
     await waitFor(() => expect(onPane).toHaveBeenCalledWith({ kind: 'queue' }))
+  })
+
+  it('renders AssistantMessage daily_digest tables with exact VND amounts and zero undefined (Blocking 1)', async () => {
+    setRole('owner')
+    vi.stubGlobal('fetch', vi.fn(fakeFetch))
+
+    const conversation = {
+      conversation_id: 'cnv_digest_1',
+      user_id: 'usr_owner',
+      title: 'Hôm nay có gì?',
+      status: 'open' as const,
+      context: { bot_id: 'chief-accountant' as const },
+      created_at: '2026-11-26T09:00:00+07:00',
+      updated_at: '2026-11-26T09:00:10+07:00',
+      messages: [
+        {
+          message_id: 'cmg_u1',
+          conversation_id: 'cnv_digest_1',
+          job_id: null,
+          role: 'user' as const,
+          text: 'Hôm nay có gì?',
+          status: 'completed' as const,
+          citations: [],
+          unverified_values: [],
+          tables: [],
+          proposed_actions: [],
+          created_at: '2026-11-26T09:00:00+07:00',
+        },
+        {
+          message_id: 'cmg_a1',
+          conversation_id: 'cnv_digest_1',
+          job_id: null,
+          role: 'assistant' as const,
+          text: 'Hóa đơn điện nước: 1 hóa đơn, 4.214.333đ. Xanh: 2 hóa đơn, 38.500.000đ. Số dư ví: 276.085.667đ.',
+          status: 'completed' as const,
+          citations: [{ tool_call_id: 'tcl_1', values: ['4.214.333', '38.500.000', '276.085.667'] }],
+          unverified_values: [],
+          tables: [
+            {
+              title: 'Hóa đơn mới theo nguồn',
+              columns: ['Nguồn', 'Số hóa đơn', 'Tổng tiền'],
+              rows: [
+                ['Email', '14', 'Chưa đủ dữ liệu'],
+                ['Hóa đơn điện nước', '1', '4.214.333đ'],
+                ['Tải lên', '0', '0đ'],
+              ],
+              tool_call_id: 'tcl_1',
+            },
+            {
+              title: 'Tổng quan trong ngày',
+              columns: ['Nội dung', 'Số lượng', 'Tổng tiền'],
+              rows: [
+                ['Xanh (không có vấn đề)', '2', '38.500.000đ'],
+                ['Đỏ (bị chặn)', '5', '83.120.000đ'],
+                ['Tự chi hôm nay', '2', '38.500.000đ'],
+                ['Bị chặn hiện tại', '5', '83.120.000đ'],
+                ['Số dư ví', '—', '276.085.667đ'],
+              ],
+              tool_call_id: 'tcl_1',
+            },
+          ],
+          proposed_actions: [],
+          created_at: '2026-11-26T09:00:10+07:00',
+        },
+      ],
+    }
+
+    const view = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ChatView
+          conversation={conversation}
+          bot="chief-accountant"
+          sending={false}
+          onSend={vi.fn()}
+          onNew={vi.fn()}
+          onAction={vi.fn()}
+          onUpload={vi.fn()}
+          onOpenInvoice={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Hóa đơn mới theo nguồn')).toBeInTheDocument()
+    expect(screen.getAllByText('4.214.333đ').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('38.500.000đ').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('83.120.000đ').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('276.085.667đ').length).toBeGreaterThanOrEqual(1)
+    expect(view.container.textContent).not.toContain('undefined')
+    expect(view.container.textContent).not.toMatch(/[\uE000\uE001]/)
   })
 })

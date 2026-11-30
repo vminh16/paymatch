@@ -586,3 +586,159 @@ def test_today_digest_question_flow_calls_daily_digest_and_core_strips_uncited_n
     assert "40.000.000đ" in verified.text
     assert len(verified.tables) == 1
     assert verified.tables[0]["rows"][0] == ["Tự chi", 1, 10000000]
+
+
+def test_fake_llm_daily_digest_wrong_number_in_table_and_missing_amount_guardrail():
+    """Blocking 1 & 6:
+    - Core's verify_answer strips any fabricated number in text AND table cells (not in daily_digest).
+    - Humanizing tables whose count column is named 'Số hóa đơn' with string digits never corrupts VND amounts.
+    - When queue_status reports pending invoices missing an amount (PDF), the answer MUST flag them.
+    """
+    from core.merchant.domain.conversation_answer import verify_answer
+    from core.merchant.domain.question_display import humanize_question_answer
+
+    # Part A: daily_digest with a wrong number (9.999.999đ) in text & table + real dotted VND amounts
+    digest_out = {
+        "date": "2026-11-26",
+        "as_of": "2026-11-26T09:00:00+07:00",
+        "new_today": {"count": 15, "total_vnd": None},
+        "new_by_source": [
+            {"source": "email", "source_label": "Email", "count": 14, "total_vnd": None},
+            {"source": "bill_pay", "source_label": "Hóa đơn điện nước", "count": 1, "total_vnd": 4214333},
+            {"source": "upload", "source_label": "Tải lên", "count": 0, "total_vnd": 0},
+        ],
+        "by_severity": [
+            {"severity": "green", "label": "Xanh (không có vấn đề)", "count": 2, "total_vnd": 38500000, "share_pct": 13.33},
+            {"severity": "yellow", "label": "Vàng (cần xem xét)", "count": 8, "total_vnd": None, "share_pct": 53.33},
+            {"severity": "red", "label": "Đỏ (bị chặn)", "count": 5, "total_vnd": 83120000, "share_pct": 33.33},
+            {"severity": "pending", "label": "Đang kiểm tra", "count": 0, "total_vnd": 0, "share_pct": 0.0},
+        ],
+        "auto_paid_today": {"count": 2, "total_vnd": 38500000},
+        "auto_paid_payments": [],
+        "blocked": {"count": 5, "total_vnd": 83120000},
+        "blocked_invoices": [],
+        "awaiting_approval": {"count": 6, "total_vnd": None},
+        "awaiting_approval_invoices": [],
+        "bulk_eligible": {"count": 0, "total_vnd": 0},
+        "bulk_eligible_invoice_ids": [],
+        "approval_guidance": "Chủ chuỗi duyệt chi.",
+        "can_approve": True,
+        "can_bulk_approve": False,
+        "due_vs_balance": {
+            "window_days": 7,
+            "from": "2026-11-26",
+            "to": "2026-12-02",
+            "due": {"count": 0, "total_vnd": 0},
+            "undated": {"count": 0, "total_vnd": 0},
+            "wallet_balance_vnd": 276085667,
+            "wallet_as_of": "2026-11-26T09:00:00+07:00",
+            "remaining_vnd": 276085667,
+            "sufficient": True,
+            "days": [],
+        },
+        "summary_lines": [],
+        "scope_note": "Tính theo 26/11/2026.",
+        "suggested_actions": [],
+        "missing_amount_counts": {"new_today": 1, "awaiting_approval": 1, "blocked": 0, "due_window": 0},
+        "summary_table_rows": [
+            {"group": "new_by_source", "label": "Hóa đơn điện nước", "invoice_count": 1, "total_vnd": 4214333, "total_vnd_label": "4.214.333đ", "missing_amount_count": 0},
+            {"group": "by_severity", "label": "Xanh (không có vấn đề)", "invoice_count": 2, "total_vnd": 38500000, "total_vnd_label": "38.500.000đ", "missing_amount_count": 0},
+        ],
+    }
+    server = FakeInternalApiServer()
+    fix = _job(
+        611,
+        context=_context([{"role": "user", "text_trusted": "Hôm nay có gì?"}]),
+        supervisor_tools=[_tool("daily_digest")],
+        tool_outputs={"daily_digest": digest_out},
+    )
+    server.enqueue_job(fix)
+    tcl = _sup_tcl(fix.job_id, "daily_digest")
+    llm = FakeLLM(
+        by_agent={
+            "chief-accountant": [
+                _call("daily_digest"),
+                _answer(
+                    "Hóa đơn điện nước: 1 hóa đơn, 4.214.333đ. Xanh: 2 hóa đơn, 38.500.000đ. "
+                    "Số bịa không có trong tool: 9.999.999đ.",
+                    tables=[
+                        {
+                            "title": "Hóa đơn mới theo nguồn",
+                            "columns": ["Nguồn", "Số hóa đơn", "Tổng tiền"],
+                            "rows": [
+                                ["Email", "14", "Chưa đủ dữ liệu"],
+                                ["Hóa đơn điện nước", "1", "4.214.333đ"],
+                                ["Tải lên", "0", "0đ"],
+                                ["Bịa đặt", "1", "9.999.999đ"],
+                            ],
+                            "tool_call_id": tcl,
+                        }
+                    ],
+                ),
+            ]
+        }
+    )
+    outcome = asyncio.run(_run(server, llm))
+    assert outcome is not None and outcome.status == "completed"
+    answer = _answer_body(server, fix.job_id)
+    verified = verify_answer(answer, {tcl: digest_out})
+    assert "9.999.999" in verified.unverified_values
+    assert "9.999.999" not in verified.text
+    assert verified.tables[0]["rows"][3][2] == "[?]"
+    displayed = humanize_question_answer(
+        {
+            "text": verified.text,
+            "citations": verified.citations,
+            "tables": verified.tables,
+            "proposed_actions": [],
+            "unverified_values": verified.unverified_values,
+        }
+    )
+    assert "4.214.333đ" in displayed["text"]
+    assert "38.500.000đ" in displayed["text"]
+    assert displayed["tables"][0]["rows"][1][2] == "4.214.333đ"
+    assert "\ue000" not in str(displayed) and "undefined" not in str(displayed)
+
+    # Part B (Blocking 6): queue_status flags 1 pending PDF without an amount; fake LLM omits it -> runtime appends notice!
+    server2 = FakeInternalApiServer()
+    fix2 = _job(
+        612,
+        context=_context([{"role": "user", "text_trusted": "Số dư có đủ trả các khoản đang chờ không?"}]),
+        supervisor_tools=[_tool("queue_status"), _tool("account_balance")],
+        tool_outputs={
+            "queue_status": {
+                "pending_approval_summary": "Chờ duyệt: 3 hóa đơn (1 hóa đơn chưa có số tiền nên chưa có tổng đầy đủ; 2 hóa đơn đã có số tiền tổng 43.550.000đ).",
+                "blocked_summary": "Bị chặn: 0 hóa đơn, tổng 0đ; không phải khoản chờ duyệt.",
+                "counts_by_status": {"pending_approval": 3},
+                "pending_approval_count": 3,
+                "pending_approval_total_vnd": None,
+                "pending_approval_missing_amount_count": 1,
+                "pending_approval_known_total_vnd": 43550000,
+                "blocked_count": 0,
+                "blocked_total_vnd": 0,
+                "blocked_missing_amount_count": 0,
+                "blocked_known_total_vnd": 0,
+                "nearest_due_on": "2026-11-28",
+            },
+            "account_balance": {
+                "wallet_id": make_ulid("wal", 1),
+                "balance_vnd": 276085667,
+                "as_of": "2026-11-26T09:00:00+07:00",
+            },
+        },
+    )
+    server2.enqueue_job(fix2)
+    llm2 = FakeLLM(
+        by_agent={
+            "chief-accountant": [
+                _call("queue_status", "q1"),
+                _call("account_balance", "q2"),
+                _answer("Hiện có 3 hóa đơn chờ duyệt, tổng 43.550.000đ; số dư ví là 276.085.667đ."),
+            ]
+        }
+    )
+    outcome2 = asyncio.run(_run(server2, llm2))
+    assert outcome2 is not None and outcome2.status == "completed"
+    ans2 = _answer_body(server2, fix2.job_id)
+    assert "1 hóa đơn chờ duyệt chưa có số tiền" in ans2["text"]
+    assert "chưa có tổng đầy đủ" in ans2["text"]
