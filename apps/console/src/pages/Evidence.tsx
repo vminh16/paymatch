@@ -14,7 +14,7 @@ import type {
 } from '../api/types'
 import { cn } from '../lib/cn'
 import { vnd, when } from '../lib/format'
-import { botLabel, reasonLabel, toolLabel } from '../lib/labels'
+import { botLabel, reasonLabel, TICKET_PLACEHOLDER, toolLabel } from '../lib/labels'
 import { Button, Card, Dialog, Empty, LoadError, PageHead, Pill, Section, Table, Td } from '../lib/ui'
 import { useSession } from '../Shell'
 
@@ -489,7 +489,11 @@ export function AccessLog() {
                   <Td className="whitespace-nowrap text-muted">{when(x.accessed_at)}</Td>
                   <Td>{sanitizeDisplayText(x.staff_name) || 'Nhân viên'}</Td>
                   <Td className="font-mono text-[12.5px]">
-                    {safeTicket ? safeTicket : <span className="text-red">Thiếu ticket</span>}
+                    {safeTicket && !TICKET_PLACEHOLDER[safeTicket] ? (
+                      safeTicket
+                    ) : (
+                      <span className="font-sans text-red">{TICKET_PLACEHOLDER[safeTicket] ?? 'Thiếu mã ticket'}</span>
+                    )}
                   </Td>
                   <Td className="whitespace-nowrap text-muted">
                     {RESOURCE_TYPE_LABEL[x.resource_type] ?? 'Bằng chứng'}
