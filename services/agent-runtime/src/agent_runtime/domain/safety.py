@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from decimal import Decimal as PyDecimal, InvalidOperation
 from typing import Any, get_args, get_origin
@@ -517,14 +518,24 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
 
 
 _ACCOUNT_LIKE_RE = re.compile(r"\d{9,}")
-# Account numbers written in groups ("0123 456 789", "0123.456.789", "0123-456-789") are also read joined. Only a
-# space, dot or dash joins groups; comma, semicolon, slash and newline separate numbers, so a merchant code and a foreign
-# account cannot be glued into the verified one. Raw runs and joined runs are both checked.
-_DIGIT_SEPARATORS_RE = re.compile(r"(?<=\d)[ .\-]+(?=\d)")
-
-
+# Fail-closed reading of account numbers: after NFKC, the text is cut at every Unicode letter and each letter-free piece
+# keeps only its digits, so no separator (NBSP, thin space, any dash or minus, comma...) can split or disguise a number.
+# Raw digit runs are candidates too. This over-blocks on purpose: e.g. a phone number in an email keeps the invoice red.
 def _account_candidates(text: str) -> set[str]:
-    return set(_ACCOUNT_LIKE_RE.findall(text)) | set(_ACCOUNT_LIKE_RE.findall(_DIGIT_SEPARATORS_RE.sub("", text)))
+    normalized = unicodedata.normalize("NFKC", text)
+    pieces: list[str] = []
+    current: list[str] = []
+    for ch in normalized:
+        if unicodedata.category(ch).startswith("L"):
+            pieces.append("".join(current))
+            current = []
+        elif ch.isdigit():
+            current.append(ch)
+    pieces.append("".join(current))
+    joined = {p for p in pieces if len(p) >= 9}
+    return joined | set(_ACCOUNT_LIKE_RE.findall(normalized))
+
+
 _CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
 
 

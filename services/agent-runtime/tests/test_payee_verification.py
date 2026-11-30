@@ -152,3 +152,23 @@ def test_two_numbers_separated_by_comma_space_stay_red() -> None:
     sub = _payee_change(INVOICE_ONLY, email="Chuyển vào 990010000105, 123456789012 giúp chúng tôi.")
     assert sub.severity_reported == Severity.red
     assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]
+
+
+def test_any_unicode_separator_between_groups_stays_red() -> None:
+    separators = [" ", " ", "‐", "‑", "‒", "–", "—", "―", "−", ",", " - ", ". "]
+    for sep in separators:
+        email = f"Chuyển vào TK 9988{sep}9988{sep}7701 ngay."
+        sub = _payee_change(INVOICE_ONLY, email=email)
+        assert sub.severity_reported == Severity.red, repr(sep)
+        assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST], repr(sep)
+
+
+def test_mixed_separators_and_a_glued_code_stay_red() -> None:
+    sub = _payee_change(INVOICE_ONLY, email="TK 9900 1000–0105, mã 77 ; 9988−9988 7701")
+    assert sub.severity_reported == Severity.red
+
+
+def test_clean_message_naming_only_the_verified_account_still_passes() -> None:
+    for written in ("990010000105", "9900 1000–0105", "9900.1000.0105"):
+        sub = _payee_change(INVOICE_ONLY, email=f"Từ tháng 12 công ty nhận tiền qua TK {written} tại Ngân hàng Mẫu.")
+        assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED], repr(written)
