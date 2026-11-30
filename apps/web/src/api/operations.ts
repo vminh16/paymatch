@@ -1,6 +1,6 @@
 import { ApiError, http } from './http'
 import type { ApiInvoiceSummary } from './invoices'
-import type { Channel, InvoiceType } from '../sandbox/model'
+import type { Channel, InvoiceType } from '../api/model'
 
 export type MandatePayload = {
   mode: 'review_only' | 'ask_first' | 'auto_pay'

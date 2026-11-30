@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { readSession } from '../lib/session'
-import type { JobEvent } from '../sandbox/model'
+import type { JobEvent } from '../api/model'
 import { ApiError } from './http'
 import { getFindings, getInvoice, listInvoices, listStores, toInvoiceView, toSummary } from './invoices'
 import { getJob, listInvoiceJobs } from './jobs'

@@ -3,24 +3,25 @@ import { displayText } from '../lib/display-text'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
 import { createEscrow, getEscrow, getEscrowPreview } from '../api/escrows'
 import { ApiError } from '../api/http'
 import { operationMessage } from '../api/operation-errors'
 import { listStores, type MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
-import { confirmGoodsReceipt, getPurchaseOrder, type PurchaseOrderDetail } from '../api/purchase-orders'
+import { getPurchaseOrder } from '../api/purchase-orders'
+import { forgetReceiptKey, useConfirmGoodsReceipt } from '../api/goods-receipts'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
 import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
 import { reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
-import { dayLabel, shortTime, vnd } from '../lib/format'
+import { dayLabel, quantity, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
 import * as core from '../sandbox/core'
-import type { Invoice, JobEvent, Verification } from '../sandbox/model'
+import type { Invoice, JobEvent, Verification } from '../api/model'
 import { unlockOf, UNLOCK_TEXT } from '../lib/unlock'
 import { useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
@@ -1172,18 +1173,14 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
     refetchOnReconnect: false,
     retry: false,
   })
-  const receive = useMutation({
-    mutationFn: (order: PurchaseOrderDetail) => confirmGoodsReceipt(order),
-    onSettled: () => Promise.all([
-      qc.invalidateQueries({ queryKey: ['purchase-order', poId] }),
-      qc.invalidateQueries({ queryKey: ['escrow'] }),
-      invalidateInvoice(qc, id),
-    ]),
-  })
+  const receive = useConfirmGoodsReceipt(poId ?? '', () => Promise.all([qc.invalidateQueries({ queryKey: ['escrow'] }), invalidateInvoice(qc, id)]))
   const order = po.data
   const receipt = order?.goods_receipts[0]
+  useEffect(() => { if (receipt && poId) forgetReceiptKey(poId) }, [receipt, poId])
+  // A refetch that shows the receipt settles an earlier unknown outcome.
+  const receiveError = receipt ? null : receive.error
   const store = stores.data?.find((x) => x.store_id === order?.store_id)?.name
-  const goods = order?.lines.map((l) => `${Number(l.quantity)} ${l.sku}`).join(', ') ?? ''
+  const goods = order?.lines.map((l) => `${quantity(l.quantity)} ${l.name}`).join(', ') ?? ''
   if (po.isLoading || (!storeManager && escrow.isLoading)) return (
     <div role="status" className="space-y-3 motion-safe:animate-pulse">
       <span className="sr-only">Đang tải cọc tạm giữ</span>
@@ -1199,11 +1196,11 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
         {receipt
           ? <Steps steps={[{ label: 'Đã xác nhận nhận hàng', meta: shortTime(receipt.confirmed_at), state: 'done' }]} />
           : <GoodsReceiptConfirm goods={goods} busy={receive.isPending} onConfirm={() => receive.mutate(order)} />}
-        <ErrorLine error={receive.error ? actionError(receive.error) : null} />
+        <ErrorLine error={receiveError ? actionError(receiveError) : null} />
       </div>
     )
   }
-  const message = feedbackOf(receive.error, escrow.error ?? po.error ?? preview.error)
+  const message = feedbackOf(receiveError, escrow.error ?? po.error ?? preview.error)
   if (!escrow.data || !order) return <ErrorLine error={message ?? 'Không tải được cọc tạm giữ. Vui lòng thử lại.'} />
 
   return <EscrowHeld

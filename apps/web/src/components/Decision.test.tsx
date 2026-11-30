@@ -278,11 +278,12 @@ it('confirms the goods receipt for the held escrow and enables the release appro
   const { posts } = showEscrow({ stage: 'held' })
   expect(await screen.findByText(/Đang giữ cọc 8.424.000đ tại MoMo/)).toBeVisible()
   await waitFor(() => expect(screen.getByRole('button', { name: 'Duyệt giải ngân 8.424.000đ' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: /Xác nhận đã nhận đủ 120 SUG-LIQ/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Xác nhận đã nhận đủ 120 Đường nước 25kg/ }))
   await waitFor(() => expect(posts()).toEqual([['/m/goods-receipts', {
     purchase_order_id: 'po_fixture', store_id: 'sto_q1', lines: [{ sku: 'SUG-LIQ', quantity_received: '120.000000' }],
   }]]))
   await waitFor(() => expect(screen.queryByRole('button', { name: /Xác nhận đã nhận đủ/ })).toBeNull())
+  expect(screen.queryByText(/SUG-LIQ/)).toBeNull()
 })
 
 it('lets a store manager confirm goods for their store without reading escrow or exposing payment controls', async () => {
@@ -290,7 +291,7 @@ it('lets a store manager confirm goods for their store without reading escrow or
   const fetch = vi.fn(storeManagerFetch(escrowFetch({ stage: 'held' })))
   vi.stubGlobal('fetch', fetch)
   render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={ESCROW_INVOICE_ID} /></QueryClientProvider>)
-  const name = /Xác nhận đã nhận đủ 120 SUG-LIQ/
+  const name = /Xác nhận đã nhận đủ 120 Đường nước 25kg/
   fireEvent.click(await screen.findByRole('button', { name }))
   await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull())
   const writes = fetch.mock.calls.filter(([, init]) => init?.method === 'POST')
@@ -337,4 +338,17 @@ it('A4 stops the invoice investigation stream when REST reports a terminal job',
   await screen.findByLabelText('Không có vấn đề')
   await act(async () => { await new Promise((r) => setTimeout(r, 2300)) })
   expect(fetch.mock.calls.filter(([url]) => url === `${path}/events`).length).toBeLessThanOrEqual(1)
+})
+
+it('T11c2 the escrow confirm shares the purchasing caches and the stored receipt key', async () => {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role: 'store_manager', store_ids: ['sto_q1'] } })
+  vi.stubGlobal('fetch', vi.fn(storeManagerFetch(escrowFetch({ stage: 'held' }))))
+  const client = new QueryClient()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  render(<QueryClientProvider client={client}><DecisionArea invoiceId={ESCROW_INVOICE_ID} /></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: /Xác nhận đã nhận đủ 120 Đường nước 25kg/ }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Xác nhận đã nhận đủ/ })).toBeNull())
+  const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))
+  for (const key of ['["purchase-order","po_fixture"]', '["purchase-orders"]', '["goods-receipts"]']) expect(keys).toContain(key)
+  expect(Object.keys(sessionStorage).some((k) => k.startsWith('paymatch.goods-receipt-key.'))).toBe(false)
 })

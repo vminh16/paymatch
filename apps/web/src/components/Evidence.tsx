@@ -1,6 +1,6 @@
 import { displayText } from '../lib/display-text'
 import { documentText } from '../lib/document-text'
-import type { Evidence } from '../sandbox/model'
+import type { Evidence } from '../api/model'
 
 // Seller quotations stay untrusted and render as text with Vietnamese display labels.
 export function EvidenceList({ items }: { items: Evidence[] }) {

@@ -20,5 +20,11 @@ export function dayLabel(date: string): string {
   return `${WEEKDAY[d.getUTCDay()]} ${date.slice(8, 10)}/${date.slice(5, 7)}`
 }
 
+// Decimal quantities arrive as strings with up to 6 places; show every significant digit.
+export const quantity = (value: string) => Number(value).toLocaleString('vi-VN', { maximumFractionDigits: 6 })
+
+// A timestamp's calendar day in Vietnam time, labelled like dayLabel.
+export const orderDay = (iso: string) => dayLabel(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(iso)))
+
 // "31,6 tr" for chart labels where the full amount would not fit.
 export const millions = (n: number) => `${(n / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`

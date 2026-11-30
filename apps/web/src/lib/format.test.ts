@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { dayLabel, millions, shortTime, vnd } from './format'
+import { dayLabel, millions, orderDay, quantity, shortTime, vnd } from './format'
 
 describe('shortTime', () => {
   it('labels a missing timestamp without inventing a date', () => expect(shortTime('')).toBe('Chưa có thời gian cập nhật'))
@@ -26,4 +26,12 @@ describe('dayLabel', () => {
 
 describe('millions', () => {
   it('shortens to one decimal', () => expect(millions(31_600_000)).toBe('31,6 tr'))
+})
+
+it('orderDay reads the order day in Vietnam time', () => expect(orderDay('2026-11-24T18:30:00Z')).toBe(dayLabel('2026-11-25')))
+
+it('quantity keeps small decimals and trims zeros', () => {
+  expect(quantity('0.0001')).toBe('0,0001')
+  expect(quantity('120.000000')).toBe('120')
+  expect(quantity('2.5')).toBe('2,5')
 })

@@ -4932,11 +4932,32 @@ components:
         items:
           type: array
           items:
-            $ref: ../schemas/vendor.schema.json
+            $ref: '#/components/schemas/MerchantVendorSummary'
         next_cursor:
           type:
           - string
           - 'null'
+    MerchantVendorSummary:
+      type: object
+      additionalProperties: false
+      description: Vendor kèm trạng thái tài khoản nhận tiền tốt nhất (verified hơn escrow_only; null khi chưa có tài khoản đang dùng).
+      required: [vendor_id, name, tax_id, phone_on_file_masked, status, created_at, account_status]
+      properties:
+        vendor_id:
+          $ref: ../schemas/vendor.schema.json#/properties/vendor_id
+        name:
+          $ref: ../schemas/vendor.schema.json#/properties/name
+        tax_id:
+          $ref: ../schemas/vendor.schema.json#/properties/tax_id
+        phone_on_file_masked:
+          $ref: ../schemas/vendor.schema.json#/properties/phone_on_file_masked
+        status:
+          $ref: ../schemas/vendor.schema.json#/properties/status
+        created_at:
+          $ref: ../schemas/vendor.schema.json#/properties/created_at
+        account_status:
+          type: [string, 'null']
+          enum: [verified, escrow_only, null]
     VendorDetail:
       type: object
       additionalProperties: false
@@ -5733,16 +5754,20 @@ components:
     PurchaseOrderDetail:
       type: object
       additionalProperties: false
-      required: [purchase_order_id, vendor_id, store_id, lines, total_vnd, status, created_by, created_at, goods_receipts, invoices]
+      required: [purchase_order_id, vendor_id, vendor_name, store_id, store_name, lines, total_vnd, status, created_by, created_at, goods_receipts, invoices]
       properties:
         purchase_order_id:
           $ref: '../schemas/purchase-order.schema.json#/properties/purchase_order_id'
         vendor_id:
           $ref: '../schemas/purchase-order.schema.json#/properties/vendor_id'
+        vendor_name:
+          $ref: '#/components/schemas/MerchantPurchaseOrder/properties/vendor_name'
         store_id:
           $ref: '../schemas/purchase-order.schema.json#/properties/store_id'
+        store_name:
+          $ref: '#/components/schemas/MerchantPurchaseOrder/properties/store_name'
         lines:
-          $ref: '../schemas/purchase-order.schema.json#/properties/lines'
+          $ref: '#/components/schemas/MerchantPurchaseOrder/properties/lines'
         total_vnd:
           $ref: '../schemas/purchase-order.schema.json#/properties/total_vnd'
         status:
@@ -5808,6 +5833,52 @@ components:
             $ref: '../schemas/escrow.schema.json'
         next_cursor:
           type: [string, 'null']
+    MerchantPurchaseOrderLine:
+      type: object
+      additionalProperties: false
+      required: [sku, name, quantity, unit_price]
+      properties:
+        sku:
+          $ref: '../schemas/purchase-order.schema.json#/properties/lines/items/properties/sku'
+        name:
+          type: string
+          minLength: 1
+          description: Tên mặt hàng theo hợp đồng của nhà cung cấp, để hiển thị thay cho SKU.
+        quantity:
+          $ref: '../schemas/purchase-order.schema.json#/properties/lines/items/properties/quantity'
+        unit_price:
+          $ref: '../schemas/purchase-order.schema.json#/properties/lines/items/properties/unit_price'
+    MerchantPurchaseOrder:
+      type: object
+      additionalProperties: false
+      description: PurchaseOrder kèm tên hiển thị cho web merchant; payload internal-api giữ nguyên purchase-order.schema.json.
+      required: [purchase_order_id, vendor_id, vendor_name, store_id, store_name, lines, total_vnd, status, created_by, created_at]
+      properties:
+        purchase_order_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/purchase_order_id'
+        vendor_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/vendor_id'
+        vendor_name:
+          type: string
+          minLength: 1
+        store_id:
+          $ref: '../schemas/purchase-order.schema.json#/properties/store_id'
+        store_name:
+          type: string
+          minLength: 1
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/MerchantPurchaseOrderLine'
+        total_vnd:
+          $ref: '../schemas/purchase-order.schema.json#/properties/total_vnd'
+        status:
+          $ref: '../schemas/purchase-order.schema.json#/properties/status'
+        created_by:
+          $ref: '../schemas/purchase-order.schema.json#/properties/created_by'
+        created_at:
+          $ref: '../schemas/purchase-order.schema.json#/properties/created_at'
     PurchaseOrderPage:
       type: object
       additionalProperties: false
@@ -5816,7 +5887,7 @@ components:
         items:
           type: array
           items:
-            $ref: '../schemas/purchase-order.schema.json'
+            $ref: '#/components/schemas/MerchantPurchaseOrder'
         next_cursor:
           type: [string, 'null']
     GoodsReceiptPage:

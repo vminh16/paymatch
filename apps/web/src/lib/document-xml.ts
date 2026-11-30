@@ -1,4 +1,4 @@
-import type { InvoiceLine, ParsedInvoice } from '../sandbox/model'
+import type { InvoiceLine, ParsedInvoice } from '../api/model'
 
 type ReadableLine = Omit<InvoiceLine, 'quantity' | 'unit_price' | 'amount_vnd'> & { quantity: number | null; unit_price: number | null; amount_vnd: number | null }
 export type ReadableInvoice = Omit<ParsedInvoice, 'untrusted' | 'lines' | 'subtotal_vnd' | 'vat_total_vnd' | 'total_vnd'> & { untrusted: Omit<ParsedInvoice['untrusted'], 'other_info'> & { other_info: { field: string; value: string; source?: string }[] }; lines: ReadableLine[]; subtotal_vnd: number | null; vat_total_vnd: number | null; total_vnd: number | null }

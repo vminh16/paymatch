@@ -10,17 +10,20 @@ import { listInvoices, toSummary } from '../api/invoices'
 import { useApprovalQueue } from '../api/operation-queries'
 import { MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { BotId, InvoiceSummary, Severity } from '../api/types'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { cn } from '../lib/cn'
 import { readSession } from '../lib/session'
-import { dayLabel, vnd } from '../lib/format'
+import { dayLabel, orderDay, quantity, vnd } from '../lib/format'
 import { receiptState, receivedQty, type ReceiptState } from '../lib/purchasing'
 import type { ChatTarget } from '../lib/threads'
 import { InvoiceTrace } from './InvoiceTrace'
-import type { Finding, Invoice } from '../sandbox/model'
-import { purchaseOrderViews, summaryOf, useSandbox } from '../sandbox/view'
+import type { Finding, Invoice } from '../api/model'
+import { getPurchaseOrder } from '../api/purchase-orders'
+import { forgetReceiptKey, useConfirmGoodsReceipt } from '../api/goods-receipts'
+import { listEscrows } from '../api/escrows'
+import { uncertainWrite } from '../api/operation-errors'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { DocumentView } from './DocumentView'
@@ -100,7 +103,7 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
         {pane.kind === 'queue' && <QueueView onPane={onPane} />}
         {pane.kind === 'bulk' && <BulkView onPane={onPane} />}
         {pane.kind === 'cashflow' && <CashflowView onPane={onPane} onChat={onChat} />}
-        {pane.kind === 'purchase_order' && <PurchaseOrderView purchaseOrderId={pane.purchaseOrderId} onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'purchase_order' && <PurchaseOrderView key={pane.purchaseOrderId} purchaseOrderId={pane.purchaseOrderId} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'history' && <HistoryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'summary' && <SummaryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'mandate' && <MandateView />}
@@ -315,21 +318,31 @@ function CashflowView({ onPane, onChat }: { onPane: (p: Pane) => void; onChat: (
 
 function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderId: string; onPane: (p: Pane) => void; onChat: (t: ChatTarget) => void }) {
   const canAskPayables = useBots().data?.some((b) => b.bot_id === 'accounts-payable' && acceptsQuestions(b))
-  const s = useSandbox()
-  const po = purchaseOrderViews(s).find((p) => p.purchase_order_id === purchaseOrderId)
-  if (!po) return <p className="p-5 text-sm text-muted">Không tìm thấy đơn nhập.</p>
-  const state = RECEIPT_LABEL[receiptState(po, s.receipts)]
-  const inv = s.invoices.find((i) => i.invoice_id === po.invoice_id)
-  const invoice = inv && summaryOf(s, inv)
-  const escrow = s.escrows.find((e) => e.purchase_order_id === po.purchase_order_id)
+  const user = readSession()?.user
+  const ownerOrAccountant = user?.role === 'owner' || user?.role === 'accountant'
+  const detail = useQuery({ queryKey: ['purchase-order', purchaseOrderId], queryFn: () => getPurchaseOrder(purchaseOrderId), retry: false })
+  const po = detail.data
+  const escrows = useQuery({ queryKey: ['escrows', po?.vendor_id], queryFn: () => listEscrows(po!.vendor_id), enabled: !!po && ownerOrAccountant, retry: false })
+  const receive = useConfirmGoodsReceipt(purchaseOrderId)
+  const received = !!po && po.goods_receipts.length > 0
+  useEffect(() => { if (received) forgetReceiptKey(purchaseOrderId) }, [received, purchaseOrderId])
+  if (detail.error && !po) return <OperationError error={detail.error} retry={detail.refetch} />
+  if (!po) return <p role="status" className="p-5 text-sm text-muted">Đang tải đơn nhập…</p>
+  const state = RECEIPT_LABEL[receiptState(po, po.goods_receipts)]
+  const escrow = escrows.data?.find((e) => e.purchase_order_id === po.purchase_order_id)
+  const canConfirm = po.status === 'open' && !received
+    && (user?.role === 'owner' || (user?.role === 'store_manager' && user.store_ids.includes(po.store_id)))
   return (
     <>
       <div className="px-5 pt-5 pb-4">
+        {detail.error && <p role="alert" className="mb-2 text-[13px] text-red">Không tải lại được đơn nhập; đang hiện dữ liệu lần trước. <button className="underline" disabled={detail.isFetching} onClick={() => void detail.refetch()}>Thử lại</button></p>}
         <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', state.cls)}>{state.label}</span>
         <p className="mt-2 text-lg font-semibold">{po.vendor_name}</p>
-        <p className="text-sm text-muted">{po.store_name} · giao {dayLabel(po.expected_on)}</p>
+        <p className="text-sm text-muted">{po.store_name} · đặt {orderDay(po.created_at)}</p>
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(po.total_vnd)}</p>
-        {escrow && <p className="mt-1 text-[13px] text-muted">Cọc tạm giữ {vnd(escrow.amount_vnd)}: {escrow.status === 'held' ? `đang giữ, hết hạn ${dayLabel(escrow.expires_on)}` : escrow.status === 'released' ? 'đã giải ngân' : 'đã hoàn về ví'}</p>}
+        {escrow && <p className="mt-1 text-[13px] text-muted">Cọc tạm giữ {vnd(escrow.amount_vnd)}: {escrow.status === 'held' ? `đang giữ, hết hạn ${dayLabel(escrow.expires_on)}` : escrow.status === 'released' ? 'đã giải ngân' : escrow.status === 'refunded' ? 'đã hoàn về ví' : escrow.status === 'pending' ? 'đang khởi tạo' : 'không thành công'}</p>}
+        {escrows.isPending && escrows.fetchStatus === 'fetching' && <p role="status" className="mt-1 text-[13px] text-muted">Đang tải cọc tạm giữ…</p>}
+        {escrows.error && <p role="alert" className="mt-1 text-[13px] text-red">Không tải được cọc tạm giữ của đơn này. <button className="underline" onClick={() => void escrows.refetch()}>Thử lại</button></p>}
       </div>
       <Section title="Đặt và nhận">
         <table className="w-full text-sm">
@@ -342,28 +355,39 @@ function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderI
           </thead>
           <tbody>
             {po.lines.map((l) => {
-              const got = receivedQty(po, s.receipts, l.sku)
+              const got = receivedQty(po, po.goods_receipts, l.sku)
               return (
                 <tr key={l.sku} className="border-t border-line">
-                  <td className="py-2">{l.name}<span className="block text-xs text-muted">{vnd(l.unit_price)} / đơn vị, gồm VAT</span></td>
-                  <td className="py-2 text-right tabular-nums">{l.quantity.toLocaleString('vi-VN')}</td>
-                  <td className={cn('py-2 text-right tabular-nums', got < l.quantity && 'font-medium text-amber')}>{got.toLocaleString('vi-VN')}</td>
+                  <td className="py-2">{l.name}<span className="block text-xs text-muted">{/* Whole đồng is enough to read a price; the exact decimal stays in the data. */}{vnd(Math.round(Number(l.unit_price)))} / đơn vị, chưa VAT</span></td>
+                  <td className="py-2 text-right tabular-nums">{quantity(l.quantity)}</td>
+                  <td className={cn('py-2 text-right tabular-nums', got < Number(l.quantity) && 'font-medium text-amber')}>{quantity(String(got))}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
+        {canConfirm && <Button variant="outline" className="mt-3 w-full" disabled={receive.isPending} onClick={() => receive.mutate(po)}>
+          {receive.isPending ? 'Đang ghi nhận…' : 'Xác nhận đã nhận đủ hàng'}
+        </Button>}
+        {receive.error && (uncertainWrite(receive.error)
+          ? received
+            ? <p role="status" className="mt-2 text-[13px] text-green">Lần gửi trước đã tới máy chủ: phiếu nhập hàng đã được ghi nhận.</p>
+            : <p role="alert" className="mt-2 text-[13px] text-red">{operationMessage(receive.error)} Bấm xác nhận lại để kiểm tra; thao tác không bị ghi hai lần.</p>
+          : <p role="alert" className="mt-2 text-[13px] text-red">{operationMessage(receive.error)}{received && ' Đơn này đã có phiếu nhập hàng.'}</p>)}
+        {receive.isSuccess && <p role="status" className="mt-2 text-[13px] text-green">Đã xác nhận nhận hàng.</p>}
       </Section>
-      {invoice && (
+      {po.invoices.length > 0 && (
         <Section title="Hóa đơn của đơn này">
-          <button onClick={() => onPane({ kind: 'invoice', invoiceId: invoice.invoice_id })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover">
-            <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', invoice.severity ? SEVERITY[invoice.severity].dot : 'bg-line')} />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium">{invoice.symbol} · {invoice.number}</span>
-              <span className="block text-[13px] text-muted">{STATUS_LABEL[invoice.status]}</span>
-            </span>
-            <span className="text-sm tabular-nums">{vnd(invoice.total_vnd)}</span>
-          </button>
+          {po.invoices.map((invoice) => (
+            <button key={invoice.invoice_id} onClick={() => onPane({ kind: 'invoice', invoiceId: invoice.invoice_id })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover">
+              <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', invoice.severity ? SEVERITY[invoice.severity].dot : 'bg-line')} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{[invoice.symbol, invoice.number].filter((part) => part.trim()).join(' · ') || 'Hóa đơn chưa có số'}</span>
+                <span className="block text-[13px] text-muted">{STATUS_LABEL[invoice.status]}</span>
+              </span>
+              <span className="text-sm tabular-nums">{vnd(invoice.total_vnd)}</span>
+            </button>
+          ))}
         </Section>
       )}
       <div className="px-5 py-4">

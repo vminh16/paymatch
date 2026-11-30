@@ -9,7 +9,7 @@ import { BOTS } from '../bots'
 import { acceptsQuestions, activeManifest, useBots } from '../api/bots'
 import { GRADIENT } from '../landing/motion'
 import { cn } from '../lib/cn'
-import { dayLabel, shortTime, vnd } from '../lib/format'
+import { orderDay, shortTime, vnd } from '../lib/format'
 import { receiptState, type ReceiptState } from '../lib/purchasing'
 import { botOf, type ChatTarget } from '../lib/threads'
 import { reasonLabel, STATUS_LABEL } from '../labels'
@@ -19,7 +19,7 @@ import { useBusinessClock, useMoney, type Statistics } from '../api/money'
 import { readSession } from '../lib/session'
 import { useApprovalQueue, useMandateData } from '../api/operation-queries'
 import { BulkEntry, MandateDetails, OperationError } from './Operations'
-import { purchaseOrderViews, useSandbox } from '../sandbox/view'
+import { listGoodsReceipts, listPurchaseOrders, listVendors } from '../api/purchase-orders'
 import { invoiceTitle, RECEIPT_LABEL, type Pane } from './RightPane'
 import { markNotificationRead } from '../api/notifications'
 import { useInvoiceSummaries, useNotifications } from '../api/queries'
@@ -85,7 +85,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
     >
       <nav aria-label="Điều hướng chính" className="flex h-full w-[60px] flex-col items-center gap-1 py-3">
         <span aria-label="PayMatch" className="mb-3 grid size-9 place-items-center rounded-xl text-[13px] font-bold tracking-tight text-white" style={{ background: GRADIENT }}>PM</span>
-        {SECTIONS.filter((s) => !['mandate', 'reports', 'cashflow'].includes(s.id) || ['owner', 'accountant'].includes(readSession()?.user.role ?? '')).map(({ id, label, icon: Icon, bottom }) => (
+        {SECTIONS.filter((s) => !['mandate', 'reports', 'cashflow', 'vendors'].includes(s.id) || ['owner', 'accountant'].includes(readSession()?.user.role ?? '')).map(({ id, label, icon: Icon, bottom }) => (
           <button
             key={id}
             aria-label={label}
@@ -285,12 +285,19 @@ function InvoicesPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
   )
 }
 
+// A failed background refresh keeps the last list on screen and says so.
+function StaleError({ retry, busy }: { retry: () => unknown; busy: boolean }) {
+  return <p role="alert" className="px-2.5 py-2 text-xs text-red">Không tải lại được; đang hiện dữ liệu lần trước. <button className="underline" disabled={busy} onClick={() => void retry()}>Thử lại</button></p>
+}
+
 function VendorsPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
-  const s = useSandbox()
-  const status = (id: string) => (['verified', 'escrow_only'] as const).find((st) => s.accounts.some((a) => a.vendor_id === id && a.status === st)) ?? null
+  const vendors = useQuery({ queryKey: ['vendors'], queryFn: listVendors, retry: false })
+  if (!vendors.data) return vendors.error ? <OperationError error={vendors.error} retry={vendors.refetch} /> : <p role="status" className="p-3 text-sm text-muted">Đang tải nhà cung cấp…</p>
+  if (vendors.data.length === 0 && !vendors.error) return <p className="px-2.5 pt-2 text-sm text-muted">Chưa có nhà cung cấp.</p>
   return (
     <ul className="pt-1">
-      {s.vendors.map((v) => ({ ...v, account_status: status(v.vendor_id) })).map((v) => (
+      {vendors.error && <li><StaleError retry={vendors.refetch} busy={vendors.isFetching} /></li>}
+      {vendors.data.map((v) => (
         <Row
           key={v.vendor_id}
           onClick={() => onOpen({ botId: CHIEF, title: `NCC ${v.name}`, fresh: true })}
@@ -370,12 +377,18 @@ function CashflowPanel({ onPane, onOpen }: { onPane: (p: Pane) => void; onOpen: 
 const RECEIPT_ORDER: ReceiptState[] = ['short', 'waiting', 'complete']
 
 function PurchasingPanel({ onPane }: { onPane: (p: Pane) => void }) {
-  const s = useSandbox()
-  const orders = purchaseOrderViews(s).filter((p) => p.status !== 'cancelled').map((po) => ({ po, state: receiptState(po, s.receipts) }))
+  const orders = useQuery({ queryKey: ['purchase-orders'], queryFn: listPurchaseOrders, retry: false })
+  const receipts = useQuery({ queryKey: ['goods-receipts'], queryFn: listGoodsReceipts, retry: false })
+  const error = orders.error ?? receipts.error
+  const retry = () => { void orders.refetch(); void receipts.refetch() }
+  if (!orders.data || !receipts.data) return error ? <OperationError error={error} retry={retry} /> : <p role="status" className="p-3 text-sm text-muted">Đang tải đơn nhập hàng…</p>
+  const rows = orders.data.filter((p) => p.status !== 'cancelled').map((po) => ({ po, state: receiptState(po, receipts.data) }))
   return (
     <>
+      {error && <StaleError retry={retry} busy={orders.isFetching || receipts.isFetching} />}
+      {rows.length === 0 && !error && <p className="px-2.5 pt-2 text-sm text-muted">Chưa có đơn nhập hàng.</p>}
       {RECEIPT_ORDER.map((state) => {
-        const group = orders.filter((o) => o.state === state)
+        const group = rows.filter((o) => o.state === state)
         if (group.length === 0) return null
         return (
           <section key={state}>
@@ -388,7 +401,7 @@ function PurchasingPanel({ onPane }: { onPane: (p: Pane) => void }) {
                   leading={<span aria-hidden className={cn('grid size-9 shrink-0 place-items-center rounded-lg', RECEIPT_LABEL[state].cls)}><PackageCheck size={17} /></span>}
                   title={po.vendor_name}
                   meta={vnd(po.total_vnd)}
-                  sub={`${po.store_name} · giao ${dayLabel(po.expected_on)}`}
+                  sub={`${po.store_name} · đặt ${orderDay(po.created_at)}`}
                 />
               ))}
             </ul>

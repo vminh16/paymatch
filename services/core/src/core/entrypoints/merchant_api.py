@@ -375,6 +375,34 @@ def _document_data(row: dict[str, Any], timestamp: str) -> dict[str, Any]:
     return {**{key: value for key, value in row.items() if key != "tenant_id"}, timestamp: fmt_ts(row[timestamp])}
 
 
+# Display names for the merchant PO responses (decision 1A); internal-api keeps the bare PurchaseOrder.
+# Item names follow the pricing rule: active contract effective on the PO day, newest valid_from wins
+# (jsonb_object_agg keeps the last value per key: newest contract wins, then the smallest item_id as in pricing).
+_PO_DISPLAY_COLUMNS = """
+    (SELECT v.name FROM core.vendors v WHERE v.tenant_id = core.purchase_orders.tenant_id
+        AND v.vendor_id = core.purchase_orders.vendor_id) AS vendor_name,
+    (SELECT st.name FROM core.stores st WHERE st.tenant_id = core.purchase_orders.tenant_id
+        AND st.store_id = core.purchase_orders.store_id) AS store_name,
+    (SELECT jsonb_object_agg(ci.sku, ci.name ORDER BY vc.valid_from, vc.contract_id, ci.item_id DESC)
+        FROM core.contract_items ci
+        JOIN core.vendor_contracts vc ON vc.tenant_id = ci.tenant_id AND vc.contract_id = ci.contract_id
+        WHERE vc.tenant_id = core.purchase_orders.tenant_id
+          AND vc.vendor_id = core.purchase_orders.vendor_id
+          AND vc.status = 'active'
+          AND vc.valid_from <= (core.purchase_orders.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+          AND (vc.valid_to IS NULL
+               OR vc.valid_to >= (core.purchase_orders.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)
+    ) AS item_names
+"""
+UNNAMED_ITEM = "Mặt hàng chưa có tên trong hợp đồng"
+
+
+def _merchant_purchase_order(row: dict[str, Any]) -> dict[str, Any]:
+    names = row["item_names"] or {}
+    data = {key: value for key, value in _document_data(row, "created_at").items() if key != "item_names"}
+    return data | {"lines": [line | {"name": names.get(line["sku"], UNNAMED_ITEM)} for line in row["lines"]]}
+
+
 def _invalid_order_state(status: str) -> ProblemError:
     return ProblemError(
         409, "INVALID_STATE", "Invalid purchase order state",
@@ -748,13 +776,19 @@ def create_merchant_app(
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             rows = conn.execute(
                 f"""
-                SELECT * FROM core.vendors WHERE {' AND '.join(clauses)}
+                SELECT *, (
+                    SELECT a.status FROM core.vendor_accounts a
+                    WHERE a.tenant_id = core.vendors.tenant_id AND a.vendor_id = core.vendors.vendor_id
+                      AND a.status IN ('verified', 'escrow_only')
+                    ORDER BY a.status = 'verified' DESC LIMIT 1
+                ) AS account_status
+                FROM core.vendors WHERE {' AND '.join(clauses)}
                 ORDER BY created_at DESC, vendor_id DESC LIMIT %s OFFSET %s
                 """,
                 (*params, limit + 1, offset),
             ).fetchall()
         return {
-            "items": [_serialize_vendor(row) for row in rows[:limit]],
+            "items": [{**_serialize_vendor(row), "account_status": row["account_status"]} for row in rows[:limit]],
             "next_cursor": str(offset + limit) if len(rows) > limit else None,
         }
 
@@ -1488,13 +1522,13 @@ def create_merchant_app(
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             rows = conn.execute(
                 f"""
-                SELECT * FROM core.purchase_orders WHERE {' AND '.join(clauses)}
+                SELECT *, {_PO_DISPLAY_COLUMNS} FROM core.purchase_orders WHERE {' AND '.join(clauses)}
                 ORDER BY created_at DESC, purchase_order_id DESC LIMIT %s OFFSET %s
                 """,
                 (*params, limit + 1, offset),
             ).fetchall()
         return {
-            "items": [_document_data(row, "created_at") for row in rows[:limit]],
+            "items": [_merchant_purchase_order(row) for row in rows[:limit]],
             "next_cursor": str(offset + limit) if len(rows) > limit else None,
         }
 
@@ -1562,7 +1596,9 @@ def create_merchant_app(
         params.append(purchase_order_id)
         where = " AND ".join(clauses)
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
-            po = conn.execute(f"SELECT * FROM core.purchase_orders WHERE {where}", params).fetchone()
+            po = conn.execute(
+                f"SELECT *, {_PO_DISPLAY_COLUMNS} FROM core.purchase_orders WHERE {where}", params,
+            ).fetchone()
             if po is None:
                 raise ProblemError(404, "NOT_FOUND", "Purchase order not found", "Không tìm thấy đơn đặt hàng.")
             receipts = conn.execute(
@@ -1579,7 +1615,7 @@ def create_merchant_app(
                 params,
             ).fetchall()
         return {
-            **_document_data(po, "created_at"),
+            **_merchant_purchase_order(po),
             "goods_receipts": [_document_data(row, "confirmed_at") for row in receipts],
             "invoices": [build_invoice_summary(row, vendor_name=row["vendor_name_reg"]) for row in invoices],
         }

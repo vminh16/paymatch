@@ -1,20 +1,29 @@
 import { http } from './http'
+import type { ApiInvoiceSummary } from './invoices'
+import type { GoodsReceipt, PurchaseOrder, VendorBrief } from './types'
 
-export type GoodsReceipt = { goods_receipt_id: string; confirmed_by: string; confirmed_at: string }
-export type PurchaseOrderDetail = {
-  purchase_order_id: string
-  vendor_id: string
-  store_id: string
-  lines: { sku: string; quantity: string; unit_price: string }[]
-  total_vnd: number
-  status: 'open' | 'received' | 'closed' | 'cancelled'
-  goods_receipts: GoodsReceipt[]
+export type { GoodsReceipt, PurchaseOrder }
+export type PurchaseOrderDetail = PurchaseOrder & { goods_receipts: GoodsReceipt[]; invoices: ApiInvoiceSummary[] }
+
+export async function listAll<T>(path: string): Promise<T[]> {
+  const items: T[] = []
+  let cursor: string | null = null
+  do {
+    const page: { items: T[]; next_cursor: string | null } = await http(`${path}${path.includes('?') ? '&' : '?'}limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+    items.push(...page.items)
+    cursor = page.next_cursor
+  } while (cursor)
+  return items
 }
 
+export const listPurchaseOrders = () => listAll<PurchaseOrder>('/m/purchase-orders')
+export const listGoodsReceipts = () => listAll<GoodsReceipt>('/m/goods-receipts')
+export const listVendors = () => listAll<VendorBrief>('/m/vendors')
 export const getPurchaseOrder = (id: string) => http<PurchaseOrderDetail>(`/m/purchase-orders/${id}`)
 
-export const confirmGoodsReceipt = ({ purchase_order_id, store_id, lines }: PurchaseOrderDetail) =>
+// The caller keeps idempotencyKey until the outcome is known, so a retry after a lost response cannot record twice.
+export const confirmGoodsReceipt = ({ purchase_order_id, store_id, lines }: PurchaseOrder, idempotencyKey: string = crypto.randomUUID()) =>
   http<GoodsReceipt>('/m/goods-receipts', {
     body: { purchase_order_id, store_id, lines: lines.map(({ sku, quantity }) => ({ sku, quantity_received: quantity })) },
-    headers: { 'Idempotency-Key': crypto.randomUUID() },
+    headers: { 'Idempotency-Key': idempotencyKey },
   })

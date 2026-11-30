@@ -1,3 +1,5 @@
+import { http } from './http'
+
 export type InvoiceTraceData = {
   items: {
     at: string
@@ -7,3 +9,5 @@ export type InvoiceTraceData = {
     evidence: { source: string; document: string; facts: string[]; amount_vnd: number | null }
   }[]
 }
+
+export const traceOf = (invoiceId: string) => http<InvoiceTraceData>(`/m/invoices/${encodeURIComponent(invoiceId)}/trace`)

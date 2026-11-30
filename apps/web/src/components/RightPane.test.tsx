@@ -555,9 +555,10 @@ describe('RightPane', () => {
     expect(screen.queryByText('90,6 tr')).toBeNull()
   })
 
-  it('a purchase order shows it is still waiting for goods', () => {
-    show({ kind: 'purchase_order', purchaseOrderId: 'po_syrup_1125' })
-    expect(screen.getByText('Chờ nhận hàng')).toBeInTheDocument()
+  it('a purchase order shows it is still waiting for goods', async () => {
+    vi.stubGlobal('fetch', vi.fn(escrowFetch({ stage: 'held' })))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    expect(await screen.findByText('Chờ nhận hàng')).toBeInTheDocument()
   })
 })
 
@@ -666,4 +667,141 @@ it.each(['owner', 'accountant', 'store_manager'] as const)('shows real invoice t
   expect(screen.getByText('Hóa đơn tháng mười.pdf')).toBeVisible()
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/trace'))).toHaveLength(1)
   expect(core.invoiceOf('inv_cups_0412')).toEqual(originalInvoice)
+})
+
+describe('T11c2 purchase order pane on the merchant API', () => {
+  const ESCROWS = '/m/escrows?vendor_id=ven_1&limit=200'
+  const ESCROW = { escrow_id: 'esc_fixture', purchase_order_id: 'po_fixture', status: 'held', amount_vnd: 8_424_000, expires_on: '2026-12-12' }
+  const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }))
+  const poFetch = (writes: { key: string | null }[], { failFirstWrite = false, loseResponse = false, failReads = { value: false } } = {}) => {
+    const base = escrowFetch({ stage: 'held' })
+    return vi.fn((url: string, init?: RequestInit) => {
+      // The escrow sits on the second page: the pane must follow next_cursor.
+      if (url === ESCROWS) return json({ items: [], next_cursor: '200' })
+      if (url === `${ESCROWS}&cursor=200`) return json({ items: [ESCROW], next_cursor: null })
+      if (url === PO_API && failReads.value) return json({ code: 'UPSTREAM_UNAVAILABLE' }, 503)
+      if (url === '/m/goods-receipts' && init?.method === 'POST') {
+        writes.push({ key: new Headers(init.headers).get('Idempotency-Key') })
+        if (loseResponse && writes.length === 1) return Promise.resolve(base(url, init)).then(() => Promise.reject(new TypeError('network')))
+        if (failFirstWrite && writes.length === 1) return Promise.reject(new TypeError('network'))
+      }
+      return base(url, init)
+    })
+  }
+  const as = (role: 'owner' | 'accountant' | 'store_manager', store_ids: string[] = []) =>
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids } })
+
+  it('shows names, the price before VAT and the escrow, never SKUs or ids', async () => {
+    as('owner')
+    vi.stubGlobal('fetch', poFetch([]))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    expect(await screen.findByText('Công ty Hương Việt')).toBeInTheDocument()
+    expect(screen.getByText(/Quán Quận 1 · đặt/)).toBeInTheDocument()
+    expect(screen.getByText('Đường nước 25kg')).toBeInTheDocument()
+    expect(screen.getByText('65.000đ / đơn vị, chưa VAT')).toBeInTheDocument()
+    expect(await screen.findByText(/Cọc tạm giữ 8.424.000đ: đang giữ/)).toBeInTheDocument()
+    expect(screen.queryByText(/gồm VAT|SUG-LIQ|po_fixture|ven_1/)).toBeNull()
+  })
+
+  it('confirms goods with one Idempotency-Key reused after an unknown outcome', async () => {
+    as('owner')
+    const writes: { key: string | null }[] = []
+    vi.stubGlobal('fetch', poFetch(writes, { failFirstWrite: true }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chưa rõ kết quả')
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByText('Đã xác nhận nhận hàng.')).toBeInTheDocument()
+    expect(writes).toHaveLength(2)
+    expect(writes[0].key).toBeTruthy()
+    expect(writes[1].key).toBe(writes[0].key)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Xác nhận đã nhận đủ hàng' })).toBeNull())
+    expect(screen.getByText('Đã nhận đủ')).toBeInTheDocument()
+  })
+
+  it('offers the confirmation only to the owner and the manager of that store', async () => {
+    for (const [role, stores, allowed] of [['accountant', [], false], ['store_manager', ['sto_other'], false], ['store_manager', ['sto_q1'], true]] as const) {
+      as(role, [...stores])
+      const fetch = poFetch([])
+      vi.stubGlobal('fetch', fetch)
+      show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+      await screen.findByText('Đường nước 25kg')
+      expect(!!screen.queryByRole('button', { name: 'Xác nhận đã nhận đủ hàng' })).toBe(allowed)
+      if (role === 'store_manager') expect(fetch.mock.calls.some(([url]) => url.startsWith('/m/escrows'))).toBe(false)
+      cleanup()
+    }
+  })
+
+  it('keeps the receipt key across a reload for the same user only', async () => {
+    as('owner')
+    const writes: { key: string | null }[] = []
+    vi.stubGlobal('fetch', poFetch(writes, { failFirstWrite: true }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Chưa rõ kết quả')
+    cleanup()
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[1].key).toBe(writes[0].key)
+    cleanup()
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_other', name: 'Khác', role: 'owner', store_ids: [] } })
+    vi.stubGlobal('fetch', poFetch(writes, { failFirstWrite: true }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(writes[2].key).not.toBe(writes[0].key)
+  })
+
+  it('settles an unknown outcome when the refetch shows the receipt', async () => {
+    as('owner')
+    vi.stubGlobal('fetch', poFetch([], { loseResponse: true }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByText('Lần gửi trước đã tới máy chủ: phiếu nhập hàng đã được ghi nhận.')).toBeInTheDocument()
+    expect(screen.queryByText(/Chưa rõ kết quả|Đã xác nhận nhận hàng\./)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Xác nhận đã nhận đủ hàng' })).toBeNull()
+  })
+
+  it('hides the button from the returned receipt even when the refetch fails, keeping old data', async () => {
+    as('owner')
+    const failReads = { value: false }
+    const fetch = poFetch([], { failReads })
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/m/goods-receipts' && init?.method === 'POST') failReads.value = true
+      return fetch(url, init)
+    }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByText(/Không tải lại được đơn nhập/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Xác nhận đã nhận đủ hàng' })).toBeNull()
+    expect(screen.getByText('Đường nước 25kg')).toBeInTheDocument()
+    expect(screen.getByText('Đã nhận đủ')).toBeInTheDocument()
+  })
+
+  it('shows the escrow loading state, never a missing escrow, while pages load', async () => {
+    as('owner')
+    vi.stubGlobal('fetch', poFetch([]))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    expect(await screen.findByText('Đang tải cọc tạm giữ…')).toBeInTheDocument()
+    expect(await screen.findByText(/Cọc tạm giữ 8.424.000đ: đang giữ/)).toBeInTheDocument()
+  })
+
+  it('shows the server reason for a definite conflict instead of success', async () => {
+    as('owner')
+    const base = poFetch([])
+    let recorded = false
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url === '/m/goods-receipts' && init?.method === 'POST') {
+        recorded = true
+        return Promise.resolve(new Response(JSON.stringify({ code: 'INVALID_STATE', title: 'Invalid', detail: 'Đơn đặt hàng đã có phiếu nhập.' }), { status: 409 }))
+      }
+      if (url === PO_API && recorded) return Promise.resolve(base(url, init)).then(async (r) => new Response(JSON.stringify({ ...(await r.json()), status: 'received', goods_receipts: [{ goods_receipt_id: 'grn_other', purchase_order_id: 'po_fixture', store_id: 'sto_q1', lines: [{ sku: 'SUG-LIQ', quantity_received: '120' }], confirmed_by: 'usr_x', confirmed_at: '2026-11-28T08:00:00Z' }] }), { status: 200 }))
+      return base(url, init)
+    }))
+    show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đã nhận đủ hàng' }))
+    expect(await screen.findByText(/Đơn này đã có phiếu nhập hàng\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Đã xác nhận nhận hàng\.|đã được ghi nhận/)).toBeNull()
+  })
 })

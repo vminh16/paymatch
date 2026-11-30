@@ -961,7 +961,7 @@ def test_generated_models_import_and_roundtrip_examples():
         assert pc.Invoice.model_validate(inst.model_dump(mode="json")) == inst
 
     api_model_samples = [
-        (merchant.VendorPage, {"items": [vendor], "next_cursor": None}),
+        (merchant.VendorPage, {"items": [{**vendor, "account_status": "verified"}], "next_cursor": None}),
         (merchant.VendorDetail, {**vendor, "accounts": [vendor_account], "contracts": [contract]}),
         (merchant.VendorVerificationPage, {"items": [verification], "next_cursor": None}),
         (merchant.ApproveVendorVerificationResponse, {"verification": verification, "account": vendor_account}),

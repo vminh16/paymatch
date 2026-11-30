@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { InvoiceSummary, PurchaseOrder as PurchaseOrderView } from '../api/types'
+import type { InvoiceSummary } from '../api/types'
 import * as core from './core'
 import type { Invoice } from './model'
 import { seedState } from './seed'
@@ -31,11 +31,3 @@ export function summaryOf(s: SandboxState, inv: Invoice): InvoiceSummary {
   }
 }
 export const summaries = (s: SandboxState) => s.invoices.map((i) => summaryOf(s, i))
-
-export function purchaseOrderViews(s: SandboxState): PurchaseOrderView[] {
-  return s.purchaseOrders.map((p) => ({
-    purchase_order_id: p.purchase_order_id, vendor_name: s.vendors.find((v) => v.vendor_id === p.vendor_id)?.name ?? '', store_name: storeName(s, p.store_id),
-    lines: p.lines, total_vnd: p.total_vnd, status: p.status, created_at: p.created_at, expected_on: p.expected_on,
-    invoice_id: s.invoices.find((i) => i.purchase_order_id === p.purchase_order_id)?.invoice_id ?? null,
-  }))
-}

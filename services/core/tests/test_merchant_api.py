@@ -1698,6 +1698,16 @@ def test_vendor_reads_and_account_change(vendor_actions, seeded_db, fixed_clock)
     page = client.get("/m/vendors", params={"status": "active", "q": "0123456789"}, headers=headers["accountant"])
     assert page.status_code == 200
     assert [vendor.vendor_id for vendor in VendorPage.model_validate(page.json()).items] == [vendor_id]
+    assert page.json()["items"][0]["account_status"] is None
+    with seeded_db.connect() as conn:
+        for status in ("escrow_only", "retired"):
+            conn.execute(
+                "INSERT INTO core.vendor_accounts (vendor_account_id, vendor_id, tenant_id, kind, account_name, status) "
+                "VALUES (%s, %s, %s, 'bank_account', 'DA SACH', %s)",
+                (new_id("vac"), vendor_id, TENANT_A, status),
+            )
+    escrow_page = client.get("/m/vendors", params={"q": "0123456789"}, headers=headers["owner"]).json()
+    assert escrow_page["items"][0]["account_status"] == "escrow_only"
     first = client.get("/m/vendors", params={"limit": 1}, headers=headers["owner"]).json()
     second = client.get("/m/vendors", params={"limit": 1, "cursor": first["next_cursor"]}, headers=headers["owner"]).json()
     assert first["next_cursor"] == "1"
@@ -1999,6 +2009,11 @@ def test_vendor_approval_rejects_used_proof_jti(vendor_actions):
     assert response.json()["code"] == "STEP_UP_INVALID"
 
 
+def _store_name(db, store_id: str) -> str:
+    with db.connect() as conn:
+        return conn.execute("SELECT name FROM core.stores WHERE store_id = %s", (store_id,)).fetchone()["name"]
+
+
 @pytest.fixture
 def purchase_orders(vendor_actions, seeded_db, fixed_clock):
     vendor_id = vendor_actions[2]
@@ -2034,7 +2049,7 @@ def purchase_orders(vendor_actions, seeded_db, fixed_clock):
 
 
 @pytest.mark.db
-def test_purchase_order_prices_contract_packs_and_scopes_store_manager(vendor_actions, purchase_orders):
+def test_purchase_order_prices_contract_packs_and_scopes_store_manager(vendor_actions, purchase_orders, seeded_db, fixed_clock):
     from paymatch_contracts.merchant import PurchaseOrder, PurchaseOrderPage
 
     client, headers, vendor_id, _ = vendor_actions
@@ -2054,11 +2069,45 @@ def test_purchase_order_prices_contract_packs_and_scopes_store_manager(vendor_ac
     forbidden = _vendor_post(vendor_actions, path, other_body, role="store_manager", key="other-po")
     assert forbidden.status_code == 403
 
+    # Only the active contract effective on the PO day names the item; draft, expired and future ones never do.
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.contract_items SET name = 'Đá hợp đồng cũ' WHERE sku = 'ICE' AND unit_price = '2100'")
+        conn.execute("UPDATE core.contract_items SET name = 'Đá hợp đồng sau' WHERE sku = 'ICE' AND unit_price = '2900'")
+        draft_id = new_id("ctr")
+        conn.execute(
+            "INSERT INTO core.vendor_contracts (contract_id, vendor_id, tenant_id, status, valid_from) "
+            "VALUES (%s, %s, %s, 'draft', %s)",
+            (draft_id, vendor_id, TENANT_A, fixed_clock.now().date()),
+        )
+        conn.execute(
+            "INSERT INTO core.contract_items (item_id, contract_id, tenant_id, sku, name, base_unit, "
+            "pack_spec, pack_qty, unit_price, vat_rate) VALUES (%s, %s, %s, 'ICE', 'Đá nháp', 'kg', 'bao', '2', '1', '8%%')",
+            (new_id("itm"), draft_id, TENANT_A),
+        )
+        # Same SKU twice in the effective contract: the smallest item_id names it, as in pricing.
+        effective = conn.execute(
+            "SELECT contract_id, item_id FROM core.contract_items WHERE sku = 'ICE' AND unit_price = '2500.25'"
+        ).fetchone()
+        for suffix, name in (("0", "Đá bản sau"), ("Z", "Đá bản sau nữa")):
+            conn.execute(
+                "INSERT INTO core.contract_items (item_id, contract_id, tenant_id, sku, name, base_unit, "
+                "pack_spec, pack_qty, unit_price, vat_rate) VALUES (%s, %s, %s, 'ICE', %s, 'kg', 'bao', '2', '2500.25', '8%%')",
+                (effective["item_id"] + suffix, effective["contract_id"], TENANT_A, name),
+            )
     page = client.get(
         path, params={"vendor_id": vendor_id, "status": "open"}, headers=headers["store_manager"],
     )
     assert page.status_code == 200, page.text
-    assert PurchaseOrderPage.model_validate(page.json()).items == [po]
+    listed = PurchaseOrderPage.model_validate(page.json()).items
+    raw = page.json()["items"][0]
+    base = {key: raw[key] for key in PurchaseOrder.model_fields} | {
+        "lines": [{key: line[key] for key in ("sku", "quantity", "unit_price")} for line in raw["lines"]],
+    }
+    assert PurchaseOrder.model_validate(base) == po
+    assert len(listed) == 1
+    assert listed[0].vendor_name == "Công ty TNHH Đá Sạch"
+    assert listed[0].store_name == _store_name(seeded_db, po.store_id)
+    assert [(line.sku, line.name, line.unit_price) for line in listed[0].lines] == [("ICE", "Đá", "2500.25")]
     assert client.get(path, params={"store_id": other_store}, headers=headers["store_manager"]).json()["items"] == []
     other_detail = client.get(f"{path}/{other.json()['purchase_order_id']}", headers=headers["store_manager"])
     assert other_detail.status_code == 404
@@ -2117,6 +2166,9 @@ def test_goods_receipt_scopes_store_and_reinvestigates_only_waiting_invoices(
     assert detail.status_code == 200, detail.text
     detail = PurchaseOrderDetail.model_validate(detail.json())
     assert detail.goods_receipts == [grn]
+    assert detail.vendor_name == "Công ty TNHH Đá Sạch"
+    assert detail.store_name == _store_name(seeded_db, po["store_id"])
+    assert [line.name for line in detail.lines] == ["Đá"]
     assert {invoice.invoice_id for invoice in detail.invoices} == {waiting, other_reason}
     assert detail.status == "received"
     page = client.get(path, headers=headers["store_manager"])

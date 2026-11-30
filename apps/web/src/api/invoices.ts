@@ -1,4 +1,4 @@
-import type { Channel, Evidence, Finding, Invoice } from '../sandbox/model'
+import type { Channel, Evidence, Finding, Invoice } from '../api/model'
 import type { BotId, InvoiceStatus, InvoiceSummary, Severity } from './types'
 import { http } from './http'
 

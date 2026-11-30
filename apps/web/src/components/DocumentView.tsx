@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from '../lib/cn'
 import { vnd } from '../lib/format'
 import { scrollWithin } from '../lib/scroll'
-import type { DocField, Evidence, Invoice } from '../sandbox/model'
+import type { DocField, Evidence, Invoice } from '../api/model'
 
 type Anchor = Evidence['anchor']
 type Marks = { flagged: Map<string, 'red' | 'yellow'>; focus: string | null }

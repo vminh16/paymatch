@@ -440,22 +440,30 @@ class LiftAutoPaySuspensionRequest(BaseModel):
     auth_proof: Annotated[str, Field(min_length=1)]
 
 
-class Status2(StrEnum):
+class AccountStatus(Enum):
+    verified = 'verified'
+    escrow_only = 'escrow_only'
+    NoneType_None = None
+
+
+type VendorId = Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+type Name = Annotated[str, Field(min_length=1)]
+
+
+type TaxId = Annotated[str, Field(min_length=1)]
+
+
+type PhoneOnFileMasked = Annotated[str, Field(min_length=1)]
+
+
+class StatusModel(StrEnum):
     active = 'active'
     inactive = 'inactive'
 
 
-class Vendor(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    name: Annotated[str, Field(min_length=1)]
-    tax_id: Annotated[str, Field(min_length=1)]
-    phone_on_file_masked: Annotated[str, Field(min_length=1)]
-    status: Status2
-    created_at: Timestamp
+type CreatedAt = Timestamp
 
 
 class Kind2(StrEnum):
@@ -469,7 +477,7 @@ class VendorAccountStatus(StrEnum):
     retired = 'retired'
 
 
-class Status4(StrEnum):
+class Status3(StrEnum):
     draft = 'draft'
     active = 'active'
     ended = 'ended'
@@ -521,7 +529,7 @@ class Callback(BaseModel):
     at: Timestamp
 
 
-class Status5(StrEnum):
+class Status4(StrEnum):
     pending = 'pending'
     approved = 'approved'
     rejected = 'rejected'
@@ -904,7 +912,7 @@ class ApproveInvoiceRequest(BaseModel):
     verification: Verification | None = None
 
 
-class Status6(StrEnum):
+class Status5(StrEnum):
     active = 'active'
     superseded = 'superseded'
     consumed = 'consumed'
@@ -933,7 +941,7 @@ class Approval(BaseModel):
         str | None, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')
     ]
     job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
-    status: Status6
+    status: Status5
     amount_vnd: MoneyVnd
     payee_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
     channel: Channel1
@@ -1196,9 +1204,6 @@ class CreatePurchaseOrderLine(BaseModel):
     ]
 
 
-type VendorId = Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-
-
 class CancelPurchaseOrderRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1222,28 +1227,13 @@ class GoodsReceiptLine(BaseModel):
 type Lines = Annotated[list[GoodsReceiptLine], Field(min_length=1)]
 
 
-class PurchaseOrderLine(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    sku: Annotated[str, Field(min_length=1)]
-    quantity: Annotated[Decimal, Field(description='Số lượng theo đơn vị `pack_spec`.')]
-    unit_price: Annotated[
-        Decimal, Field(description='Giá hợp đồng một `pack_spec`, CHƯA VAT.')
-    ]
-
-
-type LinesModel = Annotated[list[PurchaseOrderLine], Field(min_length=1)]
-
-
 type TotalVnd = Annotated[
     MoneyVnd,
     Field(description='Tổng PO GỒM VAT (so được với `total_vnd` của hóa đơn).'),
 ]
 
 
-class StatusModel(StrEnum):
+class StatusModel1(StrEnum):
     open = 'open'
     received = 'received'
     closed = 'closed'
@@ -1251,9 +1241,6 @@ class StatusModel(StrEnum):
 
 
 type CreatedBy = Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
-
-
-type CreatedAt = Timestamp
 
 
 class GoodsReceipt(BaseModel):
@@ -1351,22 +1338,17 @@ class Escrow(BaseModel):
     refunded_at: Timestamp | None
 
 
-class PurchaseOrder(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
-    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
-    lines: Annotated[list[PurchaseOrderLine], Field(min_length=1)]
-    total_vnd: Annotated[
-        MoneyVnd,
-        Field(description='Tổng PO GỒM VAT (so được với `total_vnd` của hóa đơn).'),
-    ]
-    status: StatusModel
-    created_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
-    created_at: Timestamp
+type Sku = Annotated[str, Field(min_length=1)]
+
+
+type Quantity = Annotated[
+    Decimal, Field(description='Số lượng theo đơn vị `pack_spec`.')
+]
+
+
+type UnitPrice = Annotated[
+    Decimal, Field(description='Giá hợp đồng một `pack_spec`, CHƯA VAT.')
+]
 
 
 class GoodsReceiptPage(BaseModel):
@@ -1378,7 +1360,7 @@ class GoodsReceiptPage(BaseModel):
     next_cursor: str | None
 
 
-class Status8(StrEnum):
+class Status6(StrEnum):
     open = 'open'
     archived = 'archived'
 
@@ -1420,7 +1402,7 @@ class Role2(StrEnum):
     assistant = 'assistant'
 
 
-class Status9(StrEnum):
+class Status7(StrEnum):
     pending = 'pending'
     completed = 'completed'
     failed = 'failed'
@@ -2549,12 +2531,41 @@ class PurchaseOrdersInput(BaseModel):
     ] = None
 
 
-class PurchaseOrdersOutput(BaseModel):
+class PurchaseOrderLine(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    purchase_orders: list[PurchaseOrder]
+    sku: Annotated[str, Field(min_length=1)]
+    quantity: Annotated[Decimal, Field(description='Số lượng theo đơn vị `pack_spec`.')]
+    unit_price: Annotated[
+        Decimal, Field(description='Giá hợp đồng một `pack_spec`, CHƯA VAT.')
+    ]
+
+
+class Status8(StrEnum):
+    open = 'open'
+    received = 'received'
+    closed = 'closed'
+    cancelled = 'cancelled'
+
+
+class PurchaseOrder(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    store_id: Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+    lines: Annotated[list[PurchaseOrderLine], Field(min_length=1)]
+    total_vnd: Annotated[
+        MoneyVnd,
+        Field(description='Tổng PO GỒM VAT (so được với `total_vnd` của hóa đơn).'),
+    ]
+    status: Status8
+    created_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    created_at: Timestamp
 
 
 class GoodsReceiptsInput(BaseModel):
@@ -2748,6 +2759,24 @@ class ApprovedVendorVerificationSummary(BaseModel):
     vendor_account_id: Annotated[str, Field(pattern='^vac_[0-9A-HJKMNP-TV-Z]{26}$')]
     target_status: TargetStatus
     decided_at: Timestamp
+
+
+class Status9(StrEnum):
+    active = 'active'
+    inactive = 'inactive'
+
+
+class Vendor(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    name: Annotated[str, Field(min_length=1)]
+    tax_id: Annotated[str, Field(min_length=1)]
+    phone_on_file_masked: Annotated[str, Field(min_length=1)]
+    status: Status9
+    created_at: Timestamp
 
 
 class CrossAlertsInput(BaseModel):
@@ -3518,6 +3547,12 @@ class FindingForSupervisor(BaseModel):
     evidence: list[EvidenceRef]
 
 
+type StoreName = Annotated[str, Field(min_length=1)]
+
+
+type VendorName = Annotated[str, Field(min_length=1)]
+
+
 class InvoiceTrace(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3675,13 +3710,18 @@ class SignMandatePayload(BaseModel):
     auto_pay_window: AutoPayWindow
 
 
-class VendorPage(BaseModel):
+class MerchantVendorSummary(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    items: list[Vendor]
-    next_cursor: str | None
+    vendor_id: VendorId
+    name: Name
+    tax_id: TaxId
+    phone_on_file_masked: PhoneOnFileMasked
+    status: StatusModel
+    created_at: CreatedAt
+    account_status: AccountStatus | None
 
 
 class VendorAccount(BaseModel):
@@ -3708,7 +3748,7 @@ class VendorContract(BaseModel):
     )
     contract_id: Annotated[str, Field(pattern='^ctr_[0-9A-HJKMNP-TV-Z]{26}$')]
     vendor_id: Annotated[str, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    status: Status4
+    status: Status3
     valid_from: LocalDate
     valid_to: LocalDate | None
     items: list[ContractItem]
@@ -3727,7 +3767,7 @@ class VendorVerification(BaseModel):
     origin: VendorVerificationOrigin
     callback: Callback | None
     evidence_note: str | None
-    status: Status5
+    status: Status4
     decided_by: DecidedBy | None
     decided_at: Timestamp | None
     decision_note: str | None
@@ -3833,23 +3873,6 @@ class CreateGoodsReceiptRequest(BaseModel):
     ]
 
 
-class PurchaseOrderDetail(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    purchase_order_id: PurchaseOrderId
-    vendor_id: VendorId
-    store_id: StoreId
-    lines: LinesModel
-    total_vnd: TotalVnd
-    status: StatusModel
-    created_by: CreatedBy
-    created_at: CreatedAt
-    goods_receipts: list[GoodsReceipt]
-    invoices: list[InvoiceSummary]
-
-
 type GateReasons = list[GateReason]
 
 
@@ -3875,12 +3898,46 @@ class EscrowPage(BaseModel):
     next_cursor: str | None
 
 
+class MerchantPurchaseOrderLine(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    sku: Sku
+    name: Annotated[
+        str,
+        Field(
+            description='Tên mặt hàng theo hợp đồng của nhà cung cấp, để hiển thị thay cho SKU.',
+            min_length=1,
+        ),
+    ]
+    quantity: Quantity
+    unit_price: UnitPrice
+
+
+class MerchantPurchaseOrder(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: PurchaseOrderId
+    vendor_id: VendorId
+    vendor_name: Annotated[str, Field(min_length=1)]
+    store_id: StoreId
+    store_name: Annotated[str, Field(min_length=1)]
+    lines: Annotated[list[MerchantPurchaseOrderLine], Field(min_length=1)]
+    total_vnd: TotalVnd
+    status: StatusModel1
+    created_by: CreatedBy
+    created_at: CreatedAt
+
+
 class PurchaseOrderPage(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    items: list[PurchaseOrder]
+    items: list[MerchantPurchaseOrder]
     next_cursor: str | None
 
 
@@ -3893,7 +3950,7 @@ class Conversation(BaseModel):
     user_id: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
     title: Annotated[str | None, Field(max_length=200)]
     context: ConversationContext | None
-    status: Status8
+    status: Status6
     created_at: Timestamp
     updated_at: Timestamp
 
@@ -3908,7 +3965,7 @@ class Message(BaseModel):
     role: Role2
     text: str
     status: Annotated[
-        Status9 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
+        Status7 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
     ]
     citations: list[MessageCitation]
     unverified_values: list[str]
@@ -4087,6 +4144,14 @@ class Invoice(BaseModel):
     etag: str
 
 
+class PurchaseOrdersOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_orders: list[PurchaseOrder]
+
+
 class VendorRegistryOutput(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4133,6 +4198,9 @@ class SpendingLimitsOutput(BaseModel):
     daily_budget: Annotated[
         SpendingLimitsDailyBudget, Field(title='SpendingLimitsDailyBudget')
     ]
+
+
+type LinesModel = Annotated[list[MerchantPurchaseOrderLine], Field(min_length=1)]
 
 
 class MerchantInvoice(BaseModel):
@@ -4206,6 +4274,15 @@ class BotVersion(BaseModel):
 type Mandate = Mandate1
 
 
+class VendorPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[MerchantVendorSummary]
+    next_cursor: str | None
+
+
 class VendorDetail(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4215,7 +4292,7 @@ class VendorDetail(BaseModel):
     name: Annotated[str, Field(min_length=1)]
     tax_id: Annotated[str, Field(min_length=1)]
     phone_on_file_masked: Annotated[str, Field(min_length=1)]
-    status: Status2
+    status: StatusModel
     created_at: Timestamp
     accounts: list[VendorAccount]
     contracts: list[VendorContract]
@@ -4237,6 +4314,25 @@ class NotificationPage(BaseModel):
     )
     items: list[Notification]
     next_cursor: str | None
+
+
+class PurchaseOrderDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: PurchaseOrderId
+    vendor_id: VendorId
+    vendor_name: VendorName
+    store_id: StoreId
+    store_name: StoreName
+    lines: LinesModel
+    total_vnd: TotalVnd
+    status: StatusModel1
+    created_by: CreatedBy
+    created_at: CreatedAt
+    goods_receipts: list[GoodsReceipt]
+    invoices: list[InvoiceSummary]
 
 
 class EscrowPreview(BaseModel):
@@ -4269,7 +4365,7 @@ class ConversationDetail(BaseModel):
     user_id: UserId
     title: Title
     context: Context
-    status: Status8
+    status: Status6
     created_at: Timestamp
     updated_at: Timestamp
     messages: list[Message]

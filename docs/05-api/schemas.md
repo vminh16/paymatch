@@ -445,6 +445,8 @@ T11b5: `InvoiceSummary` và `MerchantInvoice` (core-merchant.yaml) thêm metadat
 
 T11b6: `Invoice` dùng chung và payload internal giữ nguyên như 8807bc1, không có `original_filename` hay `received_at` ở cấp gốc. `document.received_at` vẫn giữ nguyên. `MerchantInvoice` dùng lại từng property của `Invoice`, chỉ bổ sung metadata merchant. Tên file là chữ không tin cậy, chỉ escape để hiển thị; không đưa vào prompt/tool cho agent.
 
+T11c2 (quyết định 1A): `MerchantPurchaseOrder` và `PurchaseOrderDetail` (core-merchant.yaml) thêm `vendor_name`, `store_name` và `lines[].name` (tên mặt hàng theo hợp đồng NCC `active` hiệu lực ngày tạo PO, `valid_from` mới nhất thắng; thiếu thì "Mặt hàng chưa có tên trong hợp đồng"). `MerchantVendorSummary` của `GET /m/vendors` thêm `account_status: verified | escrow_only | null`. `PurchaseOrder` dùng chung và payload internal giữ nguyên.
+
 `InvoiceSummary` nội bộ được định nghĩa riêng trong core-internal.yaml, dùng lại các property của Invoice và không nhận metadata merchant; invoice_search/invoice_explain giữ payload cũ.
 
 T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (ingest). Khi chưa có số hóa đơn: `upload` giữ nguyên tên file; `bill_pay` hiển thị “Hóa đơn MoMo”, `email` là “Chứng từ qua email”, `scenario` là “Chứng từ mô phỏng”, thiếu nguồn là “Chứng từ tải lên”. Không suy đoán nguồn từ tên file. Không nối phần ký hiệu/số trống. Invoice/internal payload giữ nguyên.

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { conversations } from '../test/chat-fixtures'
-import { fakeFetch, NOTIFICATIONS } from '../test/api-fixtures'
+import { fakeFetch, NOTIFICATIONS, PO_FIXTURE } from '../test/api-fixtures'
 import { saveSession } from '../lib/session'
 import { Sidebar } from './Sidebar'
 
@@ -231,4 +231,83 @@ it('keeps shared bot rows accessible and navigable without invoice ids', async (
   expect(row).not.toHaveAttribute('data-invoice-id')
   fireEvent.click(row)
   expect(open).toHaveBeenCalledWith({botId:'tax',conversationId:undefined})
+})
+
+describe('T11c2 purchasing and vendors rail', () => {
+  const PO = { ...PO_FIXTURE, purchase_order_id: 'po_1' }
+  const page = (items: unknown[]) => new Response(JSON.stringify({ items, next_cursor: null }), { status: 200 })
+  const purchasing = (fail = { value: false }) => (url: string, init?: RequestInit) => {
+    if (url.startsWith('/m/purchase-orders?')) return Promise.resolve(fail.value ? new Response('{}', { status: 503 }) : page([PO]))
+    if (url.startsWith('/m/goods-receipts?')) return Promise.resolve(page([]))
+    if (url.startsWith('/m/vendors?')) return Promise.resolve(page([{ vendor_id: 'ven_1', name: 'Công ty Hương Việt', tax_id: '0312345678', phone_on_file_masked: '090***432', status: 'active', created_at: '2026-11-01T00:00:00Z', account_status: 'escrow_only' }]))
+    return fakeFetch(url, init)
+  }
+  afterEach(() => sessionStorage.clear())
+
+  it('lists purchase orders from the merchant API with names, never SKUs, and retries a failed read', async () => {
+    const fail = { value: true }
+    vi.stubGlobal('fetch', vi.fn(purchasing(fail)))
+    const onPane = vi.fn()
+    setup(vi.fn(), onPane)
+    fireEvent.click(railButton('Nhập hàng'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Không tải được|kết nối/)
+    expect(screen.queryByText('Chưa có đơn nhập hàng.')).toBeNull()
+    fail.value = false
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại dữ liệu' }))
+    const row = await screen.findByRole('button', { name: /Công ty Hương Việt/ })
+    expect(row).toHaveTextContent('Quán Quận 1')
+    expect(row).toHaveTextContent('8.424.000đ')
+    expect(screen.getByText('Chờ nhận hàng')).toBeInTheDocument()
+    expect(screen.queryByText(/SUG-LIQ|po_1|ven_1/)).toBeNull()
+    fireEvent.click(row)
+    expect(onPane).toHaveBeenCalledWith({ kind: 'purchase_order', purchaseOrderId: 'po_1' })
+  })
+
+  it('reads vendors from the merchant API with their account status for the owner', async () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_o', name: 'Chủ', role: 'owner', store_ids: [] } })
+    vi.stubGlobal('fetch', vi.fn(purchasing()))
+    setup()
+    fireEvent.click(railButton('Nhà cung cấp'))
+    expect(await screen.findByRole('button', { name: /Công ty Hương Việt/ })).toHaveTextContent('MST 0312345678 · Chỉ cọc tạm giữ')
+  })
+
+  it('hides the vendors rail from a store manager, who cannot read vendors', () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_s', name: 'Quản lý', role: 'store_manager', store_ids: ['sto_q1'] } })
+    setup()
+    expect(screen.queryByRole('button', { name: 'Nhà cung cấp' })).toBeNull()
+    expect(railButton('Nhập hàng')).toBeInTheDocument()
+    expect(railButton('Hóa đơn')).toBeInTheDocument()
+  })
+
+  it('keeps the purchasing and vendor lists on screen when a background refresh fails', async () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_o', name: 'Chủ', role: 'owner', store_ids: [] } })
+    const fail = { value: false }
+    const base = purchasing()
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => fail.value && /^\/m\/(purchase-orders|vendors)\?/.test(url) ? Promise.resolve(new Response('{}', { status: 503 })) : base(url, init)))
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><Sidebar conversations={conversations} activeId={null} activeBot="chief-accountant" onOpen={vi.fn()} onPane={vi.fn()} /></QueryClientProvider>)
+    fireEvent.click(railButton('Nhà cung cấp'))
+    await screen.findByRole('button', { name: /Công ty Hương Việt/ })
+    fireEvent.click(railButton('Nhập hàng'))
+    await screen.findByText('Chờ nhận hàng')
+    fail.value = true
+    await act(() => client.refetchQueries({ queryKey: ['purchase-orders'] }))
+    expect(await screen.findByText(/Không tải lại được; đang hiện dữ liệu lần trước/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Công ty Hương Việt/ })).toHaveTextContent('8.424.000đ')
+    fireEvent.click(railButton('Nhà cung cấp'))
+    await act(() => client.refetchQueries({ queryKey: ['vendors'] }))
+    expect(await screen.findByText(/Không tải lại được; đang hiện dữ liệu lần trước/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Công ty Hương Việt/ })).toHaveTextContent('MST 0312345678')
+  })
+
+  it('shows a vendor without a payable account as "Chưa có TK"', async () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_o', name: 'Chủ', role: 'owner', store_ids: [] } })
+    const base = purchasing()
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/vendors?')
+      ? Promise.resolve(page([{ vendor_id: 'ven_2', name: 'Công ty Mới', tax_id: '0399999999', phone_on_file_masked: '090***000', status: 'active', created_at: '2026-11-01T00:00:00Z', account_status: null }]))
+      : base(url, init)))
+    setup()
+    fireEvent.click(railButton('Nhà cung cấp'))
+    expect(await screen.findByRole('button', { name: /Công ty Mới/ })).toHaveTextContent('MST 0399999999 · Chưa có TK')
+  })
 })

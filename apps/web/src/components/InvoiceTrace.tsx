@@ -5,7 +5,7 @@ import { ApiError } from '../api/http'
 import { displayText } from '../lib/display-text'
 import { vnd } from '../lib/format'
 import { readSession } from '../lib/session'
-import { traceOf } from '../sandbox/core'
+import { traceOf } from '../api/invoice-trace'
 import { Button } from './ui/button'
 
 export function InvoiceTrace({ invoiceId }: { invoiceId: string }) {

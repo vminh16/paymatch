@@ -1,4 +1,4 @@
-import type { Verification } from '../sandbox/model'
+import type { Verification } from '../api/model'
 import { ApiError, http } from './http'
 import type { ApiInvoiceSummary } from './invoices'
 

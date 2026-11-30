@@ -109,7 +109,7 @@ Quy tắc hội thoại (v1):
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
-| GET | `/m/vendors` | O A | lọc `q`, `status` → trang `Vendor` |
+| GET | `/m/vendors` | O A | lọc `q`, `status` → trang `MerchantVendorSummary` = `Vendor` + `account_status` (`verified` nếu có TK đã xác minh, else `escrow_only`, else `null`) |
 | POST | `/m/vendors` | O, step-up | `{name, tax_id, phone_on_file, auth_proof}` → `201 Vendor` (chưa có TK). Tên/MST do bot `tax` đối chiếu khi điều tra hóa đơn đầu tiên. A soạn sẵn được ở UI nhưng chỉ O ghi |
 | POST | `/m/vendors/{vendor_id}:change-phone` | O, step-up | `{phone_on_file, source_note, auth_proof}` → `Vendor`. SĐT lưu sẵn là mốc tin cậy của gọi lại xác minh nên chỉ đổi bằng xác thực mạnh; không bao giờ lấy từ hóa đơn/tin nhắn |
 | GET | `/m/vendors/{vendor_id}` | O A | `Vendor` + `accounts: [VendorAccount]` + `contracts: [VendorContract]` |
@@ -129,7 +129,7 @@ Quy tắc hội thoại (v1):
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
 | GET | `/m/stores` | O A S | `[Store]` (S chỉ thấy quán của mình) |
-| GET | `/m/purchase-orders` | O A S | lọc `vendor_id`, `store_id`, `status` |
+| GET | `/m/purchase-orders` | O A S | lọc `vendor_id`, `store_id`, `status` → trang `MerchantPurchaseOrder` = `PurchaseOrder` + `vendor_name`, `store_name`, `lines[].name` (tên hàng theo hợp đồng NCC `active` hiệu lực ngày tạo PO, `valid_from` mới nhất thắng; chi tiết `GET /m/purchase-orders/{id}` cũng kèm các trường này). Web hiện dòng PO là "đặt <ngày tạo>" vì không có ngày giao dự kiến; pane đơn nhập có nút xác nhận nhận hàng (`POST /m/goods-receipts`) cho O và S đúng quán |
 | POST | `/m/purchase-orders` | O A S | `{vendor_id, store_id, lines}` → `201 PurchaseOrder`. Core tính `total_vnd` |
 | GET | `/m/purchase-orders/{purchase_order_id}` | O A S | `PurchaseOrder` + `goods_receipts` + `invoices` liên quan |
 | POST | `/m/purchase-orders/{purchase_order_id}:cancel` | O A | `{reason}` → `PurchaseOrder (cancelled)`. Có escrow `held` → core-worker `:refund {reason: ORDER_CANCELLED}`. Đã có phiếu nhập → `409 INVALID_STATE` |

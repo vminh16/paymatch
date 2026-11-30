@@ -239,6 +239,11 @@ export function accountChangeFetch({ callback, stale = false, acceptAccount = fa
 
 export const ESCROW_INVOICE_ID = 'inv_escrow_fixture'
 export const PO_API = '/m/purchase-orders/po_fixture'
+export const PO_FIXTURE = {
+  purchase_order_id: 'po_fixture', vendor_id: 'ven_1', vendor_name: 'Công ty Hương Việt', store_id: 'sto_q1', store_name: 'Quán Quận 1',
+  lines: [{ sku: 'SUG-LIQ', name: 'Đường nước 25kg', quantity: '120.000000', unit_price: '65000' }], total_vnd: 8_424_000, status: 'open',
+  created_by: 'usr_fixture', created_at: '2026-11-25T02:00:00Z',
+}
 export const ESCROW_PREVIEW_API = `${PO_API}/escrow-preview?vendor_account_id=vac_fixture&amount_vnd=8424000`
 export const ESCROW_NOTE = 'Đã đối chiếu giấy phép kinh doanh'
 
@@ -265,7 +270,7 @@ export function escrowFetch({ stage, withPo = true, unknownVendor = false, deny 
       return reply(200, { invoice_id: ESCROW_INVOICE_ID, job_id: 'job_1', intent_hash: 'i', payee: null, amount_vnd: 8_424_000, channel: 'escrow', gate_decision: 'REQUIRE_APPROVAL', allowed_methods: ['single'], verification_required: false, phone_on_file_masked: null, gate_reasons: [], action_hash: 'h', expires_at: '2099-12-01T00:00:00Z' })
     }
     if (url === PO_API) {
-      return reply(200, { purchase_order_id: 'po_fixture', vendor_id: 'ven_1', store_id: STORE.store_id, lines: [{ sku: 'SUG-LIQ', quantity: '120.000000', unit_price: '65000' }], total_vnd: 8_424_000, status: 'open', goods_receipts: receipts })
+      return reply(200, { ...PO_FIXTURE, status: receipts.length ? 'received' : 'open', goods_receipts: receipts, invoices: [] })
     }
     if (url === VENDOR_API) {
       return reply(200, {
@@ -285,7 +290,7 @@ export function escrowFetch({ stage, withPo = true, unknownVendor = false, deny 
     if (url === '/m/escrows') return reply(201, { escrow_id: 'esc_fixture', status: 'held', amount_vnd: 8_424_000, expires_on: '2026-12-12' })
     if (url === '/m/escrows/esc_fixture') return reply(200, { escrow_id: 'esc_fixture', status: 'held', amount_vnd: 8_424_000, expires_on: '2026-12-12' })
     if (url === '/m/goods-receipts') {
-      receipts = [{ goods_receipt_id: 'grn_fixture', confirmed_by: 'usr_fixture', confirmed_at: ts }]
+      receipts = [{ goods_receipt_id: 'grn_fixture', purchase_order_id: 'po_fixture', store_id: STORE.store_id, lines: [{ sku: 'SUG-LIQ', quantity_received: '120.000000' }], confirmed_by: 'usr_fixture', confirmed_at: ts }]
       return reply(201, receipts[0])
     }
     return fallback(url, init)

@@ -63,20 +63,20 @@ export type InvoiceSummary = {
   updated_at: string
 }
 
-// PurchaseOrder / GoodsReceipt from schemas.md §6, plus the display names the list shows.
-export type PurchaseOrderLine = { sku: string; name: string; quantity: number; unit_price: number }
+// MerchantPurchaseOrder / GoodsReceipt (core-merchant.yaml); decimals arrive as strings, unit_price is before VAT.
+export type PurchaseOrderLine = { sku: string; name: string; quantity: string; unit_price: string }
 export type PurchaseOrder = {
   purchase_order_id: string
+  vendor_id: string
   vendor_name: string
+  store_id: string
   store_name: string
   lines: PurchaseOrderLine[]
   total_vnd: number
   status: 'open' | 'received' | 'closed' | 'cancelled'
   created_at: string
-  expected_on: string
-  invoice_id: string | null
 }
-export type GoodsReceipt = { goods_receipt_id: string; purchase_order_id: string; lines: { sku: string; quantity_received: number }[]; confirmed_at: string }
+export type GoodsReceipt = { goods_receipt_id: string; purchase_order_id: string; store_id: string; lines: { sku: string; quantity_received: string }[]; confirmed_at: string }
 
 export type VendorAccountStatus = 'verified' | 'escrow_only' | 'retired'
 export type VendorBrief = { vendor_id: string; name: string; tax_id: string; account_status: VendorAccountStatus | null }

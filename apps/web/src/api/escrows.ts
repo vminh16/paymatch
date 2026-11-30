@@ -1,4 +1,5 @@
 import { http } from './http'
+import { listAll } from './purchase-orders'
 
 export type Escrow = { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed'; amount_vnd: number; expires_on: string }
 export type EscrowPreview = {
@@ -9,6 +10,9 @@ export type EscrowPreview = {
 export type EscrowInput = {
   purchase_order_id: string; vendor_account_id: string; amount_vnd: number; expires_on: string; source_invoice_id: string; auth_proof: string
 }
+
+export const listEscrows = (vendorId: string) =>
+  listAll<Escrow & { purchase_order_id: string }>(`/m/escrows?vendor_id=${encodeURIComponent(vendorId)}`)
 
 export const getEscrow = (id: string) => http<Escrow>(`/m/escrows/${id}`)
 
