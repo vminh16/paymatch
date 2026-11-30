@@ -1,22 +1,10 @@
-# Sandbox demo trên web
+# Demo trên web (sandbox cũ đã xóa)
 
-Trạng thái: **Tài liệu sandbox lịch sử; màn tiền nối backend thật ở T11a, bảng điều khiển demo nối sim-world thật ở T12a (30/11/2026)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
+Trạng thái: **Sandbox web đã xóa ở T12b (30/11/2026); mọi màn và bảng điều khiển demo chạy trên backend thật (merchant-api, Gate, sim-world)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
 
-## 1. Là gì
+## 1. Lịch sử
 
-`apps/web/src/sandbox/` là bản giả lập chạy trong trình duyệt của `core` (merchant-api + core-worker), Payment Gate và phần rail/định danh của `sim-world`. Nó dùng đúng tên endpoint, trạng thái hóa đơn, mã lý do, `GateReason`, sự kiện và luồng trong [flows.md](../02-architecture/flows.md), [payment-gate.md](../02-architecture/payment-gate.md), [merchant-api.md](../05-api/merchant-api.md). Mỗi nút trên UI là một chuyển trạng thái thật trong sandbox; không có nút trang trí.
-
-| Phần | File | Thay bằng khi service chạy |
-|---|---|---|
-| Ingest XML (QĐ 1271), kiểm tổng, chống trùng | `xml.ts`, `core.ts#ingest` | `POST /m/invoices` |
-| Bot điều tra (giả, xác định, như Replay) | `investigate.ts` | job `investigate_invoice` của agent-runtime |
-| Sàn mức theo mã lý do, cách gỡ đỏ | `reasons.ts` | `paymatch_contracts` |
-| Payment Gate: 3 lớp luật, approval gắn intent_hash | `gate.ts` | `POST /gate/evaluate`, `/gate/intents` |
-| Step-up OTP | `core.ts#stepUpChallenge` | `POST /sim/identity/step-up-challenges` |
-| Worker: hoàn tất job, xếp lịch, chi, giải ngân | `core.ts#tick` | core-worker + Gate |
-| Dữ liệu một chuỗi (BRD §14) | `seed.ts` | `services/sim-world/data/` |
-
-Ranh giới vẫn giữ: bot giả chỉ đọc và trả Finding; màu do code gộp; chỉ Gate tạo lệnh chi; approval do người duyệt có step-up; Gate kiểm lại lúc chi.
+Từ 26/11 đến 30/11/2026 web chạy trên `apps/web/src/sandbox/`, bản giả lập trong trình duyệt của core, Payment Gate và rail/OTP của sim-world, để kịp demo trước khi service xong. Các bước nối T2–T12a thay từng phần bằng HTTP; T12b xóa thư mục này, cờ `remoteOnly` và các component `Sandbox*`. Bản cũ xem bằng `git show 6be571a:apps/web/src/sandbox/`.
 
 ## 2. Kịch bản dẫn demo (backend thật, T12a 30/11/2026)
 
@@ -51,7 +39,7 @@ Các kịch bản còn lại (lừa đảo đổi tài khoản, mã số thuế 
 | Phần | Cách làm | Thay bằng khi service chạy |
 |---|---|---|
 | Landing page | Trang công khai: hero có bản chạy thử ba ca (đổi TK, quy cách, ổn), đội bot, cách làm, an toàn; EN mặc định, VI khi chọn. Nội dung ở `src/landing/copy.ts` | Giữ nguyên |
-| Đăng nhập | Nút đăng nhập ở landing mở thẳng trang đăng nhập, có hai thẻ: "Tài khoản cửa hàng" (số điện thoại + mật khẩu, kiểm với `logins` trong seed, giả MoMo ID) và "Console MoMo" (mở app riêng theo `VITE_CONSOLE_URL`, để trống thì ghi rõ không có trong bản build). Ba tài khoản mẫu (chủ chuỗi, kế toán, quản lý Quán 2) hiện sẵn số điện thoại/mật khẩu, bấm là vào. Phiên giữ trong `sessionStorage` của tab | `POST /sim/identity/merchant-tokens` → `POST /m/auth/session` (xem D-LOGIN) |
+| Đăng nhập | Nút đăng nhập ở landing mở thẳng trang đăng nhập, có hai thẻ: "Tài khoản cửa hàng" (số điện thoại + mật khẩu, kiểm với `logins` trong seed, giả MoMo ID) và "Console MoMo" (mở app riêng theo `VITE_CONSOLE_URL`, để trống thì ghi rõ không có trong bản build). Trang chỉ liệt kê **2 tài khoản mẫu** (quyết định 6C): chị Lan (0901000001, Chuỗi Lá Xanh) và anh Cường (0901000020, Bếp Phố Xanh), lấy từ `sample_user_ids` của sim-world (`identity.json`); kế toán (0901000002) và quản lý quán (0901000019) vẫn còn trong seed, đăng nhập bằng cách gõ số điện thoại và mật khẩu demo. Phiên giữ trong `sessionStorage` của tab | `POST /sim/identity/merchant-tokens` → `POST /m/auth/session` (xem D-LOGIN) |
 | Đăng xuất | Xóa phiên phía trình duyệt, xóa cache dữ liệu | Giữ nguyên (xem D-LOGOUT) |
 | Cài đặt | Chủ đề sáng/tối/theo máy, màu nhấn, ảnh đại diện (chữ cái, biểu tượng, màu, ảnh ≤ 1 MB); lưu `localStorage` theo từng người dùng | Giữ nguyên (D-PREFS) |
 | Thống kê chi tiêu (T11a) | Backend tính khoản thực trả theo ngày trả và hai nguồn, chờ duyệt/bị chặn riêng; CSV; nhận xét qua câu hỏi Kế toán trưởng | `GET /m/statistics`, `GET /m/payments`; không tạo report job |

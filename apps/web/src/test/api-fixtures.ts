@@ -1,10 +1,10 @@
-import { buildInvoiceXml } from '../sandbox/xml'
+import { buildInvoiceXml } from './invoice-xml'
 import { BOTS } from '../bots'
 import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
 import type { ApiNotification } from '../api/notifications'
 
-// Merchant-API replies for component tests. Some ids also appear in sandbox chat fixtures.
+// Merchant-API replies for component tests.
 const STORE: Store = { store_id: 'sto_q1', name: 'Lá Xanh Quán 01 - Đồng Khởi', kind: 'outlet', address: '' }
 const u = (text: string) => ({ text, provenance: 'untrusted', source: 'invoice_xml' })
 const ts = '2026-11-28T08:00:00Z'
@@ -112,7 +112,7 @@ export const APPROVAL_API = '/m/invoices/inv_cups_0412'
 export const CHALLENGE_API = '/sim/identity/step-up-challenges'
 export const VERIFY_API = `${CHALLENGE_API}/chl_fixture:verify`
 
-export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false, detail = {}, hasAdjustment = true, paymentConflict = false }: {
+export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false, detail = {}, hasAdjustment = true, paymentConflict = false, heldEscrow = false }: {
   verification?: boolean
   actions?: string[]
   mismatch?: boolean
@@ -120,6 +120,7 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
   detail?: Partial<ApiInvoice>
   hasAdjustment?: boolean
   paymentConflict?: boolean
+  heldEscrow?: boolean
 } = {}) {
   let cups = { ...INVOICES.inv_cups_0412.invoice, allowed_actions: actions, verification_required: verification, ...detail }
   const milk = { ...INVOICES.inv_milk_1180.invoice, allowed_actions: ['reject', 'open_account_change'] }
@@ -128,6 +129,9 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
   return (url: string, init?: RequestInit) => {
     if (url === APPROVAL_API) return reply(200, cups)
     if (url === '/m/invoices/inv_milk_1180') return reply(200, milk)
+    if (url.startsWith('/m/escrows?')) return reply(200, { items: heldEscrow ? [{ escrow_id: 'esc_fixture', status: 'held', amount_vnd: 24_192_000, expires_on: '2026-12-31', purchase_order_id: 'po_fixture' }] : [], next_cursor: null })
+    if (url === `${APPROVAL_API}:link-purchase-order`) { cups = { ...cups, purchase_order_id: JSON.parse(String(init?.body)).purchase_order_id }; return reply(200, cups) }
+    if (url.startsWith('/m/payments?')) return reply(200, { payments: cups.payment?.settled_at ? [{ invoice_id: cups.invoice_id, number: cups.number, vendor_name: 'Bao bì Mẫu', amount_vnd: 24_192_000, paid_on: '2026-12-03', settled_at: cups.payment.settled_at, channel: cups.payment.channel, transfer_memo: 'TT HD 00000412', rail_txn_id: null, source: 'gate', source_label: 'PayMatch' }] : [], total_vnd: 0, gate_total_vnd: 0, prior_payables_total_vnd: 0, scope_note: '' })
     if (url === `${APPROVAL_API}/approval-preview`) {
       return reply(200, {
         invoice_id: cups.invoice_id, job_id: newerJob ? 'job_new' : 'job_preview', intent_hash: newerJob ? 'intent_new' : 'intent_preview',

@@ -1101,7 +1101,7 @@ def create_merchant_app(
     def batch_job(conn: psycopg.Connection, tenant_id: str, invoice_id: str) -> str | None:
         row = conn.execute(
             "SELECT job_id FROM core.jobs WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed' "
-            "ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 1", (tenant_id, invoice_id),
+            "ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC LIMIT 1", (tenant_id, invoice_id),
         ).fetchone()
         return row["job_id"] if row else None
 
@@ -2098,6 +2098,7 @@ def create_merchant_app(
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
+                escrow_link_tolerance_vnd=cfg.escrow_link_tolerance_vnd,
             )
             status_code = 200 if res.already_existed else 202
             resp_body = {
@@ -2210,6 +2211,54 @@ def create_merchant_app(
             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
             "Content-Security-Policy": "sandbox; default-src 'none'",
         })
+
+    @app.post("/m/invoices/{invoice_id}:link-purchase-order")
+    def link_invoice_purchase_order(
+        invoice_id: str,
+        body: merchant_models.LinkInvoicePurchaseOrderRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        """F7: the owner ties a delivery invoice to the vendor's escrow-held purchase order when ingest could not."""
+        tenant = principal.tenant_id
+        with database.connect(role="merchant", tenant_id=tenant) as conn, conn.transaction():
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if cached := _check_idempotency(conn, **idem):
+                return JSONResponse(content=cached[1], headers={"ETag": cached[1]["etag"]})
+            inv = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE", (tenant, invoice_id),
+            ).fetchone()
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+            if inv.get("purchase_order_id") or inv["status"] not in {"investigating", "pending_approval", "blocked"}:
+                raise ProblemError(409, "INVALID_STATE", "Invoice cannot be linked",
+                                   "Hóa đơn đã gắn đơn đặt hàng hoặc không còn ở trạng thái gắn được.", current_status=inv["status"])
+            po = conn.execute(
+                "SELECT p.purchase_order_id FROM core.purchase_orders p WHERE p.tenant_id = %s AND p.purchase_order_id = %s "
+                "AND p.status = 'open' AND p.vendor_id = %s AND EXISTS (SELECT 1 FROM core.escrow_links l "
+                "WHERE l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id AND l.status = 'held')",
+                (tenant, body.purchase_order_id, inv.get("vendor_id")),
+            ).fetchone()
+            if po is None:
+                raise ProblemError(400, "VALIDATION_FAILED", "Purchase order not eligible",
+                                   "Chỉ gắn được đơn đặt hàng đang mở, cùng người bán và đang giữ cọc.",
+                                   errors=[{"field": "purchase_order_id", "code": "not_eligible"}])
+            now = clk.now()
+            updated = conn.execute(
+                "UPDATE core.invoices SET purchase_order_id = %s, version = version + 1, updated_at = %s "
+                "WHERE tenant_id = %s AND invoice_id = %s RETURNING *",
+                (body.purchase_order_id, now, tenant, invoice_id),
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO core.audit_events "
+                "(audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at) "
+                "VALUES (%s, %s, 'user', %s, 'invoice.purchase_order_linked', 'invoice', %s, %s, %s)",
+                (new_id("aud"), tenant, principal.user_id, invoice_id, Jsonb({"purchase_order_id": body.purchase_order_id}), now),
+            )
+            full = build_full_invoice(conn, updated, role=principal.role, include_upload_metadata=True)
+            _store_idempotency(conn, **idem, status_code=200, response_body=full, now=now)
+        return JSONResponse(content=full, headers={"ETag": full["etag"]})
 
     @app.patch("/m/invoices/{invoice_id}/manual-fields")
     def update_invoice_manual_fields(
@@ -2345,7 +2394,7 @@ def create_merchant_app(
                     """
                     SELECT job_id, attempt FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                    ORDER BY completed_at DESC NULLS LAST, created_at DESC
+                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
                     LIMIT 1
                     """,
                     (principal.tenant_id, invoice_id),
@@ -2438,7 +2487,7 @@ def create_merchant_app(
                 """
                 SELECT job_id FROM core.jobs
                 WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                ORDER BY completed_at DESC NULLS LAST, created_at DESC
+                ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
                 LIMIT 1
                 """,
                 (principal.tenant_id, invoice_id),
@@ -2609,7 +2658,7 @@ def create_merchant_app(
                 """
                 SELECT job_id FROM core.jobs
                 WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                ORDER BY completed_at DESC NULLS LAST, created_at DESC
+                ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
                 LIMIT 1
                 """,
                 (principal.tenant_id, invoice_id),
@@ -2747,7 +2796,7 @@ def create_merchant_app(
                     """
                     SELECT job_id FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                    ORDER BY completed_at DESC NULLS LAST, created_at DESC
+                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
                     LIMIT 1
                     """,
                     (principal.tenant_id, invoice_id),

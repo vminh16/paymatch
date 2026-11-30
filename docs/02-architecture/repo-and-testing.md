@@ -35,7 +35,6 @@ paymatch/
 │       ├── src/sim_world/
 │       └── data/                 # XML HĐĐT mẫu + JSON kịch bản (BRD mục 14 + ca tấn công)
 ├── apps/web/                     # UI người dùng merchant: React + Vite, TanStack Query, Tailwind, Motion (`npm --prefix apps/web run dev`); chỉ gọi /m, /sim
-│   └── src/sandbox/              # bản giả lập core + Gate trong trình duyệt cho demo (docs/04-data/sandbox-demo.md)
 ├── apps/console/                 # UI nội bộ MoMo: React + Vite, Tailwind, Motion (`npm --prefix apps/console run dev`, cổng 5174); chỉ gọi /console, SSO nhân viên
 │   └── src/sandbox/              # bản giả lập console-api trong trình duyệt (vai, maker-checker, ticket, access_log)
 ├── plugins/bots/<id>/{manifest.yaml,skill.md}   # 6 bot có sẵn

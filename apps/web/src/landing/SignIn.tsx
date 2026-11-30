@@ -120,7 +120,7 @@ function StoreForm({ onSignIn }: { onSignIn: (s: Session) => void }) {
           ))}
         </ul>
       </section>
-      <p className="mt-4 text-xs" style={{ color: C.muted }}>{t.sandbox}</p>
+      <p className="mt-4 text-xs" style={{ color: C.muted }}>{t.simulated}</p>
     </>
   )
 }

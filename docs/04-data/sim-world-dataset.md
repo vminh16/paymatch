@@ -479,6 +479,8 @@ Mỗi payload được nhúng vào đúng vị trí XML tương ứng trong `inb
 | `EDGE_THREE_WAY_SHORTAGE` | Hóa đơn ghi 50 thùng sữa nhưng `goods_receipt` xác nhận chỉ nhận 45 thùng | `yellow` | `["QUANTITY_ABOVE_NORM"]` |
 | `EDGE_NON_XML_PDF_SMALL` | Hóa đơn vật tư gửi dạng PDF (`1.450.000 đ` < 2 triệu) → `NON_XML_SOURCE`, đủ điều kiện `bulk_approvable` | `yellow` | `["NON_XML_SOURCE"]` |
 | `EDGE_BULK_OVER_DAILY` | Đợt 3 hóa đơn xanh hợp lệ (`21.496.104 + 21.500.000 + 22.050.000 = 65.046.104 đ`, số lượng nguyên) trong cùng ngày → phần vượt trần 50 triệu/ngày (D9) gắn `OVER_LIMIT` để demo duyệt hàng loạt | `yellow` | `["OVER_LIMIT"]` |
+| `F7_ESCROW_DELIVERY` | Hóa đơn giao hàng si-rô Hương Việt 50 chai `SYR-PCH-750ML` = 8.800.000 đ, khớp đơn đặt hàng `open` trong seed. Khi đơn có cọc `held`, ingest tự gắn `purchase_order_id`; duyệt kênh escrow, nhận hàng → giải ngân (F7) | `yellow` | `["NO_GOODS_RECEIPT"]` |
+| `F12_VENDOR_NEW_COMPANY_ACCOUNT` | Kem Sữa Mây Trắng đổi thật sang TK công ty mới `VNMB02 990010000105` (tên `CONG TY TNHH KEM SUA MAY TRANG`, có trong ngân hàng giả); hóa đơn ghi đúng TK đó. Đỏ tới khi gọi lại SĐT đã lưu, xác nhận và chủ chuỗi xác thực đổi TK; điều tra lại khớp danh bạ → duyệt và chi được (F12) | `red` | `["PAYEE_CHANGE_REQUEST"]` |
 
 ---
 

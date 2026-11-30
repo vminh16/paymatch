@@ -8,7 +8,7 @@ import { operationMessage } from '../api/operation-errors'
 import { STATUS_LABEL } from '../labels'
 import { displayText } from '../lib/display-text'
 import { dayLabel, vnd } from '../lib/format'
-import { readSession } from '../lib/session'
+import { forgetTenantViewState, readSession } from '../lib/session'
 import { vnTime, nextDayAt7 } from './clock'
 
 // Demo operator controls on the real sim-world (/sim/scenario/*) and merchant-api (/m/demo:reset).
@@ -131,7 +131,9 @@ export function DemoDock({ session, reload = () => window.location.reload() }: {
       resetKey.current = null
       if (readSession()?.session_jwt !== jwt) return // the session changed meanwhile: not this screen's result
       setReset({ ok: true, jwt, text: 'Đã khôi phục dữ liệu demo. Đang tải lại trang…' })
-      // A full reload restarts the tenant event stream from the new sequence and drops every cache.
+      // A full reload restarts the tenant event stream from the new sequence and drops every cache; the stored chat and
+      // draft state would otherwise reopen invoices the reset just deleted (404 after reload).
+      forgetTenantViewState()
       reload()
     } catch (e) {
       // merchant-api says in Vietnamese which part was not reset; show it as is.

@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<HDon>
+  <DLHDon Id="ID1">
+    <TTChung>
+      <PBan>2.1.1</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>C26THV</KHHDon>
+      <SHDon>00000781</SHDon>
+      <NLap>2026-11-27</NLap>
+      <HDCTTChinh>0</HDCTTChinh>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>Chuyển khoản</HTTToan>
+      <MSTTCGP>0999900002</MSTTCGP>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CÔNG TY TNHH HƯƠNG LIỆU PHA CHẾ HƯƠNG VIỆT</Ten>
+        <MST>0999010009</MST>
+        <DChi>Số 95 Đường Mẫu H, Quận 10, TP. Hồ Chí Minh</DChi>
+        <SDThoai>0280001009</SDThoai>
+        <DCTDTu>ketoan@huongviet.example</DCTDTu>
+        <STKNHang>990010000009</STKNHang>
+        <TNHang>Ngân hàng Mẫu Á Châu</TNHang>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY TNHH CHUỖI CÀ PHÊ &amp; BÁNH LÁ XANH</Ten>
+        <MST>0999000001</MST>
+        <DChi>Số 18 Đường Mẫu Đồng Khởi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh</DChi>
+        <DCTDTu>hoadon@laxanh-fnb.example</DCTDTu>
+        <TTKhac>
+          <TTin>
+            <TTruong>DiaChiSuDung</TTruong>
+            <KDLieu>string</KDLieu>
+            <DLieu>Lô B4 Đường Mẫu Khu Công Nghệ, TP. Thủ Đức, TP. Hồ Chí Minh</DLieu>
+          </TTin>
+        </TTKhac>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>1</STT>
+          <MHHDVu>SYR-PCH-750ML</MHHDVu>
+          <THHDVu>Si-rô đào Hương Việt chai 750ml</THHDVu>
+          <DVTinh>Chai</DVTinh>
+          <SLuong>50</SLuong>
+          <DGia>162962.96</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>8148148</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <THTTLTSuat>
+          <LTSuat>
+            <TSuat>8%</TSuat>
+            <ThTien>8148148</ThTien>
+            <TThue>651852</TThue>
+          </LTSuat>
+        </THTTLTSuat>
+        <TgTCThue>8148148</TgTCThue>
+        <TgTThue>651852</TgTThue>
+        <TTCKTMai>0</TTCKTMai>
+        <TgTTTBSo>8800000</TgTTTBSo>
+        <TgTTTBChu>Tám triệu tám trăm nghìn đồng</TgTTTBChu>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+  <MCCQT Id="ID2">00BC51DA97218C072E7076CFE1B03104C7</MCCQT>
+  <DLQRCode>00020101021238560010A0000007270126000699990101129900100000090208QRIBFTTA5303704540788000005802VN996401100999010009020110306C26THV0408000007810508202611270607880000063045A4D</DLQRCode>
+  <DSCKS>
+    <NBan>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CÔNG TY TNHH HƯƠNG LIỆU PHA CHẾ HƯƠNG VIỆT, O=CÔNG TY TNHH HƯƠNG LIỆU PHA CHẾ HƯƠNG VIỆT</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <QualifyingProperties xmlns="http://uri.etsi.org/01903/v1.3.2#" Target="#ID1">
+            <SignedProperties>
+              <SignedSignatureProperties>
+                <SigningTime>2026-11-27T09:15:00</SigningTime>
+              </SignedSignatureProperties>
+            </SignedProperties>
+          </QualifyingProperties>
+        </Object>
+      </Signature>
+    </NBan>
+    <CQT>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CUC THUE GIA LAP, O=CUC THUE GIA LAP</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <QualifyingProperties xmlns="http://uri.etsi.org/01903/v1.3.2#" Target="#ID1">
+            <SignedProperties>
+              <SignedSignatureProperties>
+                <SigningTime>2026-11-27T09:15:05</SigningTime>
+              </SignedSignatureProperties>
+            </SignedProperties>
+          </QualifyingProperties>
+        </Object>
+      </Signature>
+    </CQT>
+  </DSCKS>
+</HDon>

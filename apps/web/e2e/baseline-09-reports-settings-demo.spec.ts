@@ -1,7 +1,8 @@
 import type { Mandate, PlatformLimits } from '../src/api/operations'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { apiGet, stepUp, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import type { ApiInvoice } from '../src/api/invoices'
+import { apiGet, scenario, stepUp, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 // Reads stay live; every business write is fulfilled locally or rejected before reaching the server.
 test.beforeEach(async ({ page }) => {
@@ -250,7 +251,7 @@ test('demo dock reads the real scenario catalog and business clock; reset needs 
   let resets = 0
   await page.route('**/m/demo:reset', (route) => { resets++; return route.fulfill({ json: { reset_at: '2026-11-26T08:00:00+07:00', counts: {} } }) })
   await signIn(page)
-  await page.getByRole('button', { name: 'Bảng điều khiển demo' }).click()
+  await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
   await expect(dock).toContainText('Giờ nghiệp vụ: ')
   await expect(dock.getByRole('button', { name: /Cà phê hạt 26,5 triệu/ })).toBeVisible()
@@ -268,11 +269,12 @@ test('demo dock reads the real scenario catalog and business clock; reset needs 
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 12.
+// Needs the MoMo console to raise the cross alert (TRAP_02 is inbox+console): stays fixme until task T13 (Console MoMo
+// tối thiểu, docs/handoff/tasks/T13-console-draft.md) ships the cross-alert action.
 test.fixme('demo dock: cross alert pulls the scheduled bread invoice back and demands a verification call', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  await page.getByRole('button', { name: 'Bảng điều khiển demo' }).click()
+  await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
   await expect(dock).toContainText('Giờ giả lập: ')
   await shot(page, '15-demo-dock-open')
@@ -297,25 +299,50 @@ test.fixme('demo dock: cross alert pulls the scheduled bread invoice back and de
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 12.
-test.fixme('demo dock: next day pays due invoices (software by virtual card) and posts a daily summary; reset restores seed', async ({ page }) => {
+// Live: the POS software invoice (BRD_05) is green and scheduled by the mandate for a later day. Moving the business
+// clock day by day reaches that day and Gate pays it by virtual card; the dock's reset then empties the tenant again.
+// Real writes and a shared clock: run this spec on its own (--workers=1) or last.
+test('demo dock: next day pays due invoices (software by virtual card); reset restores seed', async ({ page }) => {
+  test.setTimeout(900_000)
   const err = watchErrors(page)
   await signIn(page)
-  await page.getByRole('button', { name: 'Bảng điều khiển demo' }).click()
+  const [found] = await scenario(page, 'BRD_05_POS_SOFTWARE_12M')
+  // The mandate first marks it auto-pay eligible, then schedules it for its due date.
+  let invoice: ApiInvoice = await apiGet<ApiInvoice>(page, `/m/invoices/${found.invoice_id}`)
+  await expect.poll(async () => (invoice = await apiGet<ApiInvoice>(page, `/m/invoices/${found.invoice_id}`)).status,
+    { timeout: 120_000, message: `BRD_05 is scheduled; the live agent produced ${found.status}/${found.severity}` }).toBe('scheduled')
+  expect(invoice.scheduled_for).toBeTruthy()
+  await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
-  await dock.getByRole('button', { name: /Sang ngày tiếp theo/ }).click()
-  await expect(dock).toContainText('27/11')
-  const pane = await openInvoice(page, 'Phần mềm', '0000311')
-  await expect(pane.locator('div.flex-1 > div').first().getByText('Đã chi', { exact: true })).toBeVisible({ timeout: 15000 })
+  const today = async () => (await apiGet<{ today: string }>(page, '/m/business-clock')).today
+  // The run starts from the global reset, so this is the seed business date the dock's reset must return to.
+  const seedToday = await today()
+  for (let day = 0; day < 10 && (await today()) < invoice.scheduled_for!; day++) {
+    const before = await today()
+    await dock.getByRole('button', { name: 'Sang ngày tiếp theo' }).click()
+    await expect.poll(today).not.toBe(before)
+  }
+  expect(await today()).toBe(invoice.scheduled_for)
+  await expect(dock).toContainText(`Giờ nghiệp vụ: `)
+  const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
+  await expect(pane.locator('div.flex-1 > div').first().getByText('Đã chi', { exact: true })).toBeVisible({ timeout: 180_000 })
   await expect(pane.getByRole('region', { name: 'Biên nhận chi tiền' })).toContainText('Thẻ ảo dùng một lần')
   await shot(page, '15-next-day-software-paid')
-  await expect(await railPanel(page, 'Thông báo')).toContainText('Tóm tắt ngày 26/11')
 
+  // Close the paid invoice first: the reset deletes it, and a pane left open would read it back as 404.
+  await pane.locator(':scope > header').getByRole('button', { name: 'Đóng' }).click()
+  // The dock may still be open from moving the clock; clicking its button again would close it.
+  if (!(await dock.isVisible())) await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
+  // This test exercises the real reset: let exactly that write through the spec-wide write block.
+  await page.route('**/m/demo:reset', (route) => route.request().method() === 'POST' ? route.continue() : route.fallback())
   await dock.getByRole('button', { name: 'Khôi phục dữ liệu demo' }).click()
-  await expect(dock.getByRole('status')).toHaveText('Đã chạy: Khôi phục dữ liệu demo')
-  const again = await openInvoice(page, 'Phần mềm', '0000311')
-  await expect(again.locator('div.flex-1 > div').first().getByText('Đã xếp lịch', { exact: true })).toBeVisible()
-  await expect(await railPanel(page, 'Thông báo')).not.toContainText('Tóm tắt ngày')
+  const reloaded = page.waitForEvent('load')
+  await dock.getByRole('button', { name: 'Khôi phục', exact: true }).click()
+  await reloaded
+  await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
+  // Seed: the inbox is empty again (decision 5A) and GET /m/business-clock is back on the seed date.
+  expect((await apiGet<{ items: unknown[] }>(page, '/m/invoices?limit=5')).items).toEqual([])
+  expect(await today()).toBe(seedToday)
   err.expectNone()
 })
 

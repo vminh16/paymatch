@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ACCOUNTS, openSignIn, shot, signIn, watchErrors } from './baseline-helpers'
+import { ACCOUNTS, SAMPLE_ACCOUNTS, openSignIn, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 90_000 })
@@ -52,6 +52,14 @@ test('sign-in: wrong password, console tab, quick sign-in', async ({ page }) => 
   await page.getByRole('button', { name: 'Sign in', exact: true }).last().click()
   await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
   err.expectNone()
+})
+
+// Decision 6C: the sample list offers only the two chain owners; the other seed accounts sign in by phone.
+test('sign-in: sample accounts are exactly Lan and Cường', async ({ page }) => {
+  await openSignIn(page)
+  const samples = page.getByRole('button', { name: /^Sign in as / })
+  await expect(samples).toHaveCount(SAMPLE_ACCOUNTS.length)
+  for (const name of SAMPLE_ACCOUNTS) await expect(page.getByRole('button', { name: `Sign in as ${name}` })).toBeVisible()
 })
 
 test('sign-in: console tab explains the console is a separate app', async ({ page }) => {

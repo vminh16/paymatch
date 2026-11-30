@@ -9,7 +9,7 @@ import { BOTS } from '../bots'
 import { acceptsQuestions, activeManifest, useBots } from '../api/bots'
 import { GRADIENT } from '../landing/motion'
 import { cn } from '../lib/cn'
-import { orderDay, shortTime, vnd } from '../lib/format'
+import { orderDay, shortTime, vendorInitials, vnd } from '../lib/format'
 import { receiptState, type ReceiptState } from '../lib/purchasing'
 import { botOf, type ChatTarget } from '../lib/threads'
 import { reasonLabel, STATUS_LABEL } from '../labels'
@@ -301,7 +301,7 @@ function VendorsPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
         <Row
           key={v.vendor_id}
           onClick={() => onOpen({ botId: CHIEF, title: `NCC ${v.name}`, fresh: true })}
-          leading={<span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-ground text-xs font-semibold text-muted">{v.name.split(' ').slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>}
+          leading={<span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-ground text-xs font-semibold text-muted">{vendorInitials(v.name)}</span>}
           title={v.name}
           sub={`MST ${v.tax_id} · ${v.account_status ? ACCOUNT_LABEL[v.account_status] : 'Chưa có TK'}`}
         />
@@ -399,7 +399,7 @@ function PurchasingPanel({ onPane }: { onPane: (p: Pane) => void }) {
                   key={po.purchase_order_id}
                   onClick={() => onPane({ kind: 'purchase_order', purchaseOrderId: po.purchase_order_id })}
                   leading={<span aria-hidden className={cn('grid size-9 shrink-0 place-items-center rounded-lg', RECEIPT_LABEL[state].cls)}><PackageCheck size={17} /></span>}
-                  title={po.vendor_name}
+                  title={<span title={po.vendor_name} className="line-clamp-2 whitespace-normal break-words">{po.vendor_name}</span>}
                   meta={vnd(po.total_vnd)}
                   sub={`${po.store_name} · đặt ${orderDay(po.created_at)}`}
                 />

@@ -341,7 +341,7 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
         <div className="px-4 py-3">
           {storeManager && inv.status !== 'escrow_held' && (inv.status === 'investigating' || inv.brief.length === 0) && <p role="status" className="text-[13px] text-muted">{STATUS_LABEL[inv.status]}</p>}
           {inv.status !== 'investigating' && inv.brief.length > 0 && <p className="mb-3 [overflow-wrap:anywhere] text-[13px] leading-relaxed text-muted">{displayText(inv.brief.slice(1, -1).join(' ') || inv.brief[0], [summary, ...invoices])}</p>}
-          <DecisionArea invoiceId={invoiceId} remoteOnly />
+          <DecisionArea invoiceId={invoiceId} />
         </div>
         )}
       </section>

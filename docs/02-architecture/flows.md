@@ -93,7 +93,9 @@ chủ chuỗi nhập TK CÔNG TY của NCC (đúng tên + MST, không phải TK 
   → vendor_accounts.status = escrow_only (xác thực mạnh, ghi bằng chứng)
 chủ chuỗi tạo/chọn purchase_order → Gate POST /escrows {purchase_order_id, vendor_account_id, amount}
   → sim-world /rails/escrow: held
-hóa đơn giao hàng của NCC về → điều tra → chủ chuỗi duyệt hóa đơn đó (kênh escrow)
+hóa đơn giao hàng của NCC về → core gắn purchase_order_id (đúng một đơn open có cọc held của NCC,
+  tổng lệch ≤ ESCROW_LINK_TOLERANCE_VND; nếu không, chủ chuỗi chọn đơn: POST /m/invoices/{id}:link-purchase-order)
+  → điều tra → chủ chuỗi duyệt hóa đơn đó (kênh escrow)
 quản lý quán xác nhận nhận đủ hàng (goods_receipt)
   → core-worker Gate /escrows/{id}:release {approval_id, goods_receipt_id} → released; hóa đơn giao hàng → paid
 quá hạn không giao hàng → refunded

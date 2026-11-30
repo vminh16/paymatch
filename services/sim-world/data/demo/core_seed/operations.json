@@ -375,6 +375,23 @@
       "created_at": "2026-11-23T09:00:00+07:00"
     },
     {
+      "purchase_order_id": "po_01M88EN9SNVKCJJSSVZJ46Q27R",
+      "tenant_id": "ten_01M88D3C06B97Y4G0S9W8BVKNG",
+      "vendor_id": "ven_01M883TQMNYMR90AQ396724BMB",
+      "store_id": "sto_01M88EX5B609CFYQKTCYCCN3XN",
+      "lines": [
+        {
+          "sku": "CRM-WHIP-1L-12",
+          "quantity": "5.000000",
+          "unit_price": "1733333.333333"
+        }
+      ],
+      "total_vnd": 9360000,
+      "status": "received",
+      "created_by": "usr_01M88KDM92WAXYR1VPJ05VGKVV",
+      "created_at": "2026-11-23T09:00:00+07:00"
+    },
+    {
       "purchase_order_id": "po_01M88C89CC3RR3649A5HCKDBQB",
       "tenant_id": "ten_01M88D3C06B97Y4G0S9W8BVKNG",
       "vendor_id": "ven_01M88CGAPGH0KRTMDHYVB4JF3C",
@@ -1025,6 +1042,20 @@
         {
           "sku": "SYR-LYC-700ML",
           "quantity_received": "105.000000"
+        }
+      ],
+      "confirmed_by": "usr_01M887WZ0M8SJP6H2P4689AH6B",
+      "confirmed_at": "2026-11-25T14:30:00+07:00"
+    },
+    {
+      "goods_receipt_id": "grn_01M88C2223DGAVD5KE97CVYJ6D",
+      "tenant_id": "ten_01M88D3C06B97Y4G0S9W8BVKNG",
+      "purchase_order_id": "po_01M88EN9SNVKCJJSSVZJ46Q27R",
+      "store_id": "sto_01M88EX5B609CFYQKTCYCCN3XN",
+      "lines": [
+        {
+          "sku": "CRM-WHIP-1L-12",
+          "quantity_received": "5.000000"
         }
       ],
       "confirmed_by": "usr_01M887WZ0M8SJP6H2P4689AH6B",

@@ -114,6 +114,34 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
   )
 }
 
+// F7: when ingest could not tell which escrow-held order a delivery invoice belongs to, the owner picks it.
+const LINKABLE = new Set(['investigating', 'pending_approval', 'blocked'])
+
+function LinkPurchaseOrder({ invoiceId, vendorId }: { invoiceId: string; vendorId: string }) {
+  const qc = useQueryClient()
+  const escrows = useQuery({ queryKey: ['escrows', vendorId], queryFn: () => listEscrows(vendorId), retry: false })
+  const held = [...new Map((escrows.data ?? []).filter((e) => e.status === 'held').map((e) => [e.purchase_order_id, e])).values()]
+  const link = useMutation({
+    mutationFn: (purchase_order_id: string) => http(`/m/invoices/${invoiceId}:link-purchase-order`, { body: { purchase_order_id }, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+  })
+  if (!held.length) return null
+  return (
+    <Section title="Gắn với đơn đặt hàng">
+      <p className="mb-2 text-[13px] text-muted">Người bán có đơn đang giữ cọc. Chọn đơn mà hóa đơn giao hàng này thuộc về để giải ngân đúng cọc.</p>
+      <ul className="space-y-1.5">
+        {held.map((e) => (
+          <li key={e.purchase_order_id} className="flex items-center gap-2 text-sm">
+            <span className="flex-1 tabular-nums">Cọc {vnd(e.amount_vnd)} · hết hạn {dayLabel(e.expires_on)}</span>
+            <Button size="sm" variant="outline" disabled={link.isPending} onClick={() => link.mutate(e.purchase_order_id)}>Gắn đơn này</Button>
+          </li>
+        ))}
+      </ul>
+      {link.error && <p role="alert" className="mt-2 text-[13px] text-red">{operationMessage(link.error)}</p>}
+    </Section>
+  )
+}
+
 export const Section = ({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) => (
   <section className="border-b border-line px-5 py-4 last:border-b-0">
     <div className="mb-2.5 flex items-center">
@@ -177,9 +205,13 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(summary.total_vnd)}</p>
       </div>
 
+      {readSession()?.user.role === 'owner' && invoice.vendor_id && !invoice.purchase_order_id && LINKABLE.has(invoice.status) && (
+        <LinkPurchaseOrder invoiceId={invoiceId} vendorId={invoice.vendor_id} />
+      )}
+
       {DECISION_TITLE[invoice.status] && (readSession()?.user.role !== 'store_manager' || invoice.status === 'escrow_held') && (invoice.status !== 'escrow_held' || invoice.purchase_order_id) && (
         <Section title={DECISION_TITLE[invoice.status]!}>
-          <DecisionArea invoiceId={invoiceId} remoteOnly onAsk={(b) => ask(b)} />
+          <DecisionArea invoiceId={invoiceId} onAsk={(b) => ask(b)} />
         </Section>
       )}
 

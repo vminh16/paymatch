@@ -408,15 +408,12 @@ it('T9c-10 sidebar queue resolves the invoice store', async () => {
   expect(screen.queryByText(/Chưa gắn quán/)).toBeNull()
 })
 it('T9c-11 store manager summary hides inaccessible mandate link', async () => {
-  const core = await import('../sandbox/core')
-  const previous = core.getState()
-  core.setState({ ...previous, suspensions: [suspension] })
   const { RightPane } = await import('./RightPane')
   try {
     setup('store_manager', <RightPane pane={{ kind: 'summary' }} userName="Manager" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} />)
     expect(screen.queryByRole('complementary', { name: 'Tóm tắt trong ngày' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Xem trong quy tắc chi tiền' })).toBeNull()
-  } finally { cleanup(); core.setState(previous) }
+  } finally { cleanup() }
 })
 
 it('T9c-3 saved confirmation clears for edits and announces newer rules', async () => {
@@ -568,9 +565,6 @@ it('T9d-1 a new suspension restores the lift action after a confirmed lift', asy
 it.each(['mandate', 'lift', 'bulk', 'invoice', 'vendor'] as const)('T9d-2 expired challenge asks for a new code in %s', async (action) => {
   const { DecisionArea } = await import('./Decision')
   const { ACCOUNT_CHANGE_INVOICE_ID, accountChangeFetch } = await import('../test/api-fixtures')
-  const core = await import('../sandbox/core')
-  const previous = core.getState()
-  if (action === 'invoice') core.setState({ ...previous, invoices: previous.invoices.filter((i) => i.invoice_id !== 'inv_cups_0412') })
   const vendorFetch = accountChangeFetch({ callback: 'confirmed' })
   setup('owner', action === 'bulk' ? <BulkView onPane={vi.fn()} /> : action === 'invoice' || action === 'vendor' ? <DecisionArea invoiceId={action === 'vendor' ? ACCOUNT_CHANGE_INVOICE_ID : 'inv_cups_0412'} /> : <MandateView />, (url, init) => {
     if (url === VERIFY_API) return response({ code: 'TOKEN_EXPIRED' }, 401)
@@ -591,7 +585,6 @@ it.each(['mandate', 'lift', 'bulk', 'invoice', 'vendor'] as const)('T9d-2 expire
   expect(await screen.findByRole('alert')).toHaveTextContent('xin mã mới')
   expect(screen.getByRole('alert')).not.toHaveTextContent('đăng nhập')
   cleanup()
-  core.setState(previous)
 })
 it.each([
   ['TOKEN_EXPIRED', 401, 'Phiên đăng nhập đã hết hạn'],

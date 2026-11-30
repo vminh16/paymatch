@@ -516,6 +516,17 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
     return ev.ref_id in serialized
 
 
+def _registry_matches_verified(tool_calls: Sequence[RecordedToolCall]) -> bool:
+    """True when this job's trusted vendor_registry says the invoice account is a verified one."""
+    return any(
+        call.tool_id == "vendor_registry"
+        and call.error_code is None
+        and call.provenance == Provenance.trusted
+        and call.data.get("invoice_account_match") == "matches_verified"
+        for call in tool_calls
+    )
+
+
 def build_finding_submission(
     *,
     bot_id: str,
@@ -589,9 +600,19 @@ def build_finding_submission(
     # 3. Tool-decided red codes need a positive tool result; judgement red codes stay red,
     #    except a payee suspicion that cites no content, which becomes a yellow call-back.
     content_cited = any(ev.kind in CONTENT_EVIDENCE_KINDS for ev in valid_evidence)
+    message_cited = any(ev.kind == Kind1.message for ev in valid_evidence)
+    account_verified = _registry_matches_verified(tool_calls)
     verified_codes: list[ReasonCode] = []
     for rc in kept_codes:
-        if rc in PAYEE_SUSPICION_CODES and not content_cited:
+        if rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified and not message_cited:
+            # Code compared the full account number; the bot only sees it masked, so code wins.
+            rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
+            note = " [Code đối chiếu TK trên hóa đơn khớp TK đã xác minh trong danh bạ; hạ vàng, cần người kiểm.]"
+            if note not in reason:
+                reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
+            if rc in verified_codes:
+                continue
+        elif rc in PAYEE_SUSPICION_CODES and not content_cited:
             rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
             note = " [Chưa trích được nội dung làm căn cứ; hạ vàng, bắt buộc gọi lại xác minh.]"
             if note not in reason:
@@ -852,6 +873,9 @@ def validate_brief_grounding(
     return brief
 
 
+INVOICE_TYPE_LABEL = {"goods": "hàng hóa", "utility": "điện nước", "software": "phần mềm"}
+
+
 def build_fallback_brief(
     *,
     invoice_id: str,
@@ -863,7 +887,7 @@ def build_fallback_brief(
     """Build a deterministic ≤ 5-line Vietnamese brief strictly from FindingForSupervisor data."""
     finding_list = list(findings)
     lines: list[str] = [
-        f"Kết quả kiểm tra hóa đơn {invoice_id} (loại {invoice_type}): đã nhận {len(finding_list)} báo cáo bot."[:200]
+        f"Kết quả kiểm tra hóa đơn {invoice_id} (loại {INVOICE_TYPE_LABEL.get(invoice_type, invoice_type)}): đã nhận {len(finding_list)} báo cáo bot."[:200]
     ]
     cited: list[EvidenceRef] = []
     seen_ev: set[tuple[str, str, str]] = set()

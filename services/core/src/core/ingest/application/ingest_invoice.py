@@ -9,6 +9,7 @@ from typing import Any, Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
+from core.ingest.domain.escrow_link import escrow_purchase_order
 from core.ingest.domain.einvoice import (
     InvoiceUnparseable,
     ParsedInvoice,
@@ -249,7 +250,7 @@ def _lookup_existing_by_sha(
         """
         SELECT job_id FROM core.jobs
         WHERE tenant_id = %s AND invoice_id = %s
-        ORDER BY created_at DESC
+        ORDER BY created_at DESC, job_id DESC
         LIMIT 1
         """,
         (tenant_id, existing_doc["invoice_id"]),
@@ -280,6 +281,18 @@ def queue_invoice_investigation(
     return job_id
 
 
+def _escrow_held_purchase_orders(conn: psycopg.Connection, tenant_id: str, vendor_id: str) -> list[dict]:
+    return conn.execute(
+        """
+        SELECT DISTINCT p.purchase_order_id, p.total_vnd
+        FROM core.purchase_orders p
+        JOIN core.escrow_links l ON l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id
+        WHERE p.tenant_id = %s AND p.vendor_id = %s AND p.status = 'open' AND l.status = 'held'
+        """,
+        (tenant_id, vendor_id),
+    ).fetchall()
+
+
 def ingest_invoice(
     conn: psycopg.Connection,
     cmd: IngestCommand,
@@ -288,6 +301,7 @@ def ingest_invoice(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
+    escrow_link_tolerance_vnd: int = 1000,
 ) -> IngestResult:
     """Ingest raw invoice bytes atomically per einvoice-xml.md §4 and architecture.md §2.
 
@@ -333,7 +347,8 @@ def ingest_invoice(
                 status=422,
                 code="XML_UNPARSEABLE",
                 title="Invoice XML could not be parsed",
-                detail=f"Không đọc được cấu trúc HĐĐT: {exc.reason}",
+                # The parser's reason is English and names XML tags; the merchant gets one plain sentence.
+                detail="Không đọc được tệp này như một hóa đơn điện tử XML. Hãy kiểm tra lại tệp gốc từ người bán.",
             ) from exc
 
         seller_tax_norm, symbol_norm, number_norm = duplicate_key(parsed)
@@ -512,6 +527,11 @@ def ingest_invoice(
                 "Hóa đơn đang được nhập đồng thời; vui lòng thử lại.",
             )
 
+        escrow_po_id = escrow_purchase_order(
+            _escrow_held_purchase_orders(conn, cmd.tenant_id, vendor_row["vendor_id"]) if vendor_row else [],
+            parsed.total_vnd if parsed else None,
+            escrow_link_tolerance_vnd,
+        )
         conn.execute(
             """
             INSERT INTO core.invoices (
@@ -521,7 +541,7 @@ def ingest_invoice(
                 subtotal_vnd, vat_total_vnd, total_vnd, vat_breakdown,
                 tax_authority_code, einvoice_provider_tax_id, related_invoice,
                 untrusted, status, severity, reason_codes, verification_required,
-                duplicate_of, due_on, created_at, updated_at
+                duplicate_of, due_on, created_at, updated_at, purchase_order_id
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s,
@@ -530,7 +550,7 @@ def ingest_invoice(
                 %s, %s, %s, %s,
                 %s, %s, %s,
                 %s, 'investigating', NULL, %s, FALSE,
-                %s, %s, %s, %s
+                %s, %s, %s, %s, %s
             )
             """,
             (
@@ -561,6 +581,7 @@ def ingest_invoice(
                 due_on,
                 now,
                 now,
+                escrow_po_id,
             ),
         )
 

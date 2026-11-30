@@ -29,6 +29,7 @@ export type ApiInvoice = ApiInvoiceSummary & {
   } | null
   escrow: { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed' } | null
   purchase_order_id: string | null
+  rejection?: { reason_code: string; at: string } | null
   payment: {
     payment_intent_id: string; status: 'created' | 'authorized' | 'executing' | 'settled' | 'failed' | 'expired' | 'denied'
     channel: Channel; settled_at: string | null
@@ -135,6 +136,6 @@ export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Merchant
     brief: inv.brief?.lines.map((l) => l.text) ?? [],
     job_id: inv.brief?.job_id ?? null, due_on: inv.due_on, scheduled_for: inv.scheduled_for,
     purchase_order_id: inv.purchase_order_id ?? null, duplicate_of: inv.duplicate_of, verification_required: inv.verification_required,
-    utility: null, rejected: null, updated_at: inv.updated_at,
+    utility: null, rejected: inv.rejection ? { ...inv.rejection, note: null } : null, updated_at: inv.updated_at,
   }
 }

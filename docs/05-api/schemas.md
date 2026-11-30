@@ -450,3 +450,5 @@ T11c2 (quyết định 1A): `MerchantPurchaseOrder` và `PurchaseOrderDetail` (c
 `InvoiceSummary` nội bộ được định nghĩa riêng trong core-internal.yaml, dùng lại các property của Invoice và không nhận metadata merchant; invoice_search/invoice_explain giữ payload cũ.
 
 T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (ingest). Khi chưa có số hóa đơn: `upload` giữ nguyên tên file; `bill_pay` hiển thị “Hóa đơn MoMo”, `email` là “Chứng từ qua email”, `scenario` là “Chứng từ mô phỏng”, thiếu nguồn là “Chứng từ tải lên”. Không suy đoán nguồn từ tên file. Không nối phần ký hiệu/số trống. Invoice/internal payload giữ nguyên.
+
+T12b: `MerchantInvoice` thêm `rejection` tùy chọn nullable `{reason_code, at}`: chỉ có khi `status = rejected`; `reason_code` là `core.invoices.rejection_reason_code` (UI hiện nhãn tiếng Việt), `at` là thời điểm sự kiện `invoice.status_changed` sang `rejected` gần nhất. Ghi chú tự do của chủ chuỗi và trạng thái "đã gửi tín hiệu ẩn danh" không trả: core không lưu ghi chú, còn `indicator.flagged` là sự kiện mạng lưới (`tenant_id` NULL) mà vai merchant không đọc được.

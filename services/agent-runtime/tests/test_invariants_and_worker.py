@@ -1995,3 +1995,11 @@ def test_i4_denied_mandatory_prefetch_submits_fail_closed_bot_invalid_output():
         assert proc_sub.evidence == []
 
     asyncio.run(_run())
+
+
+def test_fallback_brief_names_the_invoice_type_in_vietnamese() -> None:
+    from agent_runtime.domain import build_fallback_brief
+
+    brief = build_fallback_brief(invoice_id="inv_1", invoice_type="goods", findings=[], model="m", prompt_hash="h")
+    assert "(loại hàng hóa)" in brief.lines[0]
+    assert "goods" not in brief.lines[0]

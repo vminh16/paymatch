@@ -5,7 +5,7 @@
   "base_clock": "2026-11-26T08:00:00+07:00",
   "demo_otp": "123456",
   "demo_password": "demo1234",
-  "sample_login_user_keys": ["usr_owner_1", "usr_acc_1", "mgr_sto_16", "usr_owner_b"],
+  "sample_login_user_keys": ["usr_owner_1", "usr_owner_b"],
   "banks": {
     "VNMB01": "Ngân hàng Mẫu Á Châu",
     "VNMB02": "Ngân hàng Mẫu Nam Việt",
@@ -808,6 +808,12 @@
     }
   ],
   "scam_external_accounts": [
+    {
+      "bank_code": "VNMB02",
+      "account_number": "990010000105",
+      "account_name": "CONG TY TNHH KEM SUA MAY TRANG",
+      "simulate_failure": null
+    },
     {"bank_code": "VNMB03", "account_number": "990090000001", "account_name": "CONG TY TNHH PHAN PHOI NGUYEN LIEU A CHAU MAU", "simulate_failure": null},
     {"bank_code": "VNMB02", "account_number": "998812345601", "account_name": "NGUYEN VAN MINH", "simulate_failure": null},
     {"bank_code": "VNMB03", "account_number": "998800011100", "account_name": "TRAN THI HANH", "simulate_failure": null},

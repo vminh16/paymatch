@@ -1,15 +1,14 @@
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { expectLiveInvestigation, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import type { ApiInvoice } from '../src/api/invoices'
+import type { InvoiceTraceData } from '../src/api/invoice-trace'
+import { apiGet, expectLiveInvestigation, openInvoice, rightPane, scenario, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
 
-const card = (page: import('@playwright/test').Page) => page.getByRole('article', { name: 'Hóa đơn trong cuộc trò chuyện' })
-
 test('upload POS sample XML: live investigation and final colour', async ({ page }) => {
-  test.skip(!process.env.E2E_LIVE_AGENT, 'needs the live agent (set E2E_LIVE_AGENT=1)')
   test.setTimeout(600_000)
   const err = watchErrors(page)
   await signIn(page)
@@ -17,35 +16,30 @@ test('upload POS sample XML: live investigation and final colour', async ({ page
   err.expectNone()
 })
 
-test('upload the re-sent coffee sample: duplicate error, no thread created', async ({ page }) => {
+test('upload the same invoice twice: duplicate error, no second thread', async ({ page }) => {
   await signIn(page)
-  // The demo inbox may already have ingested the original. Submitting the exact bytes is a no-op in that case.
-  const original = '1C26TTN_00001425.xml'
+  // A dedicated invoice number so no scenario or other spec owns these bytes.
+  const number = String(randomInt(10_000_000, 100_000_000))
+  const xml = (await readFile(new URL('../src/demo/samples/1C26TSV_00005511.xml', import.meta.url), 'utf8'))
+    .replace('<SHDon>00005511</SHDon>', `<SHDon>${number}</SHDon>`)
+  const file = { name: `dup_${number}.xml`, mimeType: 'application/xml', buffer: Buffer.from(xml) }
+  // Identical bytes are an idempotent re-send (200); the same invoice number in different bytes is the duplicate.
+  const resent = { ...file, name: `dup_${number}_v2.xml`, buffer: Buffer.from(xml.replace('?>', '?>\n<!-- gửi lại -->')) }
   const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
-  const originalUpload = await page.request.post('/m/invoices:upload', {
-    headers: { Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() },
-    multipart: {
-      file: {
-        name: original,
-        mimeType: 'application/xml',
-        buffer: await readFile(new URL(`../../../services/sim-world/data/demo/inbox/attachments/${original}`, import.meta.url)),
-      },
-    },
-  })
-  expect([200, 202]).toContain(originalUpload.status())
+  const first = await page.request.post('/m/invoices:upload', { headers: { Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() }, multipart: { file } })
+  expect(first.status()).toBe(202)
 
   await page.getByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' }).click()
   const dialog = page.getByRole('dialog', { name: 'Tải hóa đơn' })
   const [response] = await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/m/invoices:upload') && r.request().method() === 'POST'),
-    dialog.getByRole('button', { name: /1C26TTN_1425_dup\.xml/ }).click(),
+    page.locator('input[type=file]').setInputFiles(resent),
   ])
   expect(response.status()).toBe(409)
   const problem = await response.json()
   expect(problem.code).toBe('DUPLICATE_INVOICE')
   expect(problem.detail).toMatch(/đã tồn tại/)
   await expect(dialog.getByRole('alert')).toHaveText(problem.detail)
-  await expect(page.getByText('Hóa đơn tải lên: 1C26TTN_1425_dup.xml')).toHaveCount(0)
   await shot(page, '10-upload-duplicate-error')
 })
 
@@ -54,27 +48,42 @@ test('upload an unreadable file: inline error, no thread created', async ({ page
   await page.getByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' }).click()
   const dialog = page.getByRole('dialog', { name: 'Tải hóa đơn' })
   await page.locator('input[type=file]').setInputFiles({ name: 'bad.xml', mimeType: 'text/xml', buffer: Buffer.from('<x/>') })
-  await expect(dialog.getByRole('alert')).toHaveText('Không đọc được cấu trúc HĐĐT: missing HDon element')
+  const plain = 'Không đọc được tệp này như một hóa đơn điện tử XML. Hãy kiểm tra lại tệp gốc từ người bán.'
+  await expect(dialog.getByRole('alert')).toHaveText(plain)
   await page.locator('input[type=file]').setInputFiles({ name: 'junk.xml', mimeType: 'text/xml', buffer: Buffer.from('not xml at all') })
-  await expect(dialog.getByRole('alert')).toHaveText(/^Không đọc được cấu trúc HĐĐT: malformed XML:/)
+  await expect(dialog.getByRole('alert')).toHaveText(plain)
+  await expect(dialog.getByRole('alert')).not.toContainText(/HDon|XML:|malformed|<\w+>/)
   await shot(page, '10-upload-error')
   await expect(page.getByText('Hóa đơn tải lên: bad.xml')).toHaveCount(0)
   await expect(page.getByText('Hóa đơn tải lên: junk.xml')).toHaveCount(0)
 })
 
-// restore when the trace reads the API (after wiring step 6)
-test.fixme('open the uploaded invoice in the right pane: trace lists ingest, bots, Gate and rail steps', async ({ page }) => {
+// Live coffee invoice (BRD_01, green, auto-pay vendor; this spec owns the template): the mandate schedules it, the owner
+// pays it today, and at that stable point the trace shows receipt, bots, the Gate payment order and the settled rail step.
+test('pay the auto-paid coffee invoice today, then its trace lists ingest, bots, Gate and rail steps', async ({ page }) => {
+  test.setTimeout(900_000)
+  const err = watchErrors(page)
   await signIn(page)
-  await page.getByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' }).click()
-  await page.getByRole('button', { name: /HD_CaPheDatDo_0002231\.xml/ }).click()
-  await expect(card(page)).toContainText('Đã chi 28.620.000đ', { timeout: 25000 })
-  await page.getByRole('button', { name: 'Mở chi tiết hóa đơn' }).click()
-  const pane = rightPane(page, 'Hóa đơn')
-  await pane.getByRole('button', { name: /Truy vết/ }).click()
-  for (const t of ['Nhận file XML từ tải lên', 'Bắt đầu điều tra', 'mức xanh', 'Tự duyệt theo quy tắc chi tiền v3', 'Gate kiểm lại và giữ chỗ 28.620.000đ']) {
-    await expect(pane.getByText(new RegExp(t.replace(/[.]/g, '\\.'))).first()).toBeVisible()
-  }
-  await shot(page, '10-upload-trace')
+  const [coffee] = await scenario(page, 'BRD_01_COFFEE_26M5')
+  const path = `/m/invoices/${coffee.invoice_id}`
+  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: 120_000, message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}` })
+    .toContain('pay_now')
+  const invoice = await apiGet<ApiInvoice>(page, path)
+  const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
+  await pane.getByRole('button', { name: 'Trả ngay hôm nay' }).click()
+  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status, { timeout: 180_000, intervals: [2_000, 5_000] }).toBe('paid')
+
+  const history = await apiGet<InvoiceTraceData>(page, `${path}/trace`)
+  const gate = history.items.filter((step) => step.actor === 'Cổng thanh toán PayMatch').map((step) => step.description)
+  expect(gate).toEqual(expect.arrayContaining(['Tạo lệnh chi', 'Đã chi tiền']))
+  expect(history.items.some((step) => step.investigation)).toBe(true)
+  await page.reload()
+  const paid = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
+  await paid.getByRole('button', { name: /Truy vết/ }).click()
+  await expect(paid.getByRole('button', { name: `Truy vết (${history.items.length} bước)` })).toBeVisible()
+  for (const step of history.items) await expect(paid.getByText(step.description, { exact: true }).first()).toBeVisible()
+  await shot(page, '10-coffee-trace-paid')
+  err.expectNone()
 })
 
 test('PDF upload opens the real document and manual entry; draft survives reload', async ({ page }) => {

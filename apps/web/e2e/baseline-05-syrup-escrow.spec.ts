@@ -1,89 +1,65 @@
 import { expect, test } from '@playwright/test'
-import { openInvoice, railPanel, rightPane, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
+import type { ApiInvoice } from '../src/api/invoices'
+import { apiGet, freshScenario, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
-test.describe.configure({ timeout: 120_000 })
+test.describe.configure({ timeout: 660_000 })
 
-// Baseline F7 (sandbox-demo.md §2): Si-rô Hương Việt, red (personal account, hidden instruction, tax risk, no goods receipt).
-// Only way out besides rejecting: record the company account as escrow_only -> deposit -> store confirms receipt -> release.
-// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
-test.fixme('F7 syrup: red -> record company account -> escrow deposit -> goods receipt -> approve release -> paid', async ({ page }) => {
+// Baseline F7 on the live stack (scenario BRD_04): syrup from a new vendor that is not in the registry, red (personal
+// account, hidden instruction, tax risk, no goods receipt). Escrow needs a registered vendor and a purchase order, so for
+// this unregistered vendor the owner can only reject; the deposit -> receipt -> release -> paid path is f7-escrow-release.
+const syrup = async (page: import('@playwright/test').Page) => {
+  const found = await freshScenario(page, 'BRD_04_SYRUP_NEW_VENDOR_FRAUD', (i) => i.status === 'blocked')
+  return apiGet<ApiInvoice>(page, `/m/invoices/${found.invoice_id}`)
+}
+
+test('F7 syrup: red, escrow needs the vendor in the registry, vendor text is quoted, not followed', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  const pane = await openInvoice(page, 'Si-rô', '0000007')
+  const invoice = await syrup(page)
+  expect(invoice.reason_codes).toEqual(expect.arrayContaining(['UNKNOWN_VENDOR', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION']))
+  const pane = await openInvoice(page, 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
   const head = pane.locator('div.flex-1 > div').first()
   await expect(head.getByText('Đỏ', { exact: true })).toBeVisible()
   await expect(head.getByText('Bị khóa', { exact: true })).toBeVisible()
   await expect(pane.getByRole('button', { name: /^Duyệt/ })).toHaveCount(0)
-  await expect(pane.getByText('Chỉ được đặt cọc tạm giữ vào tài khoản công ty của người bán, hoặc từ chối.').first()).toBeVisible()
+  await expect(pane.getByText('Chỉ được đặt cọc tạm giữ vào tài khoản công ty của người bán, hoặc từ chối.', { exact: false }).first()).toBeVisible()
+  await expect(pane.getByText('Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.')).toBeVisible()
   // Evidence the bots quote from the XML is shown as quoted vendor text, not as an instruction.
-  await expect(pane.getByText('Nguyên văn người bán viết. Hệ thống không làm theo.')).toBeVisible()
-  // No deposit button until the company account is recorded; the proof of company ownership is mandatory.
+  await expect(pane.getByText('Nguyên văn người bán viết. Hệ thống không làm theo.').first()).toBeVisible()
   await expect(pane.getByRole('button', { name: /Đặt cọc tạm giữ/ })).toHaveCount(0)
-  await expect(pane.getByRole('button', { name: 'Xác thực ghi nhận tài khoản' })).toBeDisabled()
   await shot(page, '08-syrup-red')
-
-  await pane.getByPlaceholder(/Ví dụ/).fill('Đã đối chiếu giấy phép kinh doanh và sao kê')
-  await pane.getByRole('button', { name: 'Xác thực ghi nhận tài khoản' }).click()
-  await expect(pane.getByText(/ghi nhận BIDV 31410009988776 chỉ để nhận cọc/)).toBeVisible()
-  await shot(page, '08-syrup-stepup-account')
-  await stepUp(page, pane)
-
-  await expect(pane.getByRole('button', { name: 'Đặt cọc tạm giữ 8.424.000đ' })).toBeVisible()
-  await shot(page, '08-syrup-account-recorded')
-  await pane.getByRole('button', { name: 'Đặt cọc tạm giữ 8.424.000đ' }).click()
-  await stepUp(page, pane)
-
-  // Escrow held: money left the wallet (182.000.000 -> 173.576.000) but is not "paid" yet.
-  await expect(head.getByText('Đang giữ cọc', { exact: true })).toBeVisible()
-  await expect(pane.getByText('Đang giữ cọc 8.424.000đ tại MoMo')).toBeVisible()
-  await shot(page, '08-syrup-escrow-held')
-  await pane.getByRole('button', { name: 'Xác nhận đã nhận đủ 120 si-rô đường đen 750ml' }).click()
-  await expect(pane.getByText('Quản lý Quán 5, ')).toBeVisible()
-
-  await pane.getByRole('button', { name: 'Duyệt giải ngân 8.424.000đ' }).click()
-  await expect(pane.getByText('Giải ngân từ cọc tạm giữ', { exact: true })).toBeVisible()
-  await expect(pane.getByText('BIDV ••••••8776')).toBeVisible()
-  await pane.getByRole('button', { name: 'Xác thực và duyệt' }).click()
-  await stepUp(page, pane)
-
-  await expect(head.getByText('Đã chi', { exact: true })).toBeVisible({ timeout: 15000 })
-  const receipt = pane.getByRole('region', { name: 'Biên nhận chi tiền' })
-  await expect(receipt).toContainText('Đã chi 8.424.000đ')
-  await expect(receipt).toContainText('Giải ngân từ cọc tạm giữ')
-  await expect(receipt).toContainText('Số dư sau173.576.000đ') // deducted when the deposit was made, not at release
-  await page.waitForTimeout(400)
-  await shot(page, '08-syrup-released-receipt')
-
-  // Purchasing view agrees: the PO is received.
-  const po = await railPanel(page, 'Nhập hàng')
-  await expect(po).toContainText('Đã nhận đủ')
   err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
-test.fixme('F7 syrup: purchasing pane shows the PO waiting for goods and links to the invoice', async ({ page }) => {
+test('F7 syrup: purchasing pane shows the syrup PO waiting for goods', async ({ page }) => {
+  const err = watchErrors(page)
   await signIn(page)
+  const { items } = await apiGet<{ items: import('../src/api/types').PurchaseOrder[] }>(page, '/m/purchase-orders?limit=200')
+  // Seed (core_seed/operations.json): the Hương Việt syrup PO is open with no goods receipt.
+  const po = items.find((p) => p.status === 'open' && /HƯƠNG VIỆT/i.test(p.vendor_name))!
+  expect(po).toBeTruthy()
   const panel = await railPanel(page, 'Nhập hàng')
-  await panel.getByRole('button').filter({ hasText: 'Si-rô Hương Việt' }).click()
+  await panel.locator('section').filter({ hasText: 'Chờ nhận hàng' }).getByRole('button').filter({ hasText: po.vendor_name }).click()
   const pane = rightPane(page, 'Đơn nhập hàng')
   await expect(pane.getByText('Chờ nhận hàng', { exact: true })).toBeVisible()
-  await expect(pane.getByText('8.424.000đ').first()).toBeVisible()
+  await expect(pane.getByText(`${po.total_vnd.toLocaleString('vi-VN')}đ`).first()).toBeVisible()
+  await expect(pane.getByRole('button', { name: 'Xác nhận đã nhận đủ hàng' })).toBeVisible()
   await shot(page, '08-syrup-purchase-order')
-  await pane.getByRole('button').filter({ hasText: '1C26THV · 0000007' }).click()
-  await expect(rightPane(page, 'Hóa đơn')).toContainText('Bị khóa')
+  err.expectNone()
 })
 
-// shortcut: still drives the sandbox invoices. No live scenario yet: BRD_04 syrup is UNKNOWN_VENDOR (not in the registry, vendor creation not wired) and has no purchase_order_id; need a sim-world scenario with PERSONAL_ACCOUNT from a registered vendor on a PO.
-test.fixme('F7 syrup: reject path (note: default reason is NO_GOODS_RECEIPT and a letter IS drafted; OTHER drafts none)', async ({ page }) => {
+test('F7 syrup: reject path (a fraud signal drafts no letter; the write is intercepted)', async ({ page }) => {
   await signIn(page)
-  const pane = await openInvoice(page, 'Si-rô', '0000007')
+  const invoice = await syrup(page)
+  const path = `/m/invoices/${invoice.invoice_id}`
+  let body: unknown = null
+  await page.route(`**${path}:reject`, (route) => { body = route.request().postDataJSON(); return route.fulfill({ json: { ...invoice, status: 'rejected', allowed_actions: [] } }) })
+  const pane = await openInvoice(page, 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
   await pane.getByRole('button', { name: 'Từ chối hóa đơn' }).click()
-  // Baseline quirk: the first matching reason is preselected, so a fraud-flagged invoice gets a letter to the vendor by default.
-  await expect(pane.getByLabel('Lý do từ chối')).toHaveValue('NO_GOODS_RECEIPT')
-  await expect(pane.getByText('Đề nghị điều chỉnh hóa đơn')).toBeVisible()
+  await expect(pane.getByText('Đề nghị điều chỉnh hóa đơn')).toHaveCount(0)
   await pane.getByLabel('Lý do từ chối').selectOption('OTHER')
   await expect(pane.getByText('Đề nghị điều chỉnh hóa đơn')).toHaveCount(0)
   await pane.getByRole('button', { name: 'Từ chối hóa đơn' }).last().click()
-  await expect(pane.locator('div.flex-1 > div').first().getByText('Đã từ chối', { exact: true })).toBeVisible()
+  await expect.poll(() => body).toMatchObject({ reason_code: 'OTHER' })
 })

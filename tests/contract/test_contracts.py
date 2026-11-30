@@ -60,6 +60,7 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/invoices/{invoice_id}:pay-now",
     "/m/invoices/{invoice_id}:cancel-payment",
     "/m/invoices/{invoice_id}:reinvestigate",
+    "/m/invoices/{invoice_id}:link-purchase-order",
     "/m/invoices/{invoice_id}/adjustment-request",
     "/m/invoices:upload",
     "/m/jobs/{job_id}",

@@ -1,6 +1,6 @@
 import type { BotId, InvoiceStatus, Severity } from './types'
 
-// Invoice, finding and document shapes the real screens share (docs/05-api/schemas.md); the sandbox re-exports them.
+// Invoice, finding and document shapes the real screens share (docs/05-api/schemas.md).
 
 export type InvoiceType = 'goods' | 'utility' | 'software'
 export type Channel = 'bank_transfer' | 'virtual_card' | 'escrow'

@@ -8,7 +8,7 @@ test.describe.configure({ timeout: 120_000 })
 test('approve a pending invoice with OTP and request payment today', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  const { pane, path, preview } = await openPendingInvoice(page, 'approve')
+  const { pane, path, preview } = await openPendingInvoice(page, 'EDGE_THREE_WAY_SHORTAGE', 'approve')
   await openApprovalPreview(pane, preview!)
   await expect(pane.locator('dd').filter({ hasText: preview!.payee!.account_name })).toBeVisible()
   await pane.getByText('Trả ngay hôm nay', { exact: true }).click()
@@ -29,7 +29,7 @@ test('approve a pending invoice with OTP and request payment today', async ({ pa
 
 test('cancel from step-up and from the approve preview returns to decision buttons', async ({ page }) => {
   await signIn(page)
-  const { pane, path, preview } = await openPendingInvoice(page, 'approve')
+  const { pane, path, preview } = await openPendingInvoice(page, 'BRD_03_CUPS_SHRINKFLATION', 'approve')
   await openApprovalPreview(pane, preview!)
   await pane.getByRole('button', { name: 'Xác thực và duyệt' }).click()
   await pane.getByRole('button', { name: 'Quay lại' }).click()
@@ -42,7 +42,7 @@ test('cancel from step-up and from the approve preview returns to decision butto
 test('reject a pending invoice with a reason', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  const { pane, path } = await openPendingInvoice(page, 'reject')
+  const { pane, path } = await openPendingInvoice(page, 'BRD_03_CUPS_SHRINKFLATION', 'reject')
   await pane.getByRole('button', { name: 'Từ chối', exact: true }).click()
   const reasons = pane.getByLabel('Lý do từ chối')
   const reason = await reasons.locator('option').first().getAttribute('value')

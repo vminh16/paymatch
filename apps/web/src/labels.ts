@@ -45,3 +45,6 @@ const CODE_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g
 const lowerFirst = (s: string) => s.charAt(0).toLocaleLowerCase('vi') + s.slice(1)
 
 export const humanizeCodes = (text: string) => text.replace(CODE_TOKEN, (code) => LABELS[code] && code !== 'OK' ? lowerFirst(LABELS[code]) : code)
+
+// Reason codes that point at fraud: rejecting on them never drafts an adjustment letter to the vendor.
+export const FRAUD_SIGNALS = ['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST']

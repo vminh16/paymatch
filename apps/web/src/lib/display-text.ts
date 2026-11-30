@@ -28,6 +28,8 @@ export function displayText(text: string, invoices: Pick<InvoiceSummary, 'invoic
   const withNames = namesToKeep.length ? protectedText.replace(new RegExp(`(?<![\\w-])(?:${namesToKeep.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g'), protect) : protectedText
   const referenced = withNames.replace(/\b[a-z][a-z0-9]*_[A-Za-z0-9_-]+\b/g, (token) => { const label = known.get(token); if (!label) return token; atoms.push(label); return `\uE000${atoms.length - 1}\uE001` })
   const plain = referenced.replace(/\bPayment Gate\b/g, 'cổng thanh toán PayMatch').replace(/(mức độ\s+)(green|yellow|red)\b/g, (_, prefix: string, severity: string) => prefix + ({green:'xanh',yellow:'vàng',red:'đỏ'}[severity]))
+    // Briefs stored before the agent translated the invoice type still say "(loại goods)".
+    .replace(/\(loại (goods|utility|software)\)/g, (_, kind: 'goods' | 'utility' | 'software') => `(loại ${{goods:'hàng hóa',utility:'điện nước',software:'phần mềm'}[kind]})`)
     .replace(/\bIdempotency-Key\b/g, 'mã yêu cầu').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/<\/?[A-Za-z_][\w:.-]*(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))*\s*\/?>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ' ')
     .replace(/\bask_([a-z][a-z0-9_-]*)\b/g, (_, id: string) => `Hỏi ${BOTS[id]?.name ?? 'trợ lý'}`)

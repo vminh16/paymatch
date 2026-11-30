@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { dayLabel, millions, orderDay, quantity, shortTime, vnd } from './format'
+import { dayLabel, millions, orderDay, quantity, shortTime, vendorInitials, vnd } from './format'
 
 describe('shortTime', () => {
   it('labels a missing timestamp without inventing a date', () => expect(shortTime('')).toBe('Chưa có thời gian cập nhật'))
@@ -34,4 +34,11 @@ it('quantity keeps small decimals and trims zeros', () => {
   expect(quantity('0.0001')).toBe('0,0001')
   expect(quantity('120.000000')).toBe('120')
   expect(quantity('2.5')).toBe('2,5')
+})
+
+it('vendor initials skip the shared legal form so avatars tell suppliers apart', () => {
+  expect(vendorInitials('CÔNG TY TNHH BÁNH MÌ THỦ CÔNG PHỐ XANH')).toBe('BM')
+  expect(vendorInitials('CÔNG TY CP CẤP NƯỚC KHU VỰC BẮC')).toBe('CN')
+  expect(vendorInitials('Sữa Đồng Xanh')).toBe('SĐ')
+  expect(vendorInitials('CÔNG TY TNHH')).toBe('CT')
 })

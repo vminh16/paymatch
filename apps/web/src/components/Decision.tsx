@@ -1,4 +1,4 @@
-import { useBusinessClock } from '../api/money'
+import { useBusinessClock, type History } from '../api/money'
 import { displayText } from '../lib/display-text'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
@@ -6,7 +6,7 @@ import { motion } from 'motion/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { approveInvoice, cancelInvoicePayment, getAdjustmentRequest, getApprovalPreview, payInvoiceNow, rejectInvoice, type AdjustmentLetter, type ApprovalInput, type ApprovalPreview, type RejectReason } from '../api/decisions'
 import { createEscrow, getEscrow, getEscrowPreview } from '../api/escrows'
-import { ApiError } from '../api/http'
+import { ApiError, http } from '../api/http'
 import { operationMessage } from '../api/operation-errors'
 import { listStores, type MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
@@ -16,16 +16,14 @@ import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
 import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
-import { reasonLabel } from '../labels'
+import { FRAUD_SIGNALS, reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
 import { dayLabel, quantity, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
-import * as core from '../sandbox/core'
 import type { Invoice, JobEvent, Verification } from '../api/model'
 import { unlockOf, UNLOCK_TEXT } from '../lib/unlock'
-import { useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
-import { RealStepUp, StepUp } from './StepUp'
+import { RealStepUp } from './StepUp'
 import { TOOL_LABEL } from './ThinkingTimeline'
 import { ActionFeedback } from './ui/action-feedback'
 import { Button } from './ui/button'
@@ -34,21 +32,7 @@ import { Button } from './ui/button'
 // The UI only calls merchant-style endpoints; Gate re-checks every payment and the rail moves the money.
 
 const CHANNEL: Record<string, string> = { bank_transfer: 'Chuyển khoản', virtual_card: 'Thẻ ảo dùng một lần', escrow: 'Giải ngân từ cọc tạm giữ' }
-const fmtDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 
-function useRun() {
-  const [error, setError] = useState<string | null>(null)
-  const run = <T,>(fn: () => T): T | undefined => {
-    setError(null)
-    try {
-      return fn()
-    } catch (e) {
-      setError(e instanceof core.ApiError ? e.message : 'Có lỗi, thử lại')
-      return undefined
-    }
-  }
-  return { error, run, setError }
-}
 const ErrorLine = ({ error }: { error: string | null }) => (error ? <ActionFeedback message={error} /> : null)
 
 const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
@@ -62,81 +46,46 @@ const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
   </dl>
 )
 
-export function DecisionArea({ invoiceId, onAsk, remoteOnly = false }: { invoiceId: string; onAsk?: (bot: BotId) => void; remoteOnly?: boolean }) {
-  const s = useSandbox()
-  const inv = remoteOnly ? undefined : s.invoices.find((i) => i.invoice_id === invoiceId)
+export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: (bot: BotId) => void }) {
   const storeManager = readSession()?.user.role === 'store_manager'
-  const { invoice, summary } = useInvoiceView(!inv || storeManager ? invoiceId : null)
+  const { invoice, summary } = useInvoiceView(invoiceId)
   if (storeManager) {
     return invoice?.status === 'escrow_held' ? <RealEscrowHeld key={invoiceId} invoice={invoice} /> : null
   }
-  if (!inv && invoice?.status === 'pending_approval' && summary?.total_vnd === null && invoice.reason_codes.includes('NON_XML_SOURCE')) {
+  if (invoice?.status === 'pending_approval' && summary?.total_vnd === null && invoice.reason_codes.includes('NON_XML_SOURCE')) {
     return <div className="space-y-2"><Button variant="primary" onClick={() => document.getElementById(`manual-fields-${invoiceId}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>Nhập số liệu</Button><RealPendingDecision key={invoiceId} invoice={invoice} missingTotal /></div>
   }
-  if (!inv) {
-    switch (invoice?.status) {
-      case 'new':
-      case 'investigating':
-        return <RealInvestigation invoiceId={invoiceId} />
-      case 'pending_approval':
-        return <RealPendingDecision key={invoiceId} invoice={invoice} />
-      case 'blocked':
-        return <Unlock
-          key={invoiceId}
-          invoice={invoice}
-          renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined}
-          accountChange={invoice.vendor_id && <RealAccountChange key={invoice.vendor_id} vendorId={invoice.vendor_id} invoiceId={invoiceId} onAsk={onAsk} />}
-          escrow={<RealEscrowSetup invoice={invoice} />}
-        />
-      case 'escrow_held':
-        return <RealEscrowHeld key={invoiceId} invoice={invoice} />
-      case 'approved':
-      case 'scheduled':
-      case 'paying':
-      case 'auto_pay_eligible':
-        return <RealPaymentProgress key={invoiceId} invoice={invoice} />
-      case 'paid':
-        return <RealReceipt invoice={invoice} />
-      case 'rejected':
-        return <RealRejected key={invoiceId} invoiceId={invoiceId} />
-      default:
-        return null
-    }
-  }
-  switch (inv.status) {
+  switch (invoice?.status) {
     case 'new':
     case 'investigating':
-      return <SandboxInvestigation invoice={inv} />
+      return <RealInvestigation invoiceId={invoiceId} />
     case 'pending_approval':
-      return <SandboxPendingDecision key={invoiceId} invoice={inv} />
+      return <RealPendingDecision key={invoiceId} invoice={invoice} />
     case 'blocked':
-      return <SandboxUnlock key={invoiceId} invoice={inv} onAsk={onAsk} />
+      return <Unlock
+        key={invoiceId}
+        invoice={invoice}
+        renderReject={invoice.allowed_actions.includes('reject') ? (onCancel) => <RealRejectFlow invoice={invoice} onCancel={onCancel} /> : undefined}
+        accountChange={invoice.vendor_id && <RealAccountChange key={invoice.vendor_id} vendorId={invoice.vendor_id} invoiceId={invoiceId} onAsk={onAsk} />}
+        escrow={<RealEscrowSetup invoice={invoice} />}
+      />
+    case 'escrow_held':
+      return <RealEscrowHeld key={invoiceId} invoice={invoice} />
     case 'approved':
     case 'scheduled':
     case 'paying':
     case 'auto_pay_eligible':
-      return <SandboxPaymentProgress invoice={inv} />
-    case 'escrow_held':
-      return <SandboxEscrowHeld invoice={inv} />
+      return <RealPaymentProgress key={invoiceId} invoice={invoice} />
     case 'paid':
-      return <SandboxReceipt invoice={inv} />
+      return <RealReceipt invoice={invoice} />
     case 'rejected':
-      return <SandboxRejected invoice={inv} />
+      return <RealRejected key={invoiceId} invoiceId={invoiceId} rejection={invoice.rejected} />
     default:
       return null
   }
 }
 
 // ---------- intelligence loop: live investigation ----------
-function SandboxInvestigation({ invoice }: { invoice: Invoice }) {
-  useSandbox()
-  const job = core.latestJobOf(invoice.invoice_id)
-  if (!job) return null
-  const events = core.visibleEvents(job.job_id)
-  const bots = [...new Set(job.events.filter((e) => e.bot_id && e.bot_id !== 'chief-accountant').map((e) => e.bot_id!))]
-  return <InvestigationLive bots={bots} events={events} />
-}
-
 function RealInvestigation({ invoiceId }: { invoiceId: string }) {
   const jobId = useLatestJobId(invoiceId)
   const { job, events } = useJobProgress(jobId)
@@ -184,7 +133,7 @@ type PreviewView = Pick<ApprovalPreview, 'channel' | 'amount_vnd' | 'gate_decisi
 type PrepareApproval = (payOn: string, result: Verification['result'] | null) => RenderSigning | Promise<RenderSigning | null>
 type RenderSigning = (summary: string, onCancel: () => void, onError: (error: string) => void) => ReactNode
 
-const actionError = (error: unknown) => error instanceof core.ApiError ? displayText(error.message) : operationMessage(error)
+const actionError = (error: unknown) => operationMessage(error)
 const loadError = (error: unknown) => operationMessage(error, 'read')
 // A failed write outranks a failed load: only the write can leave the outcome unknown.
 const feedbackOf = (write: unknown, load: unknown) => write ? actionError(write) : load ? loadError(load) : null
@@ -196,17 +145,6 @@ function invalidateInvoice(qc: QueryClient, id: string) {
     qc.invalidateQueries({ queryKey: ['findings', id] }),
     qc.invalidateQueries({ queryKey: ['invoice-jobs', id] }),
   ])
-}
-
-function SandboxPendingDecision({ invoice }: { invoice: Invoice }) {
-  const preview = core.approvalPreview(invoice.invoice_id)
-  return <PendingDecision
-    invoice={invoice}
-    preview={preview}
-    reviewOnly={preview.review_only}
-    renderApprove={(onCancel) => <ApproveFlow invoice={invoice} onCancel={onCancel} />}
-    renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
-  />
 }
 
 function RealPendingDecision({ invoice, missingTotal = false }: { invoice: InvoiceView; missingTotal?: boolean }) {
@@ -271,36 +209,6 @@ function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalL
       <ErrorLine error={error} />
     </div>
   )
-}
-
-export function ApproveFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
-  useSandbox()
-  const p = core.approvalPreview(invoice.invoice_id)
-  const today = core.getState().today
-  const phone = core.getState().vendors.find((vendor) => vendor.vendor_id === invoice.vendor_id)?.phone_on_file
-  return <ApprovalForm
-    preview={{ ...p, payee: p.payee && { ...p.payee, isCardMerchant: p.payee.kind === 'card_merchant' } }}
-    dueOn={p.pay_on}
-    today={today}
-    phone={phone}
-    onCancel={onCancel}
-    prepare={(pay_on, result) => {
-      const verification = result ? { result } : undefined
-      const actionHash = core.approveActionHash(invoice.invoice_id, p.intent_hash, p.job_id, verification ?? null)
-      return (summary, cancel, onError) => <StepUp
-        actionHash={actionHash}
-        summary={summary}
-        onCancel={cancel}
-        onProof={(auth_proof) => {
-          try {
-            core.approve(invoice.invoice_id, { intent_hash: p.intent_hash, job_id: p.job_id, auth_proof, verification, pay_on })
-          } catch (error) {
-            onError(actionError(error))
-          }
-        }}
-      />
-    }}
-  />
 }
 
 function RealApproveFlow({ invoice, preview, onCancel, onStale }: {
@@ -487,27 +395,6 @@ function Steps({ steps }: { steps: Step[] }) {
 
 const stepState = (done: boolean, running: boolean): StepState => (done ? 'done' : running ? 'running' : 'todo')
 
-function SandboxPaymentProgress({ invoice }: { invoice: Invoice }) {
-  const s = useSandbox()
-  const { error, run } = useRun()
-  const approval = [...s.approvals].reverse().find((a) => a.invoice_id === invoice.invoice_id && a.status !== 'superseded')
-  const intent = core.intentOf(invoice.invoice_id)
-  const live = intent && ['authorized', 'executing', 'settled'].includes(intent.status) ? intent : null
-  const due = invoice.scheduled_for ?? s.today
-  const future = invoice.status === 'scheduled' && due > s.today
-  return <PaymentProgress
-    steps={[
-      { label: approval?.method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${approval.mandate_version}` : approval?.method === 'bulk' ? 'Bạn duyệt hàng loạt' : 'Bạn duyệt (đã xác thực)', meta: approval && shortTime(approval.created_at), state: 'done' },
-      { label: future ? `Hẹn trả ${dayLabel(due)}` : 'Đến ngày trả', meta: future ? 'Thủ quỹ xếp theo hạn trả để giữ tiền trong ví lâu nhất' : undefined, state: stepState(!future, false) },
-      { label: 'Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: stepState(!!live, !future && !live) },
-      { label: `${CHANNEL[live?.channel ?? approval?.channel ?? 'bank_transfer']} qua MoMo`, meta: live ? `Nội dung: ${live.transfer_memo}` : undefined, state: stepState(live?.status === 'settled', invoice.status === 'paying') },
-    ]}
-    error={error}
-    onPayNow={future ? () => run(() => core.payNow(invoice.invoice_id)) : undefined}
-    onCancel={invoice.status === 'scheduled' ? () => run(() => core.cancelPayment(invoice.invoice_id)) : undefined}
-  />
-}
-
 const APPROVAL_LABEL = { single: 'Duyệt từng khoản', bulk: 'Duyệt hàng loạt', mandate: 'Tự duyệt theo quy tắc chi tiền' }
 const merchantTime = (at: string) => new Date(at).toLocaleString('vi-VN', {
   hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
@@ -557,24 +444,19 @@ function PaymentProgress({ steps, error, busy, onPayNow, onCancel }: {
   )
 }
 
-function SandboxReceipt({ invoice }: { invoice: Invoice }) {
-  const s = useSandbox()
-  const entry = s.ledger.find((e) => e.invoice_id === invoice.invoice_id && (e.kind === 'payment' || e.kind === 'escrow_release'))
-  if (!entry) return null
-  const acc = s.accounts.find((a) => a.vendor_account_id === entry.payee_account_id)
+function RealReceipt({ invoice: { invoice_id, payment, approval } }: { invoice: MerchantInvoiceView }) {
+  // The paid amount, payee and memo come from the payment history of the settlement day.
+  const day = payment?.settled_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(payment.settled_at)) : null
+  const history = useQuery({
+    queryKey: ['payments', day, day],
+    queryFn: () => http<History>(`/m/payments?from=${day}&to=${day}`),
+    enabled: !!day,
+  })
+  const paid = history.data?.payments.find((p) => p.invoice_id === invoice_id)
   return <Receipt
-    amount={entry.amount_vnd}
-    payee={acc?.account_name ?? ''}
-    account={acc?.kind === 'card_merchant' ? `Thẻ ảo, cửa hàng ${acc.merchant_id}` : `${acc?.bank_name} ${acc?.account_number}`}
-    channel={CHANNEL[entry.channel]}
-    memo={entry.memo}
-    time={`${shortTime(entry.at)} ${fmtDate(entry.at.slice(0, 10))}`}
-    balance={entry.balance_after_vnd}
-  />
-}
-
-function RealReceipt({ invoice: { payment, approval } }: { invoice: MerchantInvoiceView }) {
-  return <Receipt
+    amount={paid?.amount_vnd}
+    payee={paid?.vendor_name}
+    memo={paid?.transfer_memo ?? undefined}
     channel={payment ? CHANNEL[payment.channel] : undefined}
     time={payment?.settled_at ? merchantTime(payment.settled_at) : undefined}
     approved={approval && approval.status !== 'superseded' ? `${APPROVAL_LABEL[approval.method]} · ${merchantTime(approval.created_at)}` : undefined}
@@ -607,23 +489,12 @@ function Receipt({ amount, payee, account, channel, memo, time, balance, approve
 // ---------- reject with a correction request ----------
 const REJECT_REASONS = ['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM', 'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE'] as const
 
-export function RejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
-  const { error, run } = useRun()
-  return <RejectionForm
-    invoice={invoice}
-    onCancel={onCancel}
-    error={error}
-    draftFor={(reason) => core.adjustmentDraft(invoice, reason)}
-    onReject={(reason, note) => run(() => core.reject(invoice.invoice_id, reason, note ?? null))}
-  />
-}
-
 function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
   const qc = useQueryClient()
   const id = invoice.invoice_id
   const [reason, setReason] = useState<RejectReason>(REJECT_REASONS.find((r) => invoice.reason_codes.includes(r)) ?? 'OTHER')
   const key = ['adjustment-request', id]
-  const hasFraud = invoice.reason_codes.some((code) => core.FRAUD_SIGNALS.includes(code))
+  const hasFraud = invoice.reason_codes.some((code) => FRAUD_SIGNALS.includes(code))
   const adjustment = useQuery({
     queryKey: [...key, reason],
     queryFn: () => getAdjustmentRequest(id, reason),
@@ -676,7 +547,7 @@ function RejectionForm({ invoice, onCancel, error, busy = false, draftFor, onRej
         <span className="text-xs text-muted">Ghi chú (không bắt buộc)</span>
         <input value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" />
       </label>
-      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : draft === null && <p className="text-xs text-muted">{invoice.reason_codes.some((code) => core.FRAUD_SIGNALS.includes(code))
+      {draft ? <AdjustmentPreview subject={draft.subject} body={draft.body} /> : draft === null && <p className="text-xs text-muted">{invoice.reason_codes.some((code) => FRAUD_SIGNALS.includes(code))
         ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.'
         : 'Lý do này không cần hóa đơn điều chỉnh.'}</p>}
       <ErrorLine error={error} />
@@ -704,20 +575,13 @@ function AdjustmentPreview({ subject, body }: { subject: string; body: string })
   )
 }
 
-function SandboxRejected({ invoice }: { invoice: Invoice }) {
-  const s = useSandbox()
-  const adj = s.adjustments.find((a) => a.invoice_id === invoice.invoice_id)
-  const flagged = s.trace.some((t) => t.invoice_id === invoice.invoice_id && t.event === 'indicator.flagged')
-  return <Rejected rejection={invoice.rejected} flagged={flagged} adj={core.adjustmentApplies(invoice, invoice.rejected?.reason_code) ? adj : null} />
-}
-
-function RealRejected({ invoiceId }: { invoiceId: string }) {
+function RealRejected({ invoiceId, rejection }: { invoiceId: string; rejection: Invoice['rejected'] }) {
   const adjustment = useQuery({
     queryKey: ['adjustment-request', invoiceId],
     queryFn: () => getAdjustmentRequest(invoiceId),
     retry: false,
   })
-  return <Rejected adj={adjustment.data} error={adjustment.error ? loadError(adjustment.error) : null} />
+  return <Rejected rejection={rejection ?? undefined} adj={adjustment.data} error={adjustment.error ? loadError(adjustment.error) : null} />
 }
 
 function Rejected({ rejection, flagged, adj, error = null }: {
@@ -734,15 +598,6 @@ function Rejected({ rejection, flagged, adj, error = null }: {
 }
 
 // ---------- red invoice: the one way to unlock ----------
-function SandboxUnlock({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
-  return <Unlock
-    invoice={invoice}
-    renderReject={(onCancel) => <RejectFlow invoice={invoice} onCancel={onCancel} />}
-    accountChange={<SandboxAccountChange invoice={invoice} onAsk={onAsk} />}
-    escrow={<SandboxEscrowSetup invoice={invoice} />}
-  />
-}
-
 function Unlock({ invoice, renderReject, accountChange, escrow }: {
   invoice: Invoice; renderReject?: RenderFlow; accountChange?: ReactNode; escrow?: ReactNode
 }) {
@@ -757,35 +612,6 @@ function Unlock({ invoice, renderReject, accountChange, escrow }: {
       {renderReject && <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>}
     </div>
   )
-}
-
-function SandboxAccountChange({ invoice, onAsk }: { invoice: Invoice; onAsk?: (bot: BotId) => void }) {
-  const s = useSandbox()
-  const [signing, setSigning] = useState(false)
-  const { error, run } = useRun()
-  const vendor = s.vendors.find((v) => v.vendor_id === invoice.vendor_id)
-  const v = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'verified' && x.status !== 'approved')
-  const current = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && a.status === 'verified' && a.kind === 'bank_account')
-  if (!vendor) return null
-  return <AccountChange
-    vendorName={vendor.name}
-    phone={vendor.phone_on_file}
-    current={current && `${current.bank_name} ${current.account_number}`}
-    verification={v}
-    error={error}
-    onAsk={onAsk}
-    onRecord={v && ((result) => run(() => core.recordCallback(v.verification_id, result)))}
-    onReject={v && (() => run(() => core.rejectVerification(v.verification_id, DENIED_ACCOUNT_NOTE)))}
-    onApprove={() => setSigning(true)}
-    renderSigning={v && signing ? (summary) => <StepUp
-      actionHash={core.verificationActionHash(v.verification_id)}
-      summary={summary}
-      onCancel={() => setSigning(false)}
-      onProof={(proof) => {
-        if (!run(() => core.approveVerification(v.verification_id, proof))) setSigning(false)
-      }}
-    /> : undefined}
-  />
 }
 
 const DENIED_ACCOUNT_NOTE = 'Người bán xác nhận không yêu cầu đổi'
@@ -947,40 +773,6 @@ function AccountChange({ vendorName, phone, current, verification: v, error, bus
 const NO_VENDOR_TEXT = 'Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.'
 const NO_PO_TEXT = 'Cần một đơn đặt hàng để đặt cọc tạm giữ; hóa đơn này không gắn đơn đặt nào.'
 
-function SandboxEscrowSetup({ invoice }: { invoice: Invoice }) {
-  const s = useSandbox()
-  const [signing, setSigning] = useState<'account' | 'escrow' | null>(null)
-  const { error, run } = useRun()
-  const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
-  const account = s.accounts.find((a) => a.vendor_id === invoice.vendor_id && ['escrow_only', 'verified'].includes(a.status))
-  const pending = s.verifications.find((x) => x.vendor_id === invoice.vendor_id && x.target_status === 'escrow_only' && x.status === 'pending')
-  if (invoice.reason_codes.includes('UNKNOWN_VENDOR') || !invoice.vendor_id) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
-  if (!po) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
-  const preview = account ? core.escrowPreview(po.purchase_order_id, account.vendor_account_id) : null
-  return <EscrowSetup
-    po={{ total_vnd: po.total_vnd, item: po.lines[0]?.name.toLowerCase() }}
-    account={account && `${account.bank_name} ${account.account_number}, ${account.account_name}`}
-    pending={pending && `${pending.proposed_account.bank_name} ${pending.proposed_account.account_number}, ${pending.proposed_account.account_name}`}
-    expiresOn={preview?.expires_on ?? undefined}
-    preview={preview}
-    error={error}
-    onStartAccount={() => setSigning('account')}
-    onStartEscrow={() => setSigning('escrow')}
-    renderAccountSigning={pending && signing === 'account' ? (note) => <StepUp
-      actionHash={core.verificationActionHash(pending.verification_id)}
-      summary={`ghi nhận ${pending.proposed_account.bank_name} ${pending.proposed_account.account_number} chỉ để nhận cọc`}
-      onCancel={() => setSigning(null)}
-      onProof={(proof) => run(() => core.approveVerification(pending.verification_id, proof, note)) ?? setSigning(null)}
-    /> : undefined}
-    renderEscrowSigning={account && preview && signing === 'escrow' ? () => <StepUp
-      actionHash={preview.action_hash}
-      summary={`đặt cọc ${vnd(preview.amount_vnd)} vào ${account.bank_name} ${account.account_number}`}
-      onCancel={() => setSigning(null)}
-      onProof={(proof) => run(() => core.createEscrow({ purchase_order_id: po.purchase_order_id, vendor_account_id: account.vendor_account_id, source_invoice_id: invoice.invoice_id, auth_proof: proof })) ?? setSigning(null)}
-    /> : undefined}
-  />
-}
-
 function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
   const qc = useQueryClient()
   const owner = readSession()?.user.role === 'owner'
@@ -1129,28 +921,6 @@ function EscrowSetup({ po, account, pending, expiresOn, preview, busy, error, ac
   )
 }
 
-function SandboxEscrowHeld({ invoice }: { invoice: Invoice }) {
-  const s = useSandbox()
-  const { error, run } = useRun()
-  const escrow = s.escrows.find((e) => e.purchase_order_id === invoice.purchase_order_id && e.status === 'held')
-  const po = s.purchaseOrders.find((p) => p.purchase_order_id === invoice.purchase_order_id)
-  const gr = s.receipts.find((r) => r.purchase_order_id === invoice.purchase_order_id)
-  const approved = s.approvals.some((a) => a.invoice_id === invoice.invoice_id && a.status === 'active' && a.channel === 'escrow')
-  const store = s.stores.find((x) => x.store_id === po?.store_id)?.name
-  if (!escrow || !po) return null
-  return <EscrowHeld
-    amount_vnd={escrow.amount_vnd}
-    expiresOn={escrow.expires_on}
-    store={store}
-    receipt={gr && { meta: `${gr.confirmed_by}, ${shortTime(gr.confirmed_at)}` }}
-    approved={approved}
-    goods={po.lines.map((l) => `${l.quantity} ${l.name.toLowerCase()}`).join(', ')}
-    error={error}
-    onConfirm={() => run(() => core.confirmGoodsReceipt(po.purchase_order_id, po.lines.map((l) => ({ sku: l.sku, quantity_received: l.quantity })), `Quản lý ${store}`))}
-    renderApprove={(onCancel) => <ApproveFlow invoice={invoice} onCancel={onCancel} />}
-  />
-}
-
 function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
   const qc = useQueryClient()
   const user = readSession()?.user
@@ -1228,12 +998,11 @@ function RealEscrowHeld({ invoice }: { invoice: MerchantInvoiceView }) {
   />
 }
 
-function GoodsReceiptConfirm({ goods, busy, onConfirm, demoStore }: {
-  goods: string; busy?: boolean; onConfirm: () => void; demoStore?: string
+function GoodsReceiptConfirm({ goods, busy, onConfirm }: {
+  goods: string; busy?: boolean; onConfirm: () => void
 }) {
   return (
     <div className="rounded-xl border border-dashed border-line px-3 py-2.5">
-      {demoStore && <p className="mb-2 text-xs text-muted">Môi trường thử: đóng vai quản lý {demoStore}</p>}
       <Button variant="outline" size="sm" className="w-full" disabled={busy} onClick={onConfirm}>
         <PackageCheck size={15} aria-hidden /> Xác nhận đã nhận đủ {goods}
       </Button>
@@ -1265,7 +1034,7 @@ function EscrowHeld({ amount_vnd, expiresOn, store, receipt, approved, goods, bu
         ]}
       />
       {!receipt && onConfirm && (
-        <GoodsReceiptConfirm goods={goods} busy={busy} onConfirm={onConfirm} demoStore={store} />
+        <GoodsReceiptConfirm goods={goods} busy={busy} onConfirm={onConfirm} />
       )}
       {!approved && renderApprove && (approving ? renderApprove(() => setApproving(false)) : <Button variant="primary" className="w-full" disabled={approveLoading} onClick={() => setApproving(true)}>Duyệt giải ngân {vnd(amount_vnd)}</Button>)}
       {approved && !receipt && <Notice tone="muted">Đã duyệt. MoMo tự giải ngân ngay khi quán xác nhận nhận hàng.</Notice>}

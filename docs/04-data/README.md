@@ -25,7 +25,7 @@ Không tự nghĩ ra định dạng hay con số. Mỗi loại dữ liệu mà `
 | Tra cứu thuế & cổng HĐĐT | 10 mã trạng thái MST (`TT 90/2026`: `00`–`10` trừ `08`); `tthai` 1–6, `ttxly` 0–8, `bhphap` từ cổng `hoadondientu.gdt.gov.vn` | ✅ Có mã chuẩn; 🟡 tên cột Excel DS rủi ro chưa tải trực tiếp | [research/einvoice-and-tax.md](research/einvoice-and-tax.md), [research/claude/report.md §6](research/claude/report.md#6-tra-cứu-thuế) |
 | Persona doanh nghiệp | Chuỗi F&B **15 quán + 1 bếp trung tâm**, ~45 NCC, ~550 HĐ/tháng, ≤ 100 LĐ BHXH (NĐ 80/2021) | ✅ Đã chốt (26/11/2026) | [persona.md](persona.md) |
 | Đặc tả bộ dữ liệu `sim-world` | Thư mục `services/sim-world/data/demo/`, JSON schema mọi API, core seed, kịch bản BRD §14 + tấn công | ✅ Đã viết | [sim-world-dataset.md](sim-world-dataset.md) |
-| Sandbox demo trên web | Kịch bản BRD §14, sai lệch đã ghi nhận | 🟢 Đang dùng | [sandbox-demo.md](sandbox-demo.md) |
+| Demo trên web | Kịch bản dẫn demo trên backend thật, tài khoản mẫu, sai lệch đã ghi nhận (sandbox web đã xóa ở T12b) | 🟢 Đang dùng | [sandbox-demo.md](sandbox-demo.md) |
 
 ## Thư mục
 
@@ -35,7 +35,7 @@ docs/04-data/
 ├── einvoice-xml.md            # đặc tả XML HĐĐT theo QĐ 1233/QĐ-CT, thực tế file thật, quy tắc ingest
 ├── sources.md                 # nguồn số liệu thật (điện, nước, giá hàng hóa, lừa đảo)
 ├── persona.md                 # doanh nghiệp giả lập đã chốt (15 quán + 1 bếp trung tâm)
-├── sandbox-demo.md             # sandbox web: kịch bản demo, sai lệch BRD/mock/code
+├── sandbox-demo.md             # demo web: kịch bản dẫn demo, tài khoản mẫu, sai lệch (sandbox cũ đã xóa)
 ├── sim-world-dataset.md       # đặc tả thư mục, JSON schema, core seed và danh mục kịch bản sim-world
 ├── references/                # bản gốc mẫu thật & CSV chuẩn hóa (không sửa)
 │   ├── QD-1271-QD-CT-2025.pdf # lưu lịch sử đối chiếu

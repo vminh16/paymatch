@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { readSession } from '../lib/session'
 import { uncertainWrite } from './operation-errors'
 import { confirmGoodsReceipt, type GoodsReceipt, type PurchaseOrder, type PurchaseOrderDetail } from './purchase-orders'
@@ -33,7 +33,12 @@ const withReceipt = (list: GoodsReceipt[], receipt: GoodsReceipt) =>
 
 export function useConfirmGoodsReceipt(purchaseOrderId: string, alsoInvalidate: () => Promise<unknown> = async () => {}) {
   const qc = useQueryClient()
+  // Keyed per (user, order): a pane opened again while an earlier mount's request hangs stays busy.
+  const mutationKey = ['goods-receipt', purchaseOrderId]
+  const userId = readSession()?.user.user_id ?? ''
+  const inFlight = useIsMutating({ mutationKey, predicate: (m) => (m.state.variables as Attempt | undefined)?.userId === userId }) > 0
   const mutation = useMutation({
+    mutationKey,
     mutationFn: (a: Attempt) => confirmGoodsReceipt(a.order, a.key),
     onSuccess: (receipt: GoodsReceipt, a) => {
       forget(a)
@@ -51,5 +56,6 @@ export function useConfirmGoodsReceipt(purchaseOrderId: string, alsoInvalidate: 
       alsoInvalidate(),
     ]) : undefined,
   })
-  return { ...mutation, mutate: (order: PurchaseOrder) => mutation.mutate(capture(order)) }
+  const isPending = mutation.isPending || inFlight
+  return { ...mutation, isPending, mutate: (order: PurchaseOrder) => { if (!isPending) mutation.mutate(capture(order)) } }
 }

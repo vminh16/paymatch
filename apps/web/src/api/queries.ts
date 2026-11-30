@@ -24,7 +24,7 @@ export function useNotifications() {
   return data
 }
 
-// One invoice in the screen-model shape (sandbox Invoice) plus its list summary; null while loading or when not found.
+// One invoice in the screen-model shape (api/model Invoice) plus its list summary; null while loading or when not found.
 export function useInvoiceView(invoiceId: string | null | undefined) {
   const canReadFindings = readSession()?.user.role !== 'store_manager'
   const stores = useStores().data ?? []

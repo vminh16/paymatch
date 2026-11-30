@@ -14,14 +14,14 @@
     "vendors": 48,
     "total_vendors": 53,
     "contracts": 53,
-    "purchase_orders": 44,
-    "goods_receipts": 42,
-    "inbox_messages": 50,
+    "purchase_orders": 45,
+    "goods_receipts": 43,
+    "inbox_messages": 52,
     "utility_accounts": 32,
     "utility_months": 12,
     "utility_readings": 384,
     "bills": 416,
     "revenues": 180,
-    "scenarios": 49
+    "scenarios": 51
   }
 }

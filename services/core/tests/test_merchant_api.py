@@ -2959,3 +2959,61 @@ def test_original_document_and_manual_fields_are_atomic_and_tenant_scoped(invoic
                 assert audit['before']['lines'][0]['name']['text'] == 'New entry'
                 assert audit['before']['lines'][0]['amount_vnd'] == 100000
         previous_version = previous_version + 1
+
+
+@pytest.mark.db
+def test_f7_delivery_invoice_links_to_the_escrow_held_purchase_order(vendor_actions, escrow_case, seeded_db):
+    from core.ingest.application.ingest_invoice import _escrow_held_purchase_orders
+    from core.ingest.domain.escrow_link import escrow_purchase_order
+
+    _, _, vendor_id, _ = vendor_actions
+    po = escrow_case["po"]
+    with seeded_db.connect() as conn:
+        assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id) == []
+    assert _create_escrow(vendor_actions, escrow_case).status_code == 201
+    with seeded_db.connect() as conn:
+        candidates = _escrow_held_purchase_orders(conn, TENANT_A, vendor_id)
+        delivery = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval")
+        other = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval")
+    # Ingest's rule over the real candidates: the only held PO, total within tolerance.
+    assert escrow_purchase_order(candidates, po["total_vnd"] + 1, 1000) == po["purchase_order_id"]
+
+    path = f"/m/invoices/{delivery}:link-purchase-order"
+    body = {"purchase_order_id": po["purchase_order_id"]}
+    assert _vendor_post(vendor_actions, path, body, role="accountant").status_code == 403
+    linked = _vendor_post(vendor_actions, path, body, key="link")
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["purchase_order_id"] == po["purchase_order_id"]
+    assert _vendor_post(vendor_actions, path, body, key="link").json() == linked.json()
+    again = _vendor_post(vendor_actions, path, body)
+    assert (again.status_code, again.json()["code"]) == (409, "INVALID_STATE")
+    wrong = _vendor_post(vendor_actions, f"/m/invoices/{other}:link-purchase-order", {"purchase_order_id": new_id("po")})
+    assert (wrong.status_code, wrong.json()["code"]) == (400, "VALIDATION_FAILED")
+    with seeded_db.connect() as conn:
+        audit = conn.execute(
+            "SELECT actor_id, data FROM core.audit_events WHERE action = 'invoice.purchase_order_linked' AND resource_id = %s",
+            (delivery,),
+        ).fetchall()
+    assert audit == [{"actor_id": OWNER_A, "data": body}]
+
+
+@pytest.mark.db
+def test_latest_job_tie_on_business_clock_breaks_by_job_id(invoice_actions, seeded_db):
+    """The demo business clock does not move between jobs; the later ULID is the newer investigation (as Gate decides)."""
+    from psycopg.types.json import Jsonb
+
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        first = conn.execute("SELECT job_id, created_at FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()
+        second = new_id("job")
+        assert second > first["job_id"]
+        conn.execute("UPDATE core.jobs SET status = 'completed', completed_at = %s WHERE job_id = %s", (first["created_at"], first["job_id"]))
+        conn.execute(
+            "INSERT INTO core.jobs (job_id, tenant_id, task_type, subject, invoice_id, status, created_at, completed_at) "
+            "VALUES (%s, %s, 'investigate_invoice', %s, %s, 'completed', %s, %s)",
+            (second, TENANT_A, Jsonb({"invoice_id": invoice_id}), invoice_id, first["created_at"], first["created_at"]),
+        )
+        conn.execute("UPDATE core.invoices SET status = 'pending_approval', severity = 'yellow' WHERE invoice_id = %s", (invoice_id,))
+    preview = client.get(f"/m/invoices/{invoice_id}/approval-preview", headers=headers["owner"])
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["job_id"] == second

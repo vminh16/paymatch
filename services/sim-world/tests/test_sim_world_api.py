@@ -884,7 +884,7 @@ def test_scenario_catalog_clock_advance_and_reset_reloads_state(
     r_cat = client.get("/sim/scenario/catalog")
     assert r_cat.status_code == 200
     cat = r_cat.json()
-    assert len(cat) == 49
+    assert len(cat) == 51
     schema_validator("/sim/scenario/catalog", "get", 200, cat)
 
     # Clock starts at manifest base_clock
@@ -1030,7 +1030,8 @@ def test_demo_accounts_and_password_login(client: TestClient, schema_validator) 
     assert r.status_code == 200
     schema_validator("/sim/identity/demo-accounts", "get", 200, r.json())
     accounts = r.json()["accounts"]
-    assert {a["role"] for a in accounts} == {"owner", "accountant", "store_manager"}
+    # Decision 6C: the sign-in page offers only the two chain owners; every other seed account still signs in by phone.
+    assert [(a["phone"], a["role"]) for a in accounts] == [("0901000001", "owner"), ("0901000020", "owner")]
 
     owner = next(a for a in accounts if a["role"] == "owner")
     ok = client.post("/sim/identity/merchant-logins", json={"phone": owner["phone"], "password": owner["password"]})
@@ -1038,6 +1039,8 @@ def test_demo_accounts_and_password_login(client: TestClient, schema_validator) 
     schema_validator("/sim/identity/merchant-logins", "post", 200, ok.json())
     claims = jwt.decode(ok.json()["momo_token"], options={"verify_signature": False})
     assert claims["sub"] == owner["user_id"]
+    for phone in ("0901000002", "0901000019"):  # accountant and store manager are off the list but still sign in
+        assert client.post("/sim/identity/merchant-logins", json={"phone": phone, "password": owner["password"]}).status_code == 200
 
     for body in ({"phone": owner["phone"], "password": "wrong"}, {"phone": "0999999999", "password": owner["password"]}):
         bad = client.post("/sim/identity/merchant-logins", json=body)

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { expectLiveInvestigation, openSignIn, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { expectLiveInvestigation, openSignIn, railPanel, rightPane, scenario, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -24,7 +24,11 @@ test('sign-in -> workspace cross-fade (0.3 s) and the sliding "kind" pill', asyn
 })
 
 test('rail panel slides in on hover; right pane slides in from the right; both leave with an exit animation', async ({ page }) => {
+  test.setTimeout(720_000)
   await signIn(page)
+  // An earlier spec's demo reset may have emptied the inbox; this spec's own template guarantees a row to open.
+  await scenario(page, 'TAX_PORTAL_REPLACED')
+  await page.reload()
   const nav = page.getByRole('navigation', { name: 'Điều hướng chính' })
   await nav.getByRole('button', { name: 'Hóa đơn', exact: true }).hover()
   await page.waitForTimeout(40)
@@ -85,7 +89,6 @@ test('reduced motion: landing shows no intro overlay and the hero is visible at 
 })
 
 test('live investigation: bot rows show progress and finish with severity dots', async ({ page }) => {
-  test.skip(!process.env.E2E_LIVE_AGENT, 'needs the live agent (set E2E_LIVE_AGENT=1)')
   test.setTimeout(600_000)
   const err = watchErrors(page)
   await signIn(page)

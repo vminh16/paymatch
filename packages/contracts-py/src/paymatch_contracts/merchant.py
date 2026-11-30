@@ -977,6 +977,14 @@ class RejectInvoiceRequest(BaseModel):
     note: Annotated[str | None, Field(max_length=1000)] = None
 
 
+class LinkInvoicePurchaseOrderRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purchase_order_id: Annotated[str, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
 class ChannelHint(StrEnum):
     email = 'email'
     chat = 'chat'
@@ -3613,6 +3621,15 @@ class InvoiceUntrustedFields(BaseModel):
     messages: list[UntrustedMessageItem]
 
 
+class InvoiceRejection(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    reason_code: str
+    at: Timestamp
+
+
 class InvoiceLine(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4247,6 +4264,12 @@ class MerchantInvoice(BaseModel):
     approval: ApprovalSummary | None
     payment: InvoicePaymentSummary | None
     escrow: InvoiceEscrowSummary | None
+    rejection: Annotated[
+        InvoiceRejection | None,
+        Field(
+            description='Lý do và thời điểm chủ chuỗi từ chối; null khi hóa đơn không ở trạng thái rejected. Ghi chú tự do không được lưu nên không trả.'
+        ),
+    ] = None
     allowed_actions: list[AllowedAction]
     etag: str
     original_filename: Annotated[

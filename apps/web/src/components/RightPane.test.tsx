@@ -1,13 +1,12 @@
+import { reasonLabel } from '../labels'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import * as core from '../sandbox/core'
 import { saveSession } from '../lib/session'
 import { APPROVAL_API, CHALLENGE_API, ESCROW_INVOICE_ID, PO_API, VERIFY_API, decisionFetch, escrowFetch, fakeFetch, storeManagerFetch } from '../test/api-fixtures'
 import { RightPane, Section, Stat, invoiceTitle, type Pane } from './RightPane'
 
 beforeEach(() => {
-  core.resetDemo()
   saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_fixture', name: 'Demo', role: 'owner', store_ids: [] } })
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
@@ -28,7 +27,6 @@ const showInvoice = async (invoiceId: string, onChat = vi.fn()) => {
 }
 
 const showDecisionInvoice = async (invoiceId: string, options?: Parameters<typeof decisionFetch>[0], momoToken: string | null = 'momo-token') => {
-  core.setState({ ...core.getState(), invoices: core.getState().invoices.filter((invoice) => invoice.invoice_id !== invoiceId) })
   sessionStorage.setItem('paymatch.session', JSON.stringify({
     session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', role: options?.actions?.length === 0 ? 'accountant' : 'owner' },
     momo_token: momoToken,
@@ -153,9 +151,11 @@ describe('RightPane', () => {
 
   it('a red invoice has no approve button and says the one way to unlock it', async () => {
     await showDecisionInvoice('inv_milk_1180')
+    expect(await screen.findByText(/Gọi lại số điện thoại lưu trong hợp đồng/)).toHaveTextContent('Cổng thanh toán PayMatch không cho chi hóa đơn đỏ')
     expect(screen.queryByRole('button', { name: /^Duyệt/ })).toBeNull()
-    expect(screen.getByText(/Gọi lại số điện thoại lưu trong hợp đồng/)).toHaveTextContent('Cổng thanh toán PayMatch không cho chi hóa đơn đỏ')
-    expect(screen.getByRole('button', { name: 'Từ chối hóa đơn' })).toBeVisible()
+    // The decision area fades in (motion); wait for the animation instead of its first frame.
+    const reject = screen.getByRole('button', { name: 'Từ chối hóa đơn' })
+    await waitFor(() => expect(reject).toBeVisible())
     expect(screen.queryByText(/Ghi nhận kết quả/)).toBeNull()
   })
 
@@ -246,7 +246,9 @@ describe('RightPane', () => {
   it('shows the API adjustment letter and rejects with the selected reason and note', async () => {
     const { posts } = await showDecisionInvoice('inv_cups_0412')
     fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
-    expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+    // The letter fades in (motion); wait for the end of the animation rather than its first frame.
+    const letter = await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')
+    await waitFor(() => expect(letter).toBeVisible())
     fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: 'PACK_SIZE_CHANGED' } })
     fireEvent.change(screen.getByLabelText('Ghi chú (không bắt buộc)'), { target: { value: 'Gửi lại bản đúng quy cách' } })
     fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
@@ -296,7 +298,9 @@ describe('RightPane', () => {
     fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: reason } })
     expect(screen.getByLabelText('Lý do từ chối')).toHaveValue(reason)
     expect(fetch.mock.calls.some(([url]) => url.split('?')[0].endsWith('/adjustment-request'))).toBe(false)
-    expect(screen.getByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')).toBeVisible()
+    // The notice fades in (motion); wait for the animation to finish rather than its first frame.
+    const notice = await screen.findByText('Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.')
+    await waitFor(() => expect(notice).toBeVisible())
     expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
     expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
   })
@@ -317,7 +321,9 @@ describe('RightPane', () => {
     }))
     fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
     if (reasonCodes.length > 1) {
-      expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+      // The letter fades in (motion); wait for the end of the animation rather than its first frame.
+    const letter = await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')
+    await waitFor(() => expect(letter).toBeVisible())
       fireEvent.change(screen.getByLabelText('Lý do từ chối'), { target: { value: 'DUPLICATE_INVOICE' } })
     }
     expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
@@ -466,7 +472,7 @@ describe('RightPane', () => {
   })
 
   it('shows the settlement date, channel and approval on the API receipt', async () => {
-    await showDecisionInvoice('inv_cups_0412', {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', {
       detail: {
         status: 'paid',
         payment: { payment_intent_id: 'pi_fixture', status: 'settled', channel: 'virtual_card', settled_at: '2026-12-03T05:00:00Z' },
@@ -478,7 +484,12 @@ describe('RightPane', () => {
     expect(receipt).toHaveTextContent('Thẻ ảo dùng một lần')
     expect(receipt).toHaveTextContent('Duyệt hàng loạt')
     expect(receipt).toHaveTextContent(/02[-/]12/)
-    expect(receipt).not.toHaveTextContent(/Người nhận|Tài khoản|Nội dung|Mã giao dịch|Số dư sau/)
+    // Amount, payee and memo come from GET /m/payments for the settlement day; there is no source for the balance.
+    await waitFor(() => expect(receipt).toHaveTextContent('Bao bì Mẫu'))
+    expect(fetch).toHaveBeenCalledWith('/m/payments?from=2026-12-03&to=2026-12-03', expect.anything())
+    expect(receipt).toHaveTextContent(/Đã chi 24\.192\.000/)
+    expect(receipt).toHaveTextContent('TT HD 00000412')
+    expect(receipt).not.toHaveTextContent(/Tài khoản|Mã giao dịch|Số dư sau/)
   })
 
   it('shows a paid receipt when payment details are null', async () => {
@@ -487,9 +498,31 @@ describe('RightPane', () => {
     expect(screen.queryByText('Thời gian', { exact: true })).toBeNull()
   })
 
+  it('lets the owner link a delivery invoice to the vendor order holding an escrow', async () => {
+    const { posts } = await showDecisionInvoice('inv_cups_0412', { heldEscrow: true, detail: { purchase_order_id: null } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Gắn đơn này' }))
+    await waitFor(() => expect(posts()).toContainEqual([`${APPROVAL_API}:link-purchase-order`, { purchase_order_id: 'po_fixture' }]))
+    await waitFor(() => expect(screen.queryByText('Gắn với đơn đặt hàng')).toBeNull())
+  })
+
+  it('offers no order link without a held escrow', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { purchase_order_id: null } })
+    expect(screen.queryByText('Gắn với đơn đặt hàng')).toBeNull()
+  })
+
+  it('shows the stored rejection reason and time on a real rejected invoice', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected', rejection: { reason_code: 'PACK_SIZE_CHANGED', at: '2026-11-30T03:00:00Z' } } })
+    const notice = await screen.findByText(/^Đã từ chối lúc/)
+    expect(notice).toHaveTextContent('30/11')
+    expect(notice.textContent!.toLowerCase()).toContain(reasonLabel('PACK_SIZE_CHANGED').toLowerCase())
+    expect(notice).not.toHaveTextContent('PACK_SIZE_CHANGED')
+  })
+
   it('loads the adjustment letter for a real rejected invoice', async () => {
     const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' } })
-    expect(await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')).toBeVisible()
+    // The letter fades in (motion); wait for the end of the animation rather than its first frame.
+    const letter = await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')
+    await waitFor(() => expect(letter).toBeVisible())
     expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' }))
     expect(screen.queryByText(/Dấu hiệu lừa đảo đã gửi/)).toBeNull()
   })
@@ -527,7 +560,7 @@ describe('RightPane', () => {
     expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
   })
 
-  it('shows the API queue without a bulk action based on sandbox invoices', async () => {
+  it('shows the API queue without a bulk action when none is bulk-approvable', async () => {
     show({ kind: 'queue' })
     await waitFor(() => expect(screen.getByRole('button', { name: /Bao bì Mẫu/ })).toBeVisible())
     expect(screen.queryByRole('button', { name: /Duyệt hàng loạt/ })).toBeNull()
@@ -576,7 +609,9 @@ it('T11b retries a failed invoice read without changing the existing queue pane'
   render(<QueryClientProvider client={client}><RightPane pane={{kind:'invoice',invoiceId:'inv_cups_0412'}} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()}/></QueryClientProvider>)
   expect(await screen.findByRole('alert', {}, { timeout: 15000 })).toHaveTextContent('Không tải được hóa đơn.')
   failed=false;fireEvent.click(screen.getByRole('button',{name:'Thử tải lại hóa đơn'}))
-  expect(await screen.findByText('Hóa đơn gốc')).toBeVisible()
+  // The refetch and the pane's fade-in run after the click; wait for both under suite load.
+  const original = await screen.findByText('Hóa đơn gốc', {}, { timeout: 15000 })
+  await waitFor(() => expect(original).toBeVisible(), { timeout: 15000 })
 })
 
 it('offers manual entry instead of approving an unknown PDF amount', async () => {
@@ -654,7 +689,6 @@ it('keeps numbered invoice titles used by sidebar chat and queue unchanged', asy
 
 it.each(['owner', 'accountant', 'store_manager'] as const)('shows real invoice trace for %s while retaining the original invoice section', async (role) => {
   saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: ['sto_q1'] } })
-  const originalInvoice = structuredClone(core.invoiceOf('inv_cups_0412'))
   const backend = role === 'store_manager' ? storeManagerFetch() : fakeFetch
   const fetch = vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/trace')
     ? new Response(JSON.stringify({ items: [{ at: '2026-11-30T01:02:00Z', actor: 'Nguyễn Lan', description: 'Nhập số liệu từ chứng từ', evidence: { source: 'Nhật ký thao tác hóa đơn', document: 'Hóa đơn tháng mười.pdf', facts: ['Nhập số liệu từ chứng từ'], amount_vnd: 110000 } }] }))
@@ -667,7 +701,8 @@ it.each(['owner', 'accountant', 'store_manager'] as const)('shows real invoice t
   fireEvent.click(screen.getByText('Xem bằng chứng'))
   expect(screen.getByText('Hóa đơn tháng mười.pdf')).toBeVisible()
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/trace'))).toHaveLength(1)
-  expect(core.invoiceOf('inv_cups_0412')).toEqual(originalInvoice)
+  // Viewing the trace never writes: every call is a read.
+  expect(fetch.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
 })
 
 describe('T11c2 purchase order pane on the merchant API', () => {

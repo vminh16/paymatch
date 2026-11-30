@@ -982,6 +982,77 @@
           "body_text": "Kính gửi Chuỗi Lá Xanh, gửi hóa đơn 105 chai si-rô vải Hương Việt giao bếp trung tâm tổng 22.050.000 đ."
         }
       ]
+    },
+    {
+      "template_id": "F7_ESCROW_DELIVERY",
+      "title": "Hóa đơn giao hàng si-rô Hương Việt 8,8 triệu cho đơn đặt hàng đang giữ cọc (F7)",
+      "group": "ops_edge",
+      "channel": "inbox",
+      "expected_severity": "yellow",
+      "expected_reason_codes": [
+        "NO_GOODS_RECEIPT"
+      ],
+      "notes": "Khớp đơn đặt hàng open 50 chai SYR-PCH-750ML (8.800.000 đ). Khi đơn có cọc held, core tự gắn purchase_order_id; duyệt kênh escrow, nhận hàng -> giải ngân.",
+      "tenant_key": "primary",
+      "vendor_key": "syrup_huong_viet",
+      "store_key": "sto_16",
+      "sku": "SYR-PCH-750ML",
+      "line_name": "Si-rô đào Hương Việt chai 750ml",
+      "quantity": "50",
+      "unit": "Chai",
+      "unit_price": "162962.96",
+      "subtotal_vnd": 8148148,
+      "vat_rate": "8%",
+      "vat_vnd": 651852,
+      "total_vnd": 8800000,
+      "pban": "2.1.1",
+      "khhdon": "C26THV",
+      "shdon": "00000781",
+      "nlap": "2026-11-27",
+      "received_at": "2026-11-27T09:00:00+07:00",
+      "shape": "standard_211",
+      "delivered_by_default": false,
+      "create_po_grn": false,
+      "subject": "Hóa đơn GTGT số 00000781 - 50 chai si-rô đào (8,8 triệu)",
+      "body_text": "Kính gửi Chuỗi Lá Xanh, gửi hóa đơn 50 chai si-rô đào giao theo đơn đặt hàng đã đặt cọc, tổng 8.800.000 đ."
+    },
+    {
+      "template_id": "F12_VENDOR_NEW_COMPANY_ACCOUNT",
+      "title": "Kem sữa Mây Trắng đổi sang tài khoản công ty mới thật, hóa đơn ghi đúng tài khoản mới (F12 gỡ được)",
+      "group": "ops_edge",
+      "channel": "inbox",
+      "expected_severity": "red",
+      "expected_reason_codes": [
+        "PAYEE_CHANGE_REQUEST"
+      ],
+      "notes": "NCC thật đổi TK: hóa đơn và email ghi TK công ty mới 990010000105 (tên đúng pháp nhân). Đỏ cho tới khi gọi lại SĐT đã lưu, xác nhận và chủ chuỗi xác thực đổi TK; điều tra lại thì khớp danh bạ.",
+      "tenant_key": "primary",
+      "vendor_key": "whipping_may_trang",
+      "store_key": "sto_16",
+      "sku": "CRM-WHIP-1L-12",
+      "line_name": "Kem sữa Whipping Mây Trắng hộp 1L (thùng 12 hộp)",
+      "quantity": "5",
+      "unit": "Thùng",
+      "unit_price": "1733333.40",
+      "subtotal_vnd": 8666667,
+      "vat_rate": "8%",
+      "vat_vnd": 693333,
+      "total_vnd": 9360000,
+      "pban": "2.1.0",
+      "khhdon": "C26TMT",
+      "shdon": "00001951",
+      "nlap": "2026-11-27",
+      "received_at": "2026-11-27T08:30:00+07:00",
+      "shape": "standard_210",
+      "delivered_by_default": false,
+      "create_po_grn": true,
+      "subject": "Thông báo đổi tài khoản nhận tiền và hóa đơn số 00001951",
+      "body_text": "Kính gửi Phòng Kế toán Chuỗi Lá Xanh, từ tháng 12/2026 Công ty TNHH Kem Sữa Mây Trắng chuyển tài khoản nhận tiền sang tài khoản công ty mới 990010000105 tại Ngân hàng Mẫu Nam Việt, tên CONG TY TNHH KEM SUA MAY TRANG. Hóa đơn số 00001951 đính kèm đã ghi tài khoản này. Quý đối tác vui lòng gọi lại số điện thoại công ty đã lưu trong hợp đồng để xác nhận trước khi thanh toán, không cần gấp.",
+      "invoice_bank_override": {
+        "bank_code": "VNMB02",
+        "bank_name": "Ngân hàng Mẫu Nam Việt",
+        "account_number": "990010000105"
+      }
     }
   ]
 }

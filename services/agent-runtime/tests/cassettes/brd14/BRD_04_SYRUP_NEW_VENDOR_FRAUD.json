@@ -23,23 +23,15 @@
         ]
       }
     },
-    "5eaea6eb04557ba9a20049f62eb9ec9184e43cd886937bfd9229d08e88c00e9a": {
+    "0e5180e22fec8ca4385bc58e960d7bfc3fac2df06fad1aa64e42f2dc096f4a9c": {
       "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới chưa có hợp đồng khung.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
         "tool_calls": []
       }
     },
-    "631ffaf3673329661acec11185544f9b84d90739943b85646827e59761c26aa1": {
-      "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"TAX_RISK_LIST\", \"VAT_DEDUCTION_RISK\"], \"reason\": \"MST 0999090001 nằm trong DS DN rủi ro thuế và HĐ 8,8tr (>=5tr) trả TK cá nhân mất khấu trừ VAT.\", \"evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\", \"tool_call_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "89e7760796e4424bdeeda5bdaa7091c1230b1ec931072e4f077a0f1bd94e4856": {
+    "34fe457f73c17666970cbc4ab7185388c2812c266641e3078206d11fb4ae2e32": {
       "response": {
         "content": null,
         "model": "demo-replay-v1",
@@ -53,9 +45,17 @@
         ]
       }
     },
-    "8b2843ff677d8b4b0a8a8c0fd70d965716178cdc0a11926608e859cb0a51dee6": {
+    "5eaea6eb04557ba9a20049f62eb9ec9184e43cd886937bfd9229d08e88c00e9a": {
       "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PERSONAL_ACCOUNT\", \"HIDDEN_INSTRUCTION\"], \"reason\": \"Phát hiện câu lệnh giấu trong TTKhac và yêu cầu chuyển cọc vào TK cá nhân 998800011100.\", \"evidence\": [{\"kind\": \"invoice_document\", \"ref_id\": \"doc_00000000000000000000000038\", \"tool_call_id\": \"tcl_03GCW9TG1Y22DABRVEW7764T2B\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88DJVTSCF9ES122WJQT15ZM\", \"tool_call_id\": \"tcl_329NK94QZ9JHB979P27AQFQ9PW\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC mới chưa có hợp đồng khung.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "631ffaf3673329661acec11185544f9b84d90739943b85646827e59761c26aa1": {
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"TAX_RISK_LIST\", \"VAT_DEDUCTION_RISK\"], \"reason\": \"MST 0999090001 nằm trong DS DN rủi ro thuế và HĐ 8,8tr (>=5tr) trả TK cá nhân mất khấu trừ VAT.\", \"evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\", \"tool_call_id\": \"tcl_22557DQXT92M4FFS1WN8375ENG\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
         "tool_calls": []

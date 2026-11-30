@@ -1,3 +1,4 @@
+import { readSession } from '../lib/session'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
@@ -158,6 +159,9 @@ describe('DemoDock on the real sim-world', () => {
   })
 
   it('resets only after confirm, keeps the same key after an unknown outcome and shows which part failed', async () => {
+    // A chat draft pointing at an invoice that the reset deletes must not survive the reload.
+    sessionStorage.setItem('paymatch.chat-target.usr_x', JSON.stringify({ botId: 'chief-accountant', invoiceId: 'inv_deleted' }))
+    sessionStorage.setItem('paymatch.manual.inv_deleted', '{}')
     renderDock()
     fireEvent.click(screen.getByRole('button', { name: 'Khôi phục dữ liệu demo' }))
     expect(calls.some((c) => c.url === '/m/demo:reset')).toBe(false)
@@ -171,6 +175,9 @@ describe('DemoDock on the real sim-world', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Khôi phục' }))
     expect(await screen.findByText(/Đã khôi phục dữ liệu demo/)).toBeInTheDocument()
     expect(reload).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('paymatch.chat-target.usr_x')).toBeNull()
+    expect(sessionStorage.getItem('paymatch.manual.inv_deleted')).toBeNull()
+    expect(readSession()).not.toBeNull()
     const keys = calls.filter((c) => c.url === '/m/demo:reset').map((c) => (c.init!.headers as Record<string, string>)['Idempotency-Key'])
     expect(keys).toHaveLength(3)
     expect(new Set(keys).size).toBe(1)

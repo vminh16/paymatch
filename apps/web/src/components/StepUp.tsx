@@ -1,9 +1,7 @@
-import { displayText } from '../lib/display-text'
 import { ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { operationMessage } from '../api/operation-errors'
 import { createStepUpChallenge, verifyStepUpChallenge } from '../api/step-up'
-import * as core from '../sandbox/core'
 import { ActionFeedback } from './ui/action-feedback'
 import { Button } from './ui/button'
 
@@ -12,21 +10,12 @@ const OTP_LEN = 6
 type Props<Proof> = { actionHash: string; summary: string; onProof: (proof: Proof) => unknown; onCancel: () => void }
 type Challenge = { challenge_id: string; demo_otp: string | null }
 
-const sandboxChallenge = (actionHash: string): Challenge => {
-  const challenge = core.stepUpChallenge(actionHash)
-  return { challenge_id: challenge.challenge_id, demo_otp: challenge.sandbox_otp }
-}
-
-export function StepUp(props: Props<core.AuthProof>) {
-  return <StepUpForm key={props.actionHash} {...props} create={sandboxChallenge} verify={core.verifyStepUp} />
-}
-
 export function RealStepUp(props: Props<string>) {
   return <StepUpForm key={props.actionHash} {...props} create={createStepUpChallenge} verify={verifyStepUpChallenge} />
 }
 
 function stepUpError(error: unknown, context: 'read' | 'write' | 'challenge' = 'read') {
-  return error instanceof core.ApiError ? displayText(error.message) : operationMessage(error, context)
+  return operationMessage(error, context)
 }
 
 // MoMo step-up for one action_hash: the proof only signs exactly what the owner saw.

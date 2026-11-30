@@ -242,7 +242,7 @@ def test_all_spec_json_files_exist_and_parse() -> None:
     assert manifest["base_clock"] == "2026-11-26T08:00:00+07:00"
     assert manifest["counts"]["stores"] == 16
     assert manifest["counts"]["utility_months"] == 12
-    assert manifest["counts"]["scenarios"] == 49
+    assert manifest["counts"]["scenarios"] == 51
 
 
 def test_ids_match_prefix_ulid_and_are_unique() -> None:

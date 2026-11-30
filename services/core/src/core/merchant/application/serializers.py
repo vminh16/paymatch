@@ -121,6 +121,23 @@ def _invoice_escrow(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[s
     return {"escrow_id": row["escrow_id"], "status": row["status"]} if row else None
 
 
+def _invoice_rejection(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[str, Any] | None:
+    """Stored reason plus the time of the latest transition to rejected (the owner's free-text note is not stored)."""
+    if inv_row["status"] != "rejected" or not inv_row.get("rejection_reason_code"):
+        return None
+    row = conn.execute(
+        """
+        SELECT occurred_at FROM core.outbox
+        WHERE tenant_id = %s AND type = 'invoice.status_changed'
+          AND data->>'invoice_id' = %s AND data->>'to' = 'rejected'
+        ORDER BY seq DESC LIMIT 1
+        """,
+        (inv_row["tenant_id"], inv_row["invoice_id"]),
+    ).fetchone()
+    at = row["occurred_at"] if row else inv_row["updated_at"]
+    return {"reason_code": inv_row["rejection_reason_code"], "at": fmt_ts(at)}
+
+
 def build_full_invoice(
     conn: psycopg.Connection,
     inv_row: dict[str, Any],
@@ -187,7 +204,7 @@ def build_full_invoice(
         """
         SELECT job_id, attempt FROM core.jobs
         WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-        ORDER BY completed_at DESC NULLS LAST, created_at DESC
+        ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
         LIMIT 1
         """,
         (tenant_id, invoice_id),
@@ -264,6 +281,8 @@ def build_full_invoice(
         summary.update(
             original_filename=doc_row.get("filename"),
             received_at=fmt_ts(doc_row["received_at"]),
+            # Merchant-only, like the upload metadata: the shared Invoice the agent reads has no rejection block.
+            rejection=_invoice_rejection(conn, inv_row),
         )
     etag = f'"{invoice_id}:v{inv_row.get("version", 1)}"'
 

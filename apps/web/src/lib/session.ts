@@ -23,10 +23,14 @@ export function expireSession(token: string | undefined) {
   window.dispatchEvent(new Event('paymatch.session-expired'))
 }
 
-export const clearSession = ({ preserveChat = false } = {}) => {
-  sessionStorage.removeItem(KEY)
-  if (preserveChat) return
+// Chat drafts, targets and manual-entry drafts name invoices by id; they must not outlive the data they point at.
+export function forgetTenantViewState() {
   for (const key of Object.keys(sessionStorage)) {
     if (/^paymatch\.(?:chat[.-]|manual\.)/.test(key)) sessionStorage.removeItem(key)
   }
+}
+
+export const clearSession = ({ preserveChat = false } = {}) => {
+  sessionStorage.removeItem(KEY)
+  if (!preserveChat) forgetTenantViewState()
 }

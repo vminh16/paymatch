@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
-import type { ApiInvoiceSummary } from '../src/api/invoices'
 import type { InvoiceTraceData } from '../src/api/invoice-trace'
-import { apiGet, openInvoice, signIn } from './baseline-helpers'
+import { apiGet, openInvoice, scenario, signIn } from './baseline-helpers'
 
 for (const role of ['owner', 'accountant', 'manager'] as const) {
   test(`invoice trace from merchant records with inline evidence: ${role}`, async ({ page }) => {
@@ -9,10 +8,11 @@ for (const role of ['owner', 'accountant', 'manager'] as const) {
     await page.route('**/m/**', route => route.request().method() === 'GET' || new URL(route.request().url()).pathname === '/m/auth/session'
       ? route.continue()
       : route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ detail: 'Kiểm thử chỉ đọc dữ liệu.' }) }))
+    test.setTimeout(660_000)
     await signIn(page, role)
-    const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?limit=200')
-    test.skip(items.length === 0, 'Requires an ingested invoice in this user’s store scope')
-    const invoice = items[0]
+    // Sending is a sim-world call, not a merchant write; this spec's own template lands in the kitchen every role can see.
+    const [invoice] = await scenario(page, 'TAX_PORTAL_CANCELLED')
+    expect(invoice, 'the invoice this test sent').toBeTruthy()
     const history = await apiGet<InvoiceTraceData>(page, `/m/invoices/${invoice.invoice_id}/trace`)
     let failRead = true
     await page.route(`**/m/invoices/${invoice.invoice_id}/trace`, route => failRead

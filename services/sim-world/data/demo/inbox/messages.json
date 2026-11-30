@@ -477,6 +477,40 @@
       ]
     },
     {
+      "message_id": "msg_01M884Q13T1K9KYWJ087RG6P78",
+      "mailbox": "hoadon@laxanh-fnb.example",
+      "from": "ketoan@huongviet.example",
+      "subject": "Hóa đơn GTGT số 00000781 - 50 chai si-rô đào (8,8 triệu)",
+      "body_text": "Kính gửi Chuỗi Lá Xanh, gửi hóa đơn 50 chai si-rô đào giao theo đơn đặt hàng đã đặt cọc, tổng 8.800.000 đ.",
+      "received_at": "2026-11-27T09:00:00+07:00",
+      "delivered_by_default": false,
+      "attachments": [
+        {
+          "attachment_id": "att_01M88K545RYAA4C2WWPR7M0780",
+          "filename": "1C26THV_00000781.xml",
+          "content_type": "application/xml",
+          "file_path": "inbox/attachments/1C26THV_00000781.xml"
+        }
+      ]
+    },
+    {
+      "message_id": "msg_01M8859GVSR8KV35B47V1K2F1H",
+      "mailbox": "hoadon@laxanh-fnb.example",
+      "from": "ketoan@kemsuamaytrang.example",
+      "subject": "Thông báo đổi tài khoản nhận tiền và hóa đơn số 00001951",
+      "body_text": "Kính gửi Phòng Kế toán Chuỗi Lá Xanh, từ tháng 12/2026 Công ty TNHH Kem Sữa Mây Trắng chuyển tài khoản nhận tiền sang tài khoản công ty mới 990010000105 tại Ngân hàng Mẫu Nam Việt, tên CONG TY TNHH KEM SUA MAY TRANG. Hóa đơn số 00001951 đính kèm đã ghi tài khoản này. Quý đối tác vui lòng gọi lại số điện thoại công ty đã lưu trong hợp đồng để xác nhận trước khi thanh toán, không cần gấp.",
+      "received_at": "2026-11-27T08:30:00+07:00",
+      "delivered_by_default": false,
+      "attachments": [
+        {
+          "attachment_id": "att_01M885064M0XA40769B1ATVV36",
+          "filename": "1C26TMT_00001951.xml",
+          "content_type": "application/xml",
+          "file_path": "inbox/attachments/1C26TMT_00001951.xml"
+        }
+      ]
+    },
+    {
       "message_id": "msg_01M88494VDCS65QMG31MB1MGYE",
       "mailbox": "hoadon@laxanh-fnb.example",
       "from": "ketoan@caphetaynguyen.example",

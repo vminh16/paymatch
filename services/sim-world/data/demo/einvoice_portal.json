@@ -737,6 +737,32 @@
       "related_invoice": null
     },
     {
+      "seller_tax_id": "0999010009",
+      "symbol": "1C26THV",
+      "number": "00000781",
+      "invoice_status_code": 1,
+      "invoice_status_label": "Hóa đơn mới",
+      "processing_status_code": 5,
+      "processing_status_label": "Đã cấp mã hóa đơn",
+      "illegal_flag": false,
+      "tax_authority_code": "00BC51DA97218C072E7076CFE1B03104C7",
+      "total_vnd": 8800000,
+      "related_invoice": null
+    },
+    {
+      "seller_tax_id": "0999010005",
+      "symbol": "1C26TMT",
+      "number": "00001951",
+      "invoice_status_code": 1,
+      "invoice_status_label": "Hóa đơn mới",
+      "processing_status_code": 5,
+      "processing_status_label": "Đã cấp mã hóa đơn",
+      "illegal_flag": false,
+      "tax_authority_code": "001BFDF124CEF77113C9FB9C55C86AA7FE",
+      "total_vnd": 9360000,
+      "related_invoice": null
+    },
+    {
       "seller_tax_id": "0999010001",
       "symbol": "1C26TTN",
       "number": "00009001",

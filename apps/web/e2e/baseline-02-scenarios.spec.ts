@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { ApiNotification } from '../src/api/notifications'
 import { STATUS_LABEL } from '../src/labels'
-import { apiGet, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { apiGet, scenario, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 // Reads stay live; every business write is fulfilled locally or rejected before reaching the server.
 test.beforeEach(async ({ page }) => {
@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.use({ video: 'on' })
-test.describe.configure({ timeout: 120_000 })
+test.describe.configure({ timeout: 720_000 })
 
 // Invoice read path (wiring step 2): every invoice the merchant API lists shows the colour, status and amount the API gives.
 // The data is whatever the live stack holds (seed plus agent runs), so the test reads the API itself rather than a fixed table.
@@ -26,6 +26,8 @@ const money = (n: number) => `${n.toLocaleString('vi-VN')}đ`
 test('every invoice from the merchant API shows its colour, status and amount', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
+  // The run starts from an empty inbox; this spec's own template guarantees at least one invoice (a sim-world send).
+  await scenario(page, 'TAX_MST_09_PENDING')
   const { items } = await apiGet<{ items: ApiSummary[] }>(page, '/m/invoices?limit=200')
   expect(items.length).toBeGreaterThan(0)
   for (const [n, i] of items.entries()) {

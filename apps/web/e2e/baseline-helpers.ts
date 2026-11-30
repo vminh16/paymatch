@@ -1,14 +1,22 @@
+// E2E data rules (T12b): the config runs every spec serially (workers=1, fullyParallel=false). global.setup.ts resets the
+// demo once before the run; no spec resets on its own except the 09 test whose subject is the dock's reset. Each spec
+// sends its OWN sim-world template (no two specs share one), because sending a template again returns the same invoice,
+// and follows only the invoice ids that send returned.
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { ApprovalPreview } from '../src/api/decisions'
 import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 // Shared helpers for the baseline specs. Screenshots go to the baseline output folder.
 // Screenshots go to e2e/.results/shots (git-ignored); override with E2E_SHOTS_DIR to keep a baseline elsewhere.
 export const SHOTS = process.env.E2E_SHOTS_DIR ?? 'e2e/.results/shots'
-// Sample sign-ins served by sim-world (GET /sim/identity/demo-accounts); needs the backend up (make up).
+// Seed accounts (sim-world identity.json). The sign-in page lists only the two chain owners (decision 6C);
+// the accountant and the store manager sign in by typing their phone number and the demo password.
 export const ACCOUNTS = { owner: 'Nguyễn Thị Lan', accountant: 'Trần Thu Trang', manager: 'Vũ Thành Long' } as const
+const TYPED_SIGN_IN: Partial<Record<keyof typeof ACCOUNTS, string>> = { accountant: '0901000002', manager: '0901000019' }
+export const DEMO_PASSWORD = 'demo1234'
+export const SAMPLE_ACCOUNTS = ['Nguyễn Thị Lan', 'Lê Quốc Cường']
 
 export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png` })
 
@@ -41,7 +49,12 @@ export async function openSignIn(page: Page) {
 
 export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner') {
   await openSignIn(page)
-  await page.getByRole('button', { name: `Sign in as ${ACCOUNTS[who]}` }).click()
+  const phone = TYPED_SIGN_IN[who]
+  if (phone) {
+    await page.getByLabel('Phone number').fill(phone)
+    await page.getByLabel('Password').fill(DEMO_PASSWORD)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).last().click()
+  } else await page.getByRole('button', { name: `Sign in as ${ACCOUNTS[who]}` }).click()
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
 }
@@ -117,7 +130,7 @@ export async function expectLiveInvestigation(page: Page) {
   const panel = await railPanel(page, 'Hóa đơn')
   await panel.getByRole('button').filter({ hasText: number }).click()
   const pane = rightPane(page, 'Hóa đơn')
-  await expect(pane.locator('[aria-live="polite"]')).toBeVisible()
+  await expect(pane.locator('[aria-live="polite"]').first()).toBeVisible()
   await shot(page, '20-investigation-running')
   const invoiceHeader = pane.locator(':scope > header + div > div').first()
   await expect(invoiceHeader.getByText(/^(Xanh|Vàng|Đỏ)$/)).toBeVisible({ timeout: 600_000 })
@@ -140,7 +153,7 @@ export async function stepUp(page: Page, scope = page.locator('body')) {
   await scope.getByRole('button', { name: 'Xác nhận' }).click()
 }
 
-export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo' })
+export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true })
 
 // The signed-in session's JWT, for reading the same merchant API the page reads.
 export async function apiGet<T>(page: Page, path: string): Promise<T> {
@@ -150,12 +163,12 @@ export async function apiGet<T>(page: Page, path: string): Promise<T> {
   return res.json()
 }
 
-export async function openPendingInvoice(page: Page, action: 'approve' | 'reject', severity?: ApiInvoiceSummary['severity']) {
-  const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?limit=200')
-  const pending = items.filter((item) => item.status === 'pending_approval' && (!severity || item.severity === severity))
-  // Leave green invoices for the dedicated green approval spec when other candidates are available.
-  pending.sort((a, b) => Number(a.severity === 'green') - Number(b.severity === 'green'))
-  for (const item of pending) {
+// The first invoice the spec's own scenario delivered that waits for the owner and allows the action. Follows only the ids
+// that send returned, so another spec's data is never picked up.
+export async function openPendingInvoice(page: Page, templateId: string, action: 'approve' | 'reject', severity?: ApiInvoiceSummary['severity']) {
+  const sent = await scenario(page, templateId)
+  for (const item of sent) {
+    if (item.status !== 'pending_approval' || (severity && item.severity !== severity)) continue
     const path = `/m/invoices/${item.invoice_id}`
     const invoice = await apiGet<ApiInvoice>(page, path)
     if (invoice.status !== 'pending_approval' || !invoice.allowed_actions.includes(action)) continue
@@ -163,8 +176,8 @@ export async function openPendingInvoice(page: Page, action: 'approve' | 'reject
     if (preview?.gate_decision === 'DENY' || preview?.channel === 'escrow') continue
     return { invoice, path, pane: await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id), preview }
   }
-  test.skip(true, 'no pending_approval invoice in the demo data: reseed with make up')
-  throw new Error('No suitable pending_approval invoice')
+  const got = sent.map((i) => `${i.number || i.invoice_id}: ${i.status}/${i.severity ?? 'chưa màu'}`).join(', ')
+  throw new Error(`${templateId}: no ${severity ?? ''} pending_approval invoice allows ${action}; the live agent produced [${got}]`)
 }
 
 export async function openApprovalPreview(pane: Locator, preview: ApprovalPreview) {
@@ -172,4 +185,48 @@ export async function openApprovalPreview(pane: Locator, preview: ApprovalPrevie
   if (preview.verification_required) {
     await pane.getByLabel('Người bán xác nhận đúng tài khoản và số tiền').check()
   }
+}
+
+const jwtOf = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
+
+// Sends a sim-world scenario the way the demo dock does and waits until every invoice it delivered has finished the live
+// investigation. Sending again is idempotent in sim-world: an invoice that already landed is returned as it is now.
+export async function scenario(page: Page, templateId: string): Promise<ApiInvoiceSummary[]> {
+  const sent = await page.request.post('/sim/scenario/invoices:send', { data: { template_id: templateId } })
+  expect(sent.ok(), `send ${templateId} -> ${sent.status()}`).toBeTruthy()
+  const body = await sent.json() as { message_id?: string | null; bill_id?: string | null; extra_message_ids?: string[] }
+  const refs = [body.message_id ?? body.bill_id, ...(body.extra_message_ids ?? [])].filter((r): r is string => !!r)
+  let items: ApiInvoiceSummary[] = []
+  await expect.poll(async () => {
+    const pages = await Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
+    items = pages.flatMap((p) => p.items)
+    return pages.every((p) => p.items.length) && items.every((i) => i.status !== 'new' && i.status !== 'investigating')
+  }, { timeout: 600_000, intervals: [2_000, 5_000], message: `${templateId} landed and finished investigating` }).toBe(true)
+  return items
+}
+
+// Demo reset (decision 12a): wipes the tenant's invoices back to the seed. Only global.setup.ts calls it, once per run.
+export async function resetDemo(page: Page) {
+  const reset = await page.request.post('/m/demo:reset', { headers: { Authorization: `Bearer ${await jwtOf(page)}`, 'Idempotency-Key': randomUUID() }, data: {} })
+  expect(reset.ok(), `demo reset -> ${reset.status()}`).toBeTruthy()
+}
+
+// The spec's own scenario invoice in the state the test starts from; the run-wide reset guarantees it is unused.
+export async function freshScenario(page: Page, templateId: string, usable: (i: ApiInvoiceSummary) => boolean) {
+  const sent = await scenario(page, templateId)
+  const found = sent.find(usable)
+  expect(found, `${templateId} yields a usable invoice; the live agent produced ${sent.map((i) => `${i.status}/${i.severity ?? 'chưa màu'}`).join(', ')}`).toBeTruthy()
+  return found!
+}
+
+// Signs a new mandate version with only the mode changed, through the owner's mandate screen and OTP.
+export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_first' | 'auto_pay') {
+  const label = { auto_pay: 'Tự chi trong hạn mức', ask_first: 'Hỏi trước khi chi', review_only: 'Chỉ đối soát' }[mode]
+  const panel = await railPanel(page, 'Quy tắc chi tiền')
+  await panel.getByRole('button', { name: 'Sửa quy tắc, mở lại tự chi' }).click()
+  const pane = rightPane(page, 'Quy tắc chi tiền')
+  await pane.getByText(label, { exact: true }).click()
+  await pane.getByRole('button', { name: /Xác thực và lưu phiên bản/ }).click()
+  await stepUp(page, pane)
+  await expect(pane.getByRole('status')).toHaveText(/Đã lưu phiên bản \d+\./)
 }

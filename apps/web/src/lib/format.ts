@@ -28,3 +28,11 @@ export const orderDay = (iso: string) => dayLabel(new Intl.DateTimeFormat('en-CA
 
 // "31,6 tr" for chart labels where the full amount would not fit.
 export const millions = (n: number) => `${(n / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`
+
+// Legal-form words every supplier shares; initials skip them so each avatar tells vendors apart.
+const LEGAL_FORM = /^(công|ty|cty|tnhh|cp|cổ|phần|mtv|dntn|hộ|kinh|doanh|một|thành|viên)$/i
+export const vendorInitials = (name: string) => {
+  const words = name.split(/\s+/).filter((w) => /^\p{L}/u.test(w))
+  const rest = words.filter((_, i) => !words.slice(0, i + 1).every((x) => LEGAL_FORM.test(x)))
+  return (rest.length ? rest : words).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+}

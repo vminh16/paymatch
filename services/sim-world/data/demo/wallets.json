@@ -297,6 +297,12 @@
       "simulate_failure": null
     },
     {
+      "bank_code": "VNMB02",
+      "account_number": "990010000105",
+      "account_name": "CONG TY TNHH KEM SUA MAY TRANG",
+      "simulate_failure": null
+    },
+    {
       "bank_code": "VNMB03",
       "account_number": "990090000001",
       "account_name": "CONG TY TNHH PHAN PHOI NGUYEN LIEU A CHAU MAU",
