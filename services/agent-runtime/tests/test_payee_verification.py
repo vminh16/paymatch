@@ -23,10 +23,11 @@ def _submit(evidence: list[EvidenceRef]):
     )
 
 
-def test_uncited_payee_suspicion_becomes_yellow_verification() -> None:
+def test_uncited_payee_suspicion_stays_red_without_the_code_check() -> None:
+    # Every downgrade needs the code check; here the job never read the registry, invoice or chat.
     sub = _submit([EvidenceRef(kind=Kind1.tool_call, ref_id=TCL, tool_call_id=TCL)])
-    assert sub.severity_reported == Severity.yellow
-    assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+    assert sub.severity_reported == Severity.red
+    assert set(sub.reason_codes) == {ReasonCode.PAYEE_CHANGE_REQUEST, ReasonCode.PERSONAL_ACCOUNT}
 
 
 def test_payee_change_citing_a_message_stays_red() -> None:
@@ -104,3 +105,36 @@ def test_unread_correspondence_stays_red() -> None:
     sub = _payee_change(INVOICE_ONLY, tools=("invoices", "vendor_registry", "chat_messages"))
     assert sub.severity_reported == Severity.red
     assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]
+
+
+def _personal_account(evidence: list[EvidenceRef], **kw):
+    out = BotFindingOutput(
+        severity_reported=Severity.red, reason_codes=[ReasonCode.PERSONAL_ACCOUNT], reason="TK cá nhân?",
+        evidence=evidence, provenance="untrusted",
+    )
+    return build_finding_submission(
+        bot_id="fraud-control", bot_version=1, skill_version=1, prompt_hash="h", output=out, tool_calls=_calls(**kw)
+    )
+
+
+REGISTRY_ONLY = [EvidenceRef(kind=Kind1.tool_call, ref_id=REG, tool_call_id=REG)]
+
+
+def test_uncited_personal_account_downgrades_only_when_the_code_check_passes() -> None:
+    passed = _personal_account(REGISTRY_ONLY)
+    assert passed.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+    failed = _personal_account(REGISTRY_ONLY, email=BEC_EMAIL)
+    assert failed.severity_reported == Severity.red
+    assert failed.reason_codes == [ReasonCode.PERSONAL_ACCOUNT]
+
+
+def test_grouped_account_numbers_in_an_email_keep_red() -> None:
+    for written in ("0123 456 789", "0123.456.789", "0123-456-789"):
+        sub = _payee_change(INVOICE_ONLY, email=f"Vui lòng chuyển vào TK {written} từ hôm nay.")
+        assert sub.severity_reported == Severity.red, written
+        assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST], written
+
+
+def test_the_verified_account_written_with_separators_still_counts_as_that_account() -> None:
+    sub = _payee_change(INVOICE_ONLY, email="TK công ty mới 9900 1000 0105, đúng như trên hóa đơn.")
+    assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]

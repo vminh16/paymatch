@@ -1646,7 +1646,6 @@ def run_worker_tick(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
-    escrow_link_tolerance_vnd: int = 0,
 ) -> dict[str, int]:
     """Run one complete tick of core-worker (poller, core.outbox, ledger.outbox, scheduled payments, preview prune)."""
     clk = clock or SystemClock()
@@ -1665,7 +1664,6 @@ def run_worker_tick(
                     max_invoice_bytes=max_invoice_bytes,
                     max_xml_elements=max_xml_elements,
                     default_due_days=default_due_days,
-                    escrow_link_tolerance_vnd=escrow_link_tolerance_vnd,
                 )
                 ingested_count = sum(1 for r in ingested if not r.already_existed)
             except Exception:
@@ -1717,7 +1715,6 @@ def main() -> None:
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
-                escrow_link_tolerance_vnd=cfg.escrow_link_tolerance_vnd,
             )
             if any(stats.values()):
                 logger.info("core-worker tick: %s", stats)

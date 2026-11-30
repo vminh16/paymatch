@@ -2109,7 +2109,6 @@ def create_merchant_app(
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
-                escrow_link_tolerance_vnd=cfg.escrow_link_tolerance_vnd,
             )
             status_code = 200 if res.already_existed else 202
             resp_body = {

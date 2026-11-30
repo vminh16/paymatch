@@ -2977,13 +2977,17 @@ def test_f7_delivery_invoice_links_to_the_escrow_held_purchase_order(vendor_acti
         other_store = conn.execute("SELECT store_id FROM core.stores WHERE tenant_id = %s AND store_id <> %s LIMIT 1", (TENANT_A, store)).fetchone()["store_id"]
         assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, other_store) == []
         assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, None) == []
+        # An invoice that names no store is only filed under the default kitchen; that guess never feeds auto-link.
+        from core.ingest.application.ingest_invoice import _default_store_id, _match_store_id
+        assert _match_store_id(conn, tenant_id=TENANT_A, store_id_hint=None, parsed=None) is None
+        assert _default_store_id(conn, TENANT_A) is not None
         delivery = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd, store_id=store)
         off_by_one = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd + 1, store_id=store)
         elsewhere = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd, store_id=other_store)
     # Ingest's rule over the real candidates: compared with the held escrow amount Gate would release.
     assert candidates == [{"purchase_order_id": po["purchase_order_id"], "escrow_vnd": escrow_vnd}]
-    assert escrow_purchase_order(candidates, escrow_vnd, 0) == po["purchase_order_id"]
-    assert escrow_purchase_order(candidates, escrow_vnd + 1, 0) is None
+    assert escrow_purchase_order(candidates, escrow_vnd) == po["purchase_order_id"]
+    assert escrow_purchase_order(candidates, escrow_vnd + 1) is None
 
     body = {"purchase_order_id": po["purchase_order_id"]}
     link = lambda inv, key=None: _vendor_post(vendor_actions, f"/m/invoices/{inv}:link-purchase-order", body, key=key)  # noqa: E731

@@ -516,7 +516,10 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
     return ev.ref_id in serialized
 
 
-_ACCOUNT_LIKE_RE = re.compile(r"\d{9,19}")
+_ACCOUNT_LIKE_RE = re.compile(r"\d{9,}")
+# Spaces, dots, dashes and similar between digits ("0123 456 789", "0123.456.789") are joined before matching, so a
+# grouped account number cannot slip past; joining unrelated numbers only makes the check stricter.
+_DIGIT_SEPARATORS_RE = re.compile(r"(?<=\d)[\s.\-‐-―_/·,]+(?=\d)")
 _CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
 
 
@@ -557,7 +560,7 @@ def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bo
     # Vendor-written content only: the invoice's untrusted fields and the job's emails and chats.
     for source in (invoice.get("untrusted"), calls["inbox"].data, calls["chat_messages"].data):
         for text in _texts(source):
-            if any(n not in allowed for n in _ACCOUNT_LIKE_RE.findall(text)):
+            if any(n not in allowed for n in _ACCOUNT_LIKE_RE.findall(_DIGIT_SEPARATORS_RE.sub("", text))):
                 return False
     return True
 
@@ -646,7 +649,8 @@ def build_finding_submission(
                 reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
             if rc in verified_codes:
                 continue
-        elif rc in PAYEE_SUSPICION_CODES and not content_cited:
+        elif rc in PAYEE_SUSPICION_CODES and not content_cited and account_verified:
+            # Pre-existing no-citation rule, now also gated by the code check: without it the code stays red.
             rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
             note = " [Chưa trích được nội dung làm căn cứ; hạ vàng, bắt buộc gọi lại xác minh.]"
             if note not in reason:

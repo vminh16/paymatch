@@ -94,8 +94,8 @@ chủ chuỗi nhập TK CÔNG TY của NCC (đúng tên + MST, không phải TK 
 chủ chuỗi tạo/chọn purchase_order → Gate POST /escrows {purchase_order_id, vendor_account_id, amount}
   → sim-world /rails/escrow: held
 hóa đơn giao hàng của NCC về → core gắn purchase_order_id (đúng một cọc held của NCC tại CÙNG quán với hóa đơn,
-  tổng hóa đơn lệch số tiền cọc ≤ ESCROW_LINK_TOLERANCE_VND, mặc định 0 vì Gate chỉ giải ngân khi bằng nhau;
-  quán chưa rõ hoặc không chắc → chủ chuỗi chọn đơn: POST /m/invoices/{id}:link-purchase-order, thấy quán và chênh lệch;
+  tổng hóa đơn BẰNG ĐÚNG số tiền cọc vì Gate chỉ giải ngân khi bằng nhau;
+  hóa đơn không tự nêu quán (chỉ được gán bếp mặc định) hoặc hoặc không chắc → chủ chuỗi chọn đơn: POST /m/invoices/{id}:link-purchase-order, thấy quán và chênh lệch;
   gỡ/gắn lại trước khi duyệt: :unlink-purchase-order, có audit)
   → điều tra → chủ chuỗi duyệt hóa đơn đó (kênh escrow)
 quản lý quán xác nhận nhận đủ hàng (goods_receipt, phải cùng quán với PO)
