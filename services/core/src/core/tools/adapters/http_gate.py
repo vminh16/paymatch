@@ -73,9 +73,9 @@ class HttpGateAdapter:
             json_body={"invoice_id": invoice_id, "tenant_id": tenant_id},
             timeout_s=self._eval_timeout_s,
         )
-        if resp.status_code >= 500:
-            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /evaluate HTTP {resp.status_code}")
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            code = "NOT_FOUND" if resp.status_code == 404 else "UPSTREAM_UNAVAILABLE"
+            raise UpstreamToolError(code, f"gate /evaluate HTTP {resp.status_code}")
         return _parse_evaluation(resp.json())
 
     def evaluate_escrow(
@@ -91,9 +91,9 @@ class HttpGateAdapter:
                 "tenant_id": tenant_id,
             },
         )
-        if resp.status_code >= 500:
-            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /evaluate HTTP {resp.status_code}")
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            code = "NOT_FOUND" if resp.status_code == 404 else "UPSTREAM_UNAVAILABLE"
+            raise UpstreamToolError(code, f"gate /evaluate HTTP {resp.status_code}")
         return _parse_evaluation(resp.json())
 
     def create_escrow(self, *, approval_id: str, expires_on: str, tenant_id: str) -> dict[str, Any]:
@@ -212,14 +212,27 @@ class HttpGateAdapter:
     def list_intents(
         self, *, tenant_id: str, invoice_id: str | None = None, status: str | None = None
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"tenant_id": tenant_id}
-        if invoice_id:
-            params["invoice_id"] = invoice_id
-        if status:
-            params["status"] = status
-        resp = self._request("GET", "/intents", params=params, timeout_s=self._eval_timeout_s)
-        if resp.status_code >= 500:
-            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate GET /intents HTTP {resp.status_code}")
-        resp.raise_for_status()
-        body = resp.json()
-        return list(body.get("items", [])) if isinstance(body, dict) else []
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        for _ in range(200):
+            params: dict[str, Any] = {"tenant_id": tenant_id, "limit": 200}
+            if invoice_id:
+                params["invoice_id"] = invoice_id
+            if status:
+                params["status"] = status
+            if cursor is not None:
+                params["cursor"] = cursor
+            resp = self._request("GET", "/intents", params=params, timeout_s=self._eval_timeout_s)
+            if resp.status_code != 200:
+                raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate GET /intents HTTP {resp.status_code}")
+            body = resp.json()
+            if not isinstance(body, dict):
+                break
+            items.extend(body.get("items") or [])
+            next_cursor = body.get("next_cursor")
+            if not next_cursor or str(next_cursor) in seen_cursors:
+                break
+            seen_cursors.add(str(next_cursor))
+            cursor = str(next_cursor)
+        return items

@@ -1271,7 +1271,7 @@ components:
           const: ready
     V1ToolId:
       title: V1ToolId
-      description: Danh mục 30 tool chỉ-đọc v1 theo `docs/05-api/internal-api.md §2`.
+      description: Danh mục 31 tool chỉ-đọc theo `docs/05-api/internal-api.md §2`.
       type: string
       enum:
       - invoices
@@ -1304,6 +1304,7 @@ components:
       - queue_status
       - utility_summary
       - payment_history
+      - daily_digest
     ClaimJobRequest:
       title: ClaimJobRequest
       type: object
@@ -4091,6 +4092,359 @@ components:
           description: Tiền thực trả qua PayMatch.
           $ref: ../schemas/money-vnd.schema.json
         prior_payables_total_vnd: *id002
+    DailyDigestInput:
+      title: DailyDigestInput
+      type: object
+      additionalProperties: false
+      properties:
+        date:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        due_days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+    DigestMoneyCount:
+      title: DigestMoneyCount
+      type: object
+      additionalProperties: false
+      required:
+      - count
+      - total_vnd
+      properties:
+        count:
+          type: integer
+          minimum: 0
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+    DigestSourceBucket:
+      title: DigestSourceBucket
+      type: object
+      additionalProperties: false
+      required:
+      - source
+      - source_label
+      - count
+      - total_vnd
+      properties:
+        source:
+          type: string
+          enum:
+          - email
+          - bill_pay
+          - upload
+          - scenario
+        source_label:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+    DigestSeverityBucket:
+      title: DigestSeverityBucket
+      type: object
+      additionalProperties: false
+      required:
+      - severity
+      - label
+      - count
+      - total_vnd
+      - share_pct
+      properties:
+        severity:
+          type: string
+          enum:
+          - green
+          - yellow
+          - red
+          - pending
+        label:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        share_pct:
+          type: number
+          minimum: 0
+          maximum: 100
+    DigestPayment:
+      title: DigestPayment
+      type: object
+      additionalProperties: false
+      required:
+      - invoice_id
+      - vendor_name
+      - number
+      - amount_vnd
+      - settled_at
+      - source_label
+      properties:
+        invoice_id:
+          type: string
+        vendor_name:
+          type: string
+        number:
+          type: string
+        amount_vnd:
+          $ref: ../schemas/money-vnd.schema.json
+        settled_at:
+          $ref: ../schemas/timestamp.schema.json
+        source_label:
+          type: string
+    DigestBlockedInvoice:
+      title: DigestBlockedInvoice
+      type: object
+      additionalProperties: false
+      required:
+      - invoice_id
+      - vendor_name
+      - symbol
+      - number
+      - amount_vnd
+      - received_on
+      - due_on
+      - store_name
+      - reason_labels
+      properties:
+        invoice_id:
+          type: string
+        vendor_name:
+          type: string
+        symbol:
+          type: string
+        number:
+          type: string
+        amount_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        received_on:
+          $ref: ../schemas/local-date.schema.json
+        due_on:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        store_name:
+          type:
+          - string
+          - 'null'
+        reason_labels:
+          type: array
+          items:
+            type: string
+    DigestApprovalInvoice:
+      title: DigestApprovalInvoice
+      type: object
+      additionalProperties: false
+      required:
+      - invoice_id
+      - vendor_name
+      - symbol
+      - number
+      - amount_vnd
+      - severity
+      - received_on
+      - due_on
+      - store_name
+      - reason_labels
+      - bulk_eligible
+      properties:
+        invoice_id:
+          type: string
+        vendor_name:
+          type: string
+        symbol:
+          type: string
+        number:
+          type: string
+        amount_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        severity:
+          anyOf:
+          - $ref: ../schemas/severity.schema.json
+          - type: 'null'
+        received_on:
+          $ref: ../schemas/local-date.schema.json
+        due_on:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        store_name:
+          type:
+          - string
+          - 'null'
+        reason_labels:
+          type: array
+          items:
+            type: string
+        bulk_eligible:
+          type: boolean
+    DigestDueDay:
+      title: DigestDueDay
+      type: object
+      additionalProperties: false
+      required:
+      - date
+      - count
+      - total_vnd
+      - height_pct
+      properties:
+        date:
+          $ref: ../schemas/local-date.schema.json
+        count:
+          type: integer
+          minimum: 0
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        height_pct:
+          type: number
+          minimum: 0
+          maximum: 100
+    DigestDueVsBalance:
+      title: DigestDueVsBalance
+      type: object
+      additionalProperties: false
+      required:
+      - window_days
+      - from
+      - to
+      - due
+      - undated
+      - wallet_balance_vnd
+      - wallet_as_of
+      - remaining_vnd
+      - sufficient
+      - days
+      properties:
+        window_days:
+          type: integer
+          minimum: 1
+          maximum: 30
+        from:
+          $ref: ../schemas/local-date.schema.json
+        to:
+          $ref: ../schemas/local-date.schema.json
+        due:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        undated:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        wallet_balance_vnd:
+          anyOf:
+          - $ref: ../schemas/money-vnd.schema.json
+          - type: 'null'
+        wallet_as_of:
+          anyOf:
+          - $ref: ../schemas/timestamp.schema.json
+          - type: 'null'
+        remaining_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        sufficient:
+          type:
+          - boolean
+          - 'null'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestDueDay'
+    DailyDigestOutput:
+      title: DailyDigestOutput
+      type: object
+      additionalProperties: false
+      required:
+      - date
+      - as_of
+      - new_today
+      - new_by_source
+      - by_severity
+      - auto_paid_today
+      - auto_paid_payments
+      - blocked
+      - blocked_invoices
+      - awaiting_approval
+      - awaiting_approval_invoices
+      - bulk_eligible
+      - bulk_eligible_invoice_ids
+      - approval_guidance
+      - can_approve
+      - can_bulk_approve
+      - due_vs_balance
+      - summary_lines
+      - scope_note
+      - suggested_actions
+      properties:
+        date:
+          $ref: ../schemas/local-date.schema.json
+        as_of:
+          $ref: ../schemas/timestamp.schema.json
+        new_today:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        new_by_source:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestSourceBucket'
+        by_severity:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestSeverityBucket'
+        auto_paid_today:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        auto_paid_payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestPayment'
+        blocked:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        blocked_invoices:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestBlockedInvoice'
+        awaiting_approval:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        awaiting_approval_invoices:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestApprovalInvoice'
+        bulk_eligible:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        bulk_eligible_invoice_ids:
+          type: array
+          items:
+            type: string
+        approval_guidance:
+          type: string
+        can_approve:
+          type: boolean
+        can_bulk_approve:
+          type: boolean
+        due_vs_balance:
+          $ref: '#/components/schemas/DigestDueVsBalance'
+        summary_lines:
+          type: array
+          items:
+            type: string
+        scope_note:
+          type: string
+        suggested_actions:
+          type: array
+          items:
+            $ref: ../schemas/proposed-action.schema.json
     FindingForSupervisor:
       title: FindingForSupervisor
       description: Bản Finding đã áp mức sàn và lọc bỏ toàn bộ chữ untrusted (reason)

@@ -186,8 +186,11 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   // Proposed actions are buttons that lead to the normal screens; nothing here approves or pays.
   const runAction = (a: ProposedAction) => {
     if (a.kind === 'open_invoice' && a.target_ids[0]) setPane({ kind: 'invoice', invoiceId: a.target_ids[0] })
-    if (a.kind === 'preview_bulk_approval' && user.role === 'owner') setPane({ kind: 'bulk' })
+    if (a.kind === 'preview_bulk_approval' && user.role === 'owner') {
+      setPane({ kind: 'bulk', invoiceIds: a.target_ids.length > 0 ? a.target_ids : undefined })
+    }
     if (a.kind === 'open_approval_queue' && user.role !== 'store_manager') setPane({ kind: 'queue' })
+    if (a.kind === 'open_blocked_list' && user.role !== 'store_manager') setPane({ kind: 'queue', filter: 'blocked' })
     if (a.kind === 'open_vendor' && user.role !== 'store_manager' && a.target_ids[0]) setPane({ kind: 'vendor', vendorId: a.target_ids[0] })
     if (a.kind === 'open_account_change' && user.role !== 'store_manager' && a.target_ids[0]) setPane({ kind: 'vendor', vendorId: a.target_ids[0], accountChange: true })
     if (a.kind === 'reinvestigate_invoice' && user.role !== 'store_manager' && a.target_ids[0]) setPane({ kind: 'invoice', invoiceId: a.target_ids[0], reinvestigate: true })
@@ -198,6 +201,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       const { invoice_id } = await uploadInvoice(file, name)
       if (!/\.xml$/i.test(name)) setPane({ kind: 'invoice', invoiceId: invoice_id })
       void qc.invalidateQueries({ queryKey: ['invoices'] })
+      void qc.invalidateQueries({ queryKey: ['sources'] })
+      void qc.invalidateQueries({ queryKey: ['digest'] })
       const c = await createConversation(`Hóa đơn tải lên: ${name}`.slice(0, TITLE_MAX), { invoice_id })
       setNotice({ id: c.conversation_id, text: `Tải lên ${name}` })
       setDraft({ botId: CHIEF, invoiceId: invoice_id })
@@ -341,6 +346,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
               onAction={runAction}
               onUpload={upload}
               onOpenInvoice={(id) => setPane({ kind: 'invoice', invoiceId: id })}
+              onOpenToday={() => setPane({ kind: 'today' })}
+              onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}
               paneInvoiceId={pane?.kind === 'invoice' ? pane.invoiceId : null}
             />
           )}

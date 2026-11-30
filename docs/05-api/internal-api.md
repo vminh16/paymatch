@@ -92,6 +92,7 @@ Tool chỉ-đọc, chỉ dữ liệu của `tenant_id` trong token, và với d�
 | `queue_status` | `{}` | số hóa đơn theo trạng thái; chờ duyệt (`pending_approval_count`, `pending_approval_total_vnd`, chỉ `pending_approval`) và bị chặn (`blocked_count`, `blocked_total_vnd`) là hai số riêng; `nearest_due_on` = hạn trả sớm nhất của hóa đơn `pending_approval` |
 | `utility_summary` | `{store_id?, months ≤ 12}` | điện nước theo quán, so khoảng bình thường |
 | `payment_history` | `{from, to, vendor_id?}` | hai nguồn có nhãn, ký hiệu/số hóa đơn; payment_id/payment_intent_id/channel nullable cho công nợ cũ; tổng, số hóa đơn và tổng từng nguồn, scope_note (tools.md §6) |
+| `daily_digest` | `{date?, due_days?}` | tổng hợp ngày nghiệp vụ do code tính (mặc định hôm nay theo đồng hồ backend, `due_days` 1..30 mặc định 7): hóa đơn mới theo nguồn, màu/số tiền, tự chi hôm nay từ Gate, bị chặn kèm nhãn lý do tiếng Việt, chờ duyệt kèm hướng dẫn P1 và danh sách đủ điều kiện duyệt lô do code chọn (P2), đến hạn N ngày so số dư ví (P4, ẩn số dư với quản lý quán), kèm `summary_lines` và `suggested_actions` |
 
 Mọi số trong các tool này do code tính; tool trả `ToolResult` trusted.
 

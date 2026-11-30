@@ -17,6 +17,7 @@ import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
 import { ThinkingTimeline } from './ThinkingTimeline'
+import { TodayDigestCard } from './TodayDigest'
 import { Button } from './ui/button'
 import { displayText, enumLabel } from '../lib/display-text'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
@@ -45,10 +46,12 @@ type Props = {
   onAction: (action: ProposedAction) => void
   onUpload: (file: File | Blob, name: string) => Promise<string | null>
   onOpenInvoice: (invoiceId: string) => void
+  onOpenToday?: () => void
+  onAskDigest?: (title: string, prompt: string) => void
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
   const display = useBotDisplay(bot)
   const messages = conversation?.messages ?? []
   const pending = messages.some((m) => m.status === 'pending')
@@ -74,9 +77,16 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
         </div>
         {onArchive && conversation?.status === 'open' && <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={onArchive} disabled={sending}>Lưu trữ</Button>}
         {invoice && <InvoiceChip invoice={invoice} />}
-        <Button size="icon" aria-label={`Cuộc trò chuyện mới với ${display.name}`} title="Cuộc trò chuyện mới" onClick={() => onNew(bot)} className="ml-auto size-9 shrink-0 text-muted">
-          <SquarePen size={18} aria-hidden />
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {onOpenToday && (
+            <Button size="sm" variant="outline" className="shrink-0 whitespace-nowrap" onClick={onOpenToday}>
+              Hôm nay
+            </Button>
+          )}
+          <Button size="icon" aria-label={`Cuộc trò chuyện mới với ${display.name}`} title="Cuộc trò chuyện mới" onClick={() => onNew(bot)} className="size-9 shrink-0 text-muted">
+            <SquarePen size={18} aria-hidden />
+          </Button>
+        </div>
       </header>
 
       {localNotice && <p role="status" className="px-6 py-2 text-sm">{displayText(localNotice)} · Chỉ hiển thị trên thiết bị này, chưa lưu vào hội thoại.</p>}
@@ -95,6 +105,17 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
               </p>
             </div>
             {invoice && <ContextCard invoice={invoice} bot={bot} />}
+            {!invoice && bot === 'chief-accountant' && onOpenToday && (
+              <TodayDigestCard
+                onAskAssistant={(title, prompt) => {
+                  if (onAskDigest) onAskDigest(title, prompt)
+                  else if (onDraftChange) onDraftChange(prompt)
+                  else void onSend(prompt)
+                }}
+                onOpenDetail={onOpenToday}
+                onAction={onAction}
+              />
+            )}
             <Composer draftText={draftText} onDraftChange={onDraftChange} bot={bot} sending={sending || !!inputBlocked} onSend={onSend} onUpload={onUpload} autoFocus />
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {suggestionsFor(bot, invoice).map((s) => (
@@ -136,6 +157,7 @@ function suggestionsFor(bot: BotId, invoice?: InvoiceSummary): string[] {
   const questions = ['Mặt hàng nào tăng giá?']
   if (readSession()?.user.role !== 'store_manager') questions.unshift('Tuần này cần chi những khoản nào?', 'Tháng này chi bao nhiêu cho từng nhà cung cấp?', 'Số dư có đủ trả các khoản đang chờ không?')
   if (invoice) questions.unshift('Vì sao hóa đơn này bị cảnh báo?')
+  else questions.unshift('Hôm nay có gì?')
   return questions
 }
 

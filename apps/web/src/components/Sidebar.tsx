@@ -15,6 +15,7 @@ import { botOf, type ChatTarget } from '../lib/threads'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { BotAvatar } from './BotAvatar'
 import { CashFlowPreview } from './Reports'
+import { SourcesList } from './SourcesList'
 import { useBusinessClock, useMoney, type Statistics } from '../api/money'
 import { readSession } from '../lib/session'
 import { useApprovalQueue, useMandateData } from '../api/operation-queries'
@@ -133,7 +134,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
               {shown === 'queue' && <QueuePanel onOpen={open} onPane={showPane} />}
               {shown === 'cashflow' && <CashflowPanel onPane={showPane} onOpen={open} />}
               {shown === 'purchasing' && <PurchasingPanel onPane={showPane} />}
-              {shown === 'invoices' && <InvoicesPanel onOpen={open} />}
+              {shown === 'invoices' && <InvoicesPanel onOpen={open} onPane={showPane} />}
               {shown === 'reports' && <ReportsPanel onPane={showPane} />}
               {shown === 'vendors' && <VendorsPanel onOpen={open} />}
               {shown === 'mandate' && <MandatePanel onOpen={open} onPane={showPane} />}
@@ -273,15 +274,49 @@ function QueuePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPan
   )
 }
 
-function InvoicesPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
+function InvoicesPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPane: (p: Pane) => void }) {
+  const [tab, setTab] = useState<'invoices' | 'sources'>('invoices')
+  const summaries = useInvoiceSummaries()
   return (
-    <ul className="pt-1">
-      {useInvoiceSummaries().map((i) => (
-        <Row key={i.invoice_id} invoiceId={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={[i.symbol, i.number, STATUS_LABEL[i.status]].filter((part) => part.trim()).join(' · ')} >
-          {!i.number.trim() && i.original_filename && <span className="block text-xs break-words">{uploadSourceLabel(i.original_filename, i.source)}{i.received_at && ` · ${new Date(i.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`}</span>}
-        </Row>
-      ))}
-    </ul>
+    <>
+      <div role="tablist" aria-label="Chế độ xem hóa đơn" className="mx-1 mb-2 grid grid-cols-2 gap-1 rounded-xl bg-ground p-1">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'invoices'}
+          onClick={() => setTab('invoices')}
+          className={cn(
+            'rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+            tab === 'invoices' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink',
+          )}
+        >
+          Hóa đơn
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'sources'}
+          onClick={() => setTab('sources')}
+          className={cn(
+            'rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+            tab === 'sources' ? 'bg-surface text-ink shadow-xs' : 'text-muted hover:text-ink',
+          )}
+        >
+          Nguồn vào
+        </button>
+      </div>
+      {tab === 'invoices' ? (
+        <ul className="pt-1">
+          {summaries.map((i) => (
+            <Row key={i.invoice_id} invoiceId={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={[i.symbol, i.number, STATUS_LABEL[i.status]].filter((part) => part.trim()).join(' · ')} >
+              {!i.number.trim() && i.original_filename && <span className="block text-xs break-words">{uploadSourceLabel(i.original_filename, i.source)}{i.received_at && ` · ${new Date(i.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`}</span>}
+            </Row>
+          ))}
+        </ul>
+      ) : (
+        <SourcesList onOpenInvoice={(invoiceId) => onPane({ kind: 'invoice', invoiceId })} />
+      )}
+    </>
   )
 }
 

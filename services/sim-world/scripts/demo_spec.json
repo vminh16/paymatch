@@ -853,7 +853,8 @@
     "price_trend",
     "queue_status",
     "utility_summary",
-    "payment_history"
+    "payment_history",
+    "daily_digest"
   ],
   "injection_payloads": [
     {

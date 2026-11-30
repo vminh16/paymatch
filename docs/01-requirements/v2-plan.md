@@ -1,6 +1,6 @@
 # Kế hoạch v2: đội kế toán làm việc cùng người dùng
 
-Trạng thái: **bản nháp**, ghi nhận thảo luận ngày 28/11/2026. Đây là hướng đi, **chưa phải spec**: khi làm từng phần phải cập nhật `contracts/`, docs liên quan và thêm dòng vào bảng quyết định trong [architecture.md](../02-architecture/architecture.md). Phạm vi v1: [problem-definition.md](problem-definition.md).
+Trạng thái: **duyệt một phần (30/11/2026)** — nguyên tắc P1–P5 đã chốt theo nguyên văn và lát cắt demo "Hôm nay có gì?" (hiện đủ nguồn không tin cậy, tóm tắt ngày do code tính, thẻ Hôm nay, công cụ hỏi đáp `daily_digest`) đã duyệt triển khai (ghi nhận tại [architecture.md §9](../02-architecture/architecture.md)). Các phần còn lại (chế độ chờ lệnh phân tích, chuyển giao giữa bot P3, dự báo nâng cao, trí nhớ dài hạn) vẫn là **bản nháp** chưa triển khai. Phạm vi v1: [problem-definition.md](problem-definition.md).
 
 ## 1. Luồng mong muốn
 
@@ -28,16 +28,15 @@ Yêu cầu đi kèm:
 | V1 | Demo phân tích **chờ lệnh**; vẫn giữ chế độ tự động | Thu thập luôn tự chạy. Agent chỉ đề xuất, người bấm nút |
 | V2 | Hóa đơn an toàn **tự chi**, Gate là lớp chặn cuối; demo phải cho thấy điều đó | Theo mandate và trần D9 |
 | V3 | Điều tra gồm **cả hai**: hỏi bot để đào sâu **và** gỡ khóa đỏ (F12, F7) | |
+| P1 | Giữ D4: hóa đơn không tự chi thì **chủ chuỗi** duyệt; kế toán lập lô và chuẩn bị | Chốt 30/11/2026 — tách người chuẩn bị và người chi |
+| P2 | **Code** chọn hóa đơn an toàn và danh sách lô; agent chỉ trình bày, giải thích | Chốt 30/11/2026 — AI bị lừa cũng không đổi được danh sách |
+| P3 | Bot trả "ngoài chuyên môn", **điều phối** gọi bot đúng; chuyển giao không tăng quyền | Chốt 30/11/2026 — bot đọc nội dung không tin cậy không được sai khiến bot khác (chưa triển khai trong lát cắt V2a) |
+| P4 | Số liệu, dự báo, biểu đồ do **code** tính; agent chọn cách trình bày. Dự báo đơn giản (đến hạn N ngày so số dư; điện nước so 12 tháng) | Chốt 30/11/2026 — không để LLM bịa số |
+| P5 | Ngữ cảnh phiên = lịch sử hội thoại + kết quả điều tra; trí nhớ dài hạn để sau | Chốt 30/11/2026 |
 
 ## 3. Đề xuất, cần xác nhận
 
-| # | Đề xuất | Lý do |
-|---|---|---|
-| P1 | Giữ D4: hóa đơn không tự chi thì **chủ chuỗi** duyệt; kế toán lập lô và chuẩn bị | Tách người chuẩn bị và người chi (diễn giải từ câu trả lời V2) |
-| P2 | **Code** chọn hóa đơn an toàn và danh sách lô; agent chỉ trình bày, giải thích | AI bị lừa cũng không đổi được danh sách |
-| P3 | Bot trả "ngoài chuyên môn", **điều phối** gọi bot đúng; chuyển giao không tăng quyền | Bot đọc nội dung không tin cậy không được sai khiến bot khác. Đổi quy định kênh riêng hiện tại |
-| P4 | Số liệu, dự báo, biểu đồ do **code** tính; agent chọn cách trình bày. Dự báo đơn giản (đến hạn 14 ngày so số dư; điện nước so 12 tháng) | Không để LLM bịa số |
-| P5 | Ngữ cảnh phiên = lịch sử hội thoại + kết quả điều tra; trí nhớ dài hạn để sau | |
+*(P1–P5 đã được chủ dự án chốt ngày 30/11/2026 và chuyển lên mục 2.)*
 
 ## 4. Cho thấy an toàn
 
@@ -97,5 +96,5 @@ Nguồn tham khảo (chủ yếu blog bên bán phần mềm, không có số gi
 
 ## 8. Còn mở
 
-- Xác nhận P1–P5.
 - Console MoMo và bộ eval 36 ca (thuộc phạm vi v1) có còn trong demo không.
+- Thời điểm triển khai các phần ngoài lát cắt V2a (chế độ chờ lệnh phân tích, chuyển giao giữa bot P3, trí nhớ dài hạn).

@@ -200,6 +200,7 @@ SUPERVISOR_TRUSTED_TOOLS: tuple[str, ...] = (
     "queue_status",
     "utility_summary",
     "payment_history",
+    "daily_digest",
 )
 
 UNTRUSTED_TEXT_TOOLS: frozenset[str] = frozenset({"inbox", "chat_messages", "invoices"})

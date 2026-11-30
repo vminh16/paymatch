@@ -64,7 +64,7 @@ ToolResult:
 | `utility_bills`, `utility_baseline` | branch-operations | hóa đơn điện nước; khoảng bình thường 12 tháng | trusted |
 | `momo_revenue` | branch-operations | doanh thu/số giao dịch theo quán, theo tháng | trusted |
 | `account_balance`, `spending_limits`, `payment_policy_preview` | treasury | số dư; hạn mức; **chạy thử Gate không tác dụng phụ** | trusted |
-| `invoice_search`, `invoice_explain`, `spending_summary`, `vendor_stats`, `price_trend`, `queue_status`, `utility_summary`, `payment_history` | chief-accountant (hỏi đáp, báo cáo), bot chuyên môn | thống kê, tra cứu bằng truy vấn viết sẵn có tham số; số do code tính | trusted |
+| `invoice_search`, `invoice_explain`, `spending_summary`, `vendor_stats`, `price_trend`, `queue_status`, `utility_summary`, `payment_history`, `daily_digest` | chief-accountant (hỏi đáp, báo cáo), bot chuyên môn | thống kê, tra cứu và tổng hợp tình hình ngày bằng truy vấn viết sẵn có tham số; số do code tính | trusted |
 | `ask_<bot_id>` | chief-accountant | gọi một bot chuyên môn (sinh tự động từ manifest bot active); trả kết quả có cấu trúc, không có chữ tự do | trusted (đã lọc) |
 | `bot_memory` *(lộ trình)* | mọi bot | memory của bot đó trong tenant | theo bản ghi |
 
@@ -171,3 +171,5 @@ T10d8 — `utility_summary`: `current_month` = Tháng hiện tại theo giờ Vi
 T10d8 — `invoice_search.summary` là câu tiếng Việt do code dựng. Tìm khoản chưa trả đến hạn thành công và rỗng: không có hóa đơn chưa thanh toán đến hạn trong kỳ; `next_due_invoice` là hóa đơn chưa trả gần nhất sau `due_to` (số hóa đơn, số tiền, hạn trả cũng nằm trong câu), giữ phạm vi quán và bộ lọc khác; null nếu không có hoặc truy vấn không cần tìm kỳ tiếp. Chỉ lỗi mới nói chưa có dữ liệu.
 
 `utility_summary.compared_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại so được; `not_comparable_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại chưa đủ lịch sử. Hai tập có thể trùng khi quán có nhiều loại điện nước.
+
+V2a — `daily_digest`: tool chỉ-đọc `trusted` cho Kế toán trưởng trả lời câu hỏi "Hôm nay có gì?" / tình hình ngày nghiệp vụ. Toàn bộ số liệu (hóa đơn mới theo nguồn, màu và số tiền, tự chi hôm nay từ Gate, bị chặn kèm nhãn lý do tiếng Việt, chờ duyệt kèm hướng dẫn vai P1 và danh sách `bulk_eligible_invoice_ids` do code chọn theo P2, đến hạn N ngày tới so với số dư ví theo P4) do code tính dùng chung module với `GET /m/digest`. Lỗi Gate hoặc ví trả `ToolResult.error`, không giả số 0. Với `store_manager`, lọc theo `store_ids` trong token và ẩn số dư ví (`wallet_balance_vnd = null`).

@@ -83,6 +83,83 @@ const reply = (status: number, body: unknown) => Promise.resolve(new Response(JS
 export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Response> | null {
   if (url === '/m/bots') return reply(200, Object.entries(BOTS).map(([bot_id, b]) => ({ bot_id, scope: 'system', enabled: true, archived: false, active_version: 1, updated_at: ts, versions: [{ version: 1, status: 'active', manifest: { id: bot_id, name: b.name, description: b.role, task_types: ['question'] }, created_by: 'system', created_at: ts, reviewed_by: null }] })))
   if (url === '/m/approval-queue') return reply(200, { groups: [{ key: 'fixture', label: 'Hàng chờ', count: 3, total_vnd: 91152000, bulk_approvable_count: 0, invoices: Object.values(INVOICES).map(summary) }] })
+  if (url === '/m/digest' || url.startsWith('/m/digest?')) {
+    return reply(200, {
+      date: '2026-11-28',
+      as_of: ts,
+      new_today: { count: 3, total_vnd: 91152000 },
+      new_by_source: [
+        { source: 'email', source_label: 'Email', count: 3, total_vnd: 91152000 },
+        { source: 'bill_pay', source_label: 'Hóa đơn điện nước', count: 0, total_vnd: 0 },
+        { source: 'upload', source_label: 'Tải lên', count: 0, total_vnd: 0 },
+      ],
+      by_severity: [
+        { severity: 'green', label: 'Xanh (không có vấn đề)', count: 0, total_vnd: 0, share_pct: 0 },
+        { severity: 'yellow', label: 'Vàng (cần xem xét)', count: 1, total_vnd: 24192000, share_pct: 33.33 },
+        { severity: 'red', label: 'Đỏ (bị chặn)', count: 2, total_vnd: 66960000, share_pct: 66.67 },
+        { severity: 'pending', label: 'Đang kiểm tra', count: 0, total_vnd: 0, share_pct: 0 },
+      ],
+      auto_paid_today: { count: 0, total_vnd: 0 },
+      auto_paid_payments: [],
+      blocked: { count: 2, total_vnd: 66960000 },
+      blocked_invoices: [
+        { invoice_id: 'inv_milk_1180', vendor_name: 'Công ty Sữa Mẫu', symbol: '1C26TAA', number: '00001180', amount_vnd: 33480000, received_on: '2026-11-28', due_on: '2026-12-02', store_name: STORE.name, reason_labels: ['Yêu cầu đổi tài khoản thụ hưởng'] },
+      ],
+      awaiting_approval: { count: 1, total_vnd: 24192000 },
+      awaiting_approval_invoices: [
+        { invoice_id: 'inv_cups_0412', vendor_name: 'Bao bì Mẫu', symbol: '1C26TAA', number: '00000412', amount_vnd: 24192000, severity: 'yellow', received_on: '2026-11-28', due_on: '2026-12-02', store_name: STORE.name, reason_labels: ['Đơn giá vượt hợp đồng'], bulk_eligible: false },
+      ],
+      bulk_eligible: { count: 0, total_vnd: 0 },
+      bulk_eligible_invoice_ids: [],
+      approval_guidance: 'Bạn là Chủ chuỗi: có thể duyệt từng hóa đơn hoặc duyệt hàng loạt phần đủ điều kiện (cần xác thực mạnh).',
+      can_approve: true,
+      can_bulk_approve: false,
+      due_vs_balance: {
+        window_days: 7,
+        from: '2026-11-28',
+        to: '2026-12-04',
+        due: { count: 1, total_vnd: 24192000 },
+        undated: { count: 0, total_vnd: 0 },
+        wallet_balance_vnd: 80000000,
+        wallet_as_of: ts,
+        remaining_vnd: 55808000,
+        sufficient: true,
+        days: [{ date: '2026-11-28', count: 0, total_vnd: 0, height_pct: 0 }, { date: '2026-12-02', count: 1, total_vnd: 24192000, height_pct: 100 }],
+      },
+      summary_lines: ['Ngày 28/11/2026: nhận mới 3 hóa đơn (91.152.000đ).'],
+      scope_note: 'Tính theo ngày nghiệp vụ 28/11/2026.',
+      suggested_actions: [
+        { kind: 'open_approval_queue', target_ids: [], label: 'Mở hàng chờ duyệt' },
+        { kind: 'open_blocked_list', target_ids: [], label: 'Mở danh sách bị chặn' },
+      ],
+    })
+  }
+  if (url === '/m/sources' || url.startsWith('/m/sources?')) {
+    return reply(200, {
+      items: [
+        {
+          source_id: 'msg_1',
+          source_type: 'email',
+          source_label: 'Email',
+          received_at: ts,
+          sender: { text: 'sales@suamau.vn', provenance: 'untrusted', source: 'email_body' },
+          title: { text: 'Hóa đơn sữa tháng 11', provenance: 'untrusted', source: 'email_body' },
+          content: { text: MSG.body.text, provenance: 'untrusted', source: 'email_body' },
+          untrusted_notice: 'Nội dung thô từ nguồn bên ngoài (chưa tin cậy). Hệ thống không tự làm theo nội dung này.',
+          invoice_id: 'inv_syrup_0007',
+          invoice_number: '00000007',
+          invoice_symbol: '1C26TAA',
+          invoice_status: 'blocked',
+          invoice_severity: 'red',
+          store_id: STORE.store_id,
+          store_name: STORE.name,
+          vendor_name: 'Công ty Sữa Mẫu',
+        },
+      ],
+      next_cursor: null,
+      counts: { all: 1, email: 1, utility_bill: 0, chat: 0, upload: 0 },
+    })
+  }
   if (url === '/m/stores') return reply(200, [STORE])
   if (url.startsWith('/m/invoices?')) return reply(200, { items: Object.values(INVOICES).map(summary), next_cursor: null })
   if (url.startsWith('/m/notifications?') && (init?.method ?? 'GET') === 'GET') {

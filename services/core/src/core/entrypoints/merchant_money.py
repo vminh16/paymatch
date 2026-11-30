@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
 from paymatch_contracts import merchant as models
 
+from core.merchant.application.digest_queries import compute_daily_digest, list_merchant_sources
 from core.merchant.application.money_queries import money_snapshot, cash_flow
 from core.persistence.db import Database
 from core.shared.clock import Clock
@@ -221,3 +222,68 @@ def install_money_routes(
     def prices(principal=Depends(allowed)):
         with database.connect(role='merchant', tenant_id=principal.tenant_id) as conn:
             return price_trend(conn, tenant_id=principal.tenant_id, store_ids=None, inp={}, today=clock.now().astimezone(VN_TZ).date())
+
+    any_role = require_roles("owner", "accountant", "store_manager")
+
+    @app.get("/m/sources", response_model=models.MerchantSourcesResponse)
+    def list_sources(
+        source_type: str | None = Query(default=None, alias="type"),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None),
+        principal=Depends(any_role),
+    ):
+        if source_type is not None and source_type not in {"email", "utility_bill", "chat", "upload"}:
+            raise _invalid("Loại nguồn không hợp lệ.")
+        if cursor is not None and (len(cursor) > 9 or not (cursor.isascii() and cursor.isdigit())):
+            raise _invalid("Con trỏ phân trang không hợp lệ.")
+        offset = int(cursor) if cursor else 0
+        try:
+            with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+                return list_merchant_sources(
+                    conn,
+                    sim=sim,
+                    tenant_id=principal.tenant_id,
+                    role=principal.role,
+                    store_ids=list(principal.store_ids) if principal.role == "store_manager" else None,
+                    source_type=source_type,
+                    limit=limit,
+                    offset=offset,
+                )
+        except UpstreamToolError as exc:
+            raise ProblemError(
+                503,
+                "UPSTREAM_UNAVAILABLE",
+                "Sources unavailable",
+                "Không tải được nguồn thư hoặc tin nhắn. Vui lòng thử lại.",
+            ) from exc
+
+    @app.get("/m/digest", response_model=models.DailyDigestResponse)
+    def daily_digest(
+        day: date | None = Query(default=None, alias="date"),
+        due_days: int = Query(default=7, ge=1, le=30),
+        principal=Depends(any_role),
+    ):
+        now = clock.now()
+        target_date = day or now.astimezone(VN_TZ).date()
+        try:
+            with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+                return compute_daily_digest(
+                    conn,
+                    gate=gate,
+                    sim=sim,
+                    tenant_id=principal.tenant_id,
+                    target_date=target_date,
+                    as_of=now,
+                    due_days=due_days,
+                    role=principal.role,
+                    store_ids=list(principal.store_ids) if principal.role == "store_manager" else None,
+                    gate_eval_budget_seconds=settings.gate_eval_budget_seconds,
+                    gate_eval_max_concurrency=settings.gate_eval_max_concurrency,
+                )
+        except UpstreamToolError as exc:
+            raise ProblemError(
+                503,
+                "UPSTREAM_UNAVAILABLE",
+                "Digest unavailable",
+                "Không tải được tóm tắt hôm nay từ dữ liệu thanh toán hoặc ví. Vui lòng thử lại.",
+            ) from exc

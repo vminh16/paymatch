@@ -241,4 +241,11 @@ V1_TOOL_SPECS: dict[str, ToolSpec] = {
         input_model=internal_models.PaymentHistoryInput,
         output_model=internal_models.PaymentHistoryOutput,
     ),
+    "daily_digest": ToolSpec(
+        tool_id="daily_digest",
+        description="Tổng hợp tình hình ngày nghiệp vụ 'Hôm nay có gì?' do code tính: hóa đơn mới theo nguồn, màu và số tiền, tự chi hôm nay từ PayMatch, bị chặn kèm lý do tiếng Việt, chờ duyệt kèm danh sách duyệt lô và hạn trả N ngày tới so với số dư ví.",
+        default_provenance="trusted",
+        input_model=internal_models.DailyDigestInput,
+        output_model=internal_models.DailyDigestOutput,
+    ),
 }

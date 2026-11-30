@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class Kind(StrEnum):
     open_invoice = 'open_invoice'
     open_approval_queue = 'open_approval_queue'
+    open_blocked_list = 'open_blocked_list'
     preview_bulk_approval = 'preview_bulk_approval'
     open_vendor = 'open_vendor'
     open_account_change = 'open_account_change'

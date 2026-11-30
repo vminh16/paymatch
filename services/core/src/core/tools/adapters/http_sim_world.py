@@ -17,11 +17,13 @@ class HttpSimWorldAdapter:
         *,
         client: httpx.Client | None = None,
         timeout_s: float = 3.0,
+        max_pages: int = 100,
     ) -> None:
         self._sim_url = sim_url.rstrip("/")
         self._service_key = service_key
         self._client = client
         self._timeout_s = timeout_s
+        self._max_pages = max(1, int(max_pages))
 
     def _headers(self) -> dict[str, str]:
         return {"X-Service-Key": self._service_key} if self._service_key else {}
@@ -65,16 +67,70 @@ class HttpSimWorldAdapter:
             )
         return resp.json()
 
+    def get_inbox_messages_with_status(
+        self, *, mailbox: str, from_address: str | None = None, since: str | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        truncated = False
+        for page_idx in range(self._max_pages):
+            params: dict[str, Any] = {"mailbox": mailbox, "limit": 200}
+            if from_address:
+                params["from"] = from_address
+            if cursor is not None:
+                params["after"] = cursor
+            data = self._request("GET", "/inbox/messages", params=params)
+            if not isinstance(data, dict):
+                break
+            page = data.get("items") or []
+            items.extend(page)
+            next_cursor = data.get("next_cursor")
+            if not next_cursor or str(next_cursor) in seen_cursors:
+                break
+            if page_idx + 1 >= self._max_pages:
+                truncated = True
+                break
+            seen_cursors.add(str(next_cursor))
+            cursor = str(next_cursor)
+        if since:
+            items = [m for m in items if (m.get("received_at") or "") >= since]
+        return items, truncated
+
     def get_inbox_messages(
         self, *, mailbox: str, from_address: str | None = None, since: str | None = None
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"mailbox": mailbox}
-        if from_address:
-            params["from"] = from_address
-        data = self._request("GET", "/inbox/messages", params=params)
-        items = data.get("items", []) if isinstance(data, dict) else []
-        if since:
-            items = [m for m in items if (m.get("received_at") or "") >= since]
+        items, _ = self.get_inbox_messages_with_status(
+            mailbox=mailbox, from_address=from_address, since=since
+        )
+        return items
+
+    def get_bills_with_status(self, *, wallet_id: str) -> tuple[list[dict[str, Any]], bool]:
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        truncated = False
+        for page_idx in range(self._max_pages):
+            params: dict[str, Any] = {"wallet_id": wallet_id, "limit": 200}
+            if cursor is not None:
+                params["after"] = cursor
+            data = self._request("GET", "/bills", params=params)
+            if not isinstance(data, dict):
+                break
+            page = data.get("items") or []
+            items.extend(page)
+            next_cursor = data.get("next_cursor")
+            if not next_cursor or str(next_cursor) in seen_cursors:
+                break
+            if page_idx + 1 >= self._max_pages:
+                truncated = True
+                break
+            seen_cursors.add(str(next_cursor))
+            cursor = str(next_cursor)
+        return items, truncated
+
+    def get_bills(self, *, wallet_id: str) -> list[dict[str, Any]]:
+        items, _ = self.get_bills_with_status(wallet_id=wallet_id)
         return items
 
     def get_chat_threads(

@@ -53,6 +53,9 @@ class CoreSettings:
     money_max_range_days: int = 366
     default_due_days: int = 7
     approval_preview_ttl_seconds: int = 300
+    gate_eval_budget_seconds: float = 3.5
+    gate_eval_max_concurrency: int = 8
+    sim_source_max_pages: int = 100
 
     @classmethod
     def from_env(cls) -> CoreSettings:
@@ -104,4 +107,7 @@ class CoreSettings:
             money_max_range_days=int(os.getenv("MONEY_MAX_RANGE_DAYS", "366")),
             default_due_days=int(os.getenv("DEFAULT_DUE_DAYS", "7")),
             approval_preview_ttl_seconds=int(os.getenv("APPROVAL_PREVIEW_TTL_SECONDS", "300")),
+            gate_eval_budget_seconds=float(os.getenv("GATE_EVAL_BUDGET_SECONDS", "3.5")),
+            gate_eval_max_concurrency=max(1, int(os.getenv("GATE_EVAL_MAX_CONCURRENCY", "8"))),
+            sim_source_max_pages=max(1, int(os.getenv("SIM_SOURCE_MAX_PAGES", "100"))),
         )

@@ -446,3 +446,143 @@ def test_zero_waiting_cannot_be_described_as_the_blocked_amount_by_the_model():
     assert "cao hơn khoản đang chờ" not in answer["text"]
     assert len(answer["citations"]) >= 2
     assert "[?]" not in _deltas(server)[0]
+
+
+def test_today_digest_question_flow_calls_daily_digest_and_core_strips_uncited_numbers():
+    from core.merchant.domain.conversation_answer import verify_answer
+
+    inv_pending = make_ulid("inv", 601)
+    inv_blocked = make_ulid("inv", 602)
+    digest_out = {
+        "date": "2026-11-26",
+        "as_of": "2026-11-26T09:00:00+07:00",
+        "new_today": {"count": 3, "total_vnd": 47000000},
+        "new_by_source": [
+            {"source": "email", "source_label": "Email", "count": 2, "total_vnd": 41000000},
+            {"source": "bill_pay", "source_label": "Hóa đơn điện nước", "count": 1, "total_vnd": 6000000},
+        ],
+        "by_severity": [
+            {"severity": "green", "label": "Xanh (không có vấn đề)", "count": 1, "total_vnd": 10000000, "share_pct": 33.33},
+            {"severity": "yellow", "label": "Vàng (cần xem xét)", "count": 1, "total_vnd": 6000000, "share_pct": 33.33},
+            {"severity": "red", "label": "Đỏ (bị chặn)", "count": 1, "total_vnd": 31000000, "share_pct": 33.33},
+            {"severity": "pending", "label": "Đang kiểm tra", "count": 0, "total_vnd": 0, "share_pct": 0.0},
+        ],
+        "auto_paid_today": {"count": 1, "total_vnd": 10000000},
+        "auto_paid_payments": [],
+        "blocked": {"count": 1, "total_vnd": 31000000},
+        "blocked_invoices": [
+            {
+                "invoice_id": inv_blocked,
+                "vendor_name": "Sữa Đồng Xanh",
+                "symbol": "1C26TSD",
+                "number": "00001180",
+                "amount_vnd": 31000000,
+                "received_on": "2026-11-26",
+                "due_on": "2026-11-28",
+                "store_name": "Quán 01",
+                "reason_labels": ["Yêu cầu đổi tài khoản thụ hưởng"],
+            }
+        ],
+        "awaiting_approval": {"count": 1, "total_vnd": 6000000},
+        "awaiting_approval_invoices": [
+            {
+                "invoice_id": inv_pending,
+                "vendor_name": "Cấp nước TP",
+                "symbol": "1C26TCN",
+                "number": "00000088",
+                "amount_vnd": 6000000,
+                "severity": "green",
+                "received_on": "2026-11-26",
+                "due_on": "2026-11-27",
+                "store_name": "Quán 03",
+                "reason_labels": [],
+                "bulk_eligible": True,
+            }
+        ],
+        "bulk_eligible": {"count": 1, "total_vnd": 6000000},
+        "bulk_eligible_invoice_ids": [inv_pending],
+        "approval_guidance": "Bạn là Chủ chuỗi: có thể duyệt từng hóa đơn hoặc duyệt hàng loạt phần đủ điều kiện (cần xác thực mạnh).",
+        "can_approve": True,
+        "can_bulk_approve": True,
+        "due_vs_balance": {
+            "window_days": 7,
+            "from": "2026-11-26",
+            "to": "2026-12-02",
+            "due": {"count": 1, "total_vnd": 6000000},
+            "undated": {"count": 0, "total_vnd": 0},
+            "wallet_balance_vnd": 40000000,
+            "wallet_as_of": "2026-11-26T09:00:00+07:00",
+            "remaining_vnd": 34000000,
+            "sufficient": True,
+            "days": [],
+        },
+        "summary_lines": ["Ngày 26/11/2026: nhận mới 3 hóa đơn (47.000.000đ)."],
+        "scope_note": "Tính theo ngày 26/11/2026.",
+        "suggested_actions": [
+            {"kind": "open_approval_queue", "target_ids": [], "label": "Mở hàng chờ duyệt"},
+            {"kind": "open_blocked_list", "target_ids": [], "label": "Mở danh sách bị chặn"},
+            {"kind": "preview_bulk_approval", "target_ids": [inv_pending], "label": "Xem trước duyệt hàng loạt"},
+            {"kind": "open_invoice", "target_ids": [inv_blocked], "label": "Mở hóa đơn"},
+        ],
+    }
+
+    server = FakeInternalApiServer()
+    fix = _job(
+        610,
+        context=_context([{"role": "user", "text_trusted": "Hôm nay có gì?"}]),
+        supervisor_tools=[_tool("daily_digest"), _tool("queue_status")],
+        tool_outputs={"daily_digest": digest_out},
+    )
+    server.enqueue_job(fix)
+    tcl = _sup_tcl(fix.job_id, "daily_digest")
+    llm = FakeLLM(
+        by_agent={
+            "chief-accountant": [
+                _call("daily_digest"),
+                _answer(
+                    "Ngày 26/11/2026 nhận 3 hóa đơn (47.000.000đ): tự chi 10.000.000đ, chờ duyệt 6.000.000đ, "
+                    "bị chặn 31.000.000đ; số dư ví 40.000.000đ. Dự báo thêm 888.888đ chưa rõ nguồn.",
+                    tables=[
+                        {
+                            "title": "Tổng hợp 26/11/2026",
+                            "columns": ["Nhóm", "Số lượng", "Số tiền"],
+                            "rows": [["Tự chi", 1, 10000000], ["Chờ duyệt", 1, 6000000], ["Bị chặn", 1, 31000000]],
+                            "tool_call_id": tcl,
+                        }
+                    ],
+                    proposed_actions=[
+                        {"kind": "open_approval_queue", "target_ids": []},
+                        {"kind": "open_blocked_list", "target_ids": []},
+                        {"kind": "preview_bulk_approval", "target_ids": [inv_pending]},
+                        {"kind": "open_invoice", "target_ids": [inv_blocked]},
+                    ],
+                ),
+            ]
+        }
+    )
+
+    outcome = asyncio.run(_run(server, llm))
+    assert outcome is not None and outcome.status == "completed"
+
+    system = next(m for m in llm.calls[0].messages if m.role == "system").content
+    assert "daily_digest" in system and "open_blocked_list" in system
+
+    answer = _answer_body(server, fix.job_id)
+    assert [a["kind"] for a in answer["proposed_actions"]] == [
+        "open_approval_queue",
+        "open_blocked_list",
+        "preview_bulk_approval",
+        "open_invoice",
+    ]
+    assert "[?]" in _deltas(server)[0]
+    assert "888.888" not in _deltas(server)[0]
+
+    verified = verify_answer(answer, {tcl: digest_out})
+    assert verified.unverified_values == ["888.888"]
+    assert "888.888" not in verified.text
+    assert "47.000.000đ" in verified.text
+    assert "10.000.000đ" in verified.text
+    assert "31.000.000đ" in verified.text
+    assert "40.000.000đ" in verified.text
+    assert len(verified.tables) == 1
+    assert verified.tables[0]["rows"][0] == ["Tự chi", 1, 10000000]

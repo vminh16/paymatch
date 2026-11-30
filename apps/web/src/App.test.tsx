@@ -32,6 +32,19 @@ function fakeBackend(url: string, init?: RequestInit) {
   if (url === '/m/conversations' && init?.method === 'POST') return reply(201, { conversation_id: 'con_uploaded' })
   if (url === '/m/conversations/con_uploaded') return reply(200, { conversation_id: 'con_uploaded', context: { invoice_id: 'inv_uploaded' }, status: 'open', messages: [] })
   if (url === '/m/business-clock') return reply(200, {today:'2026-11-26',now:'2026-11-26T08:00:00Z',money_max_range_days:366})
+  if (url === '/m/digest' || url.startsWith('/m/digest?')) return reply(200, {
+    date: '2026-11-26', as_of: '2026-11-26T08:00:00+07:00',
+    new_today: { count: 0, total_vnd: 0 },
+    new_by_source: [], by_severity: [],
+    auto_paid_today: { count: 0, total_vnd: 0 }, auto_paid_payments: [],
+    blocked: { count: 0, total_vnd: 0 }, blocked_invoices: [],
+    awaiting_approval: { count: 0, total_vnd: 0 }, awaiting_approval_invoices: [],
+    bulk_eligible: { count: 0, total_vnd: 0 }, bulk_eligible_invoice_ids: [],
+    approval_guidance: 'Không có hóa đơn chờ duyệt.',
+    can_approve: true, can_bulk_approve: false,
+    due_vs_balance: { window_days: 7, from: '2026-11-26', to: '2026-12-02', due: { count: 0, total_vnd: 0 }, undated: { count: 0, total_vnd: 0 }, wallet_balance_vnd: 50000000, wallet_as_of: '2026-11-26T08:00:00+07:00', remaining_vnd: 50000000, sufficient: true, days: [] },
+    summary_lines: [], scope_note: 'Ngày 26/11/2026.', suggested_actions: [],
+  })
   if (url === '/m/bots') return reply(200, [])
   if (url === '/m/me') return reply(200, { tenant: { tenant_id: 'ten_x', name: 'CÔNG TY TNHH CHUỖI LÁ XANH', tax_id: '0999000001' } })
   return reply(404, { code: 'NOT_FOUND' })
