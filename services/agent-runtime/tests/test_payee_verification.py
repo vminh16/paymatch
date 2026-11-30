@@ -138,3 +138,17 @@ def test_grouped_account_numbers_in_an_email_keep_red() -> None:
 def test_the_verified_account_written_with_separators_still_counts_as_that_account() -> None:
     sub = _payee_change(INVOICE_ONLY, email="TK công ty mới 9900 1000 0105, đúng như trên hóa đơn.")
     assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+
+
+def test_comma_never_glues_a_code_and_a_foreign_account_into_the_verified_one() -> None:
+    # Codex: "99001" + "," + "0000105" must not become 990010000105; the foreign raw run keeps it red.
+    for email in ("Mã NCC 99001,0000105 và TK mới 998899887701.", "Mã 99001, 998899887701", "TK 990010000105, 998899887701"):
+        sub = _payee_change(INVOICE_ONLY, email=email)
+        assert sub.severity_reported == Severity.red, email
+        assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST], email
+
+
+def test_two_numbers_separated_by_comma_space_stay_red() -> None:
+    sub = _payee_change(INVOICE_ONLY, email="Chuyển vào 990010000105, 123456789012 giúp chúng tôi.")
+    assert sub.severity_reported == Severity.red
+    assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]

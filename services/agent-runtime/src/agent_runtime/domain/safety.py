@@ -517,9 +517,14 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
 
 
 _ACCOUNT_LIKE_RE = re.compile(r"\d{9,}")
-# Spaces, dots, dashes and similar between digits ("0123 456 789", "0123.456.789") are joined before matching, so a
-# grouped account number cannot slip past; joining unrelated numbers only makes the check stricter.
-_DIGIT_SEPARATORS_RE = re.compile(r"(?<=\d)[\s.\-‐-―_/·,]+(?=\d)")
+# Account numbers written in groups ("0123 456 789", "0123.456.789", "0123-456-789") are also read joined. Only a
+# space, dot or dash joins groups; comma, semicolon, slash and newline separate numbers, so a merchant code and a foreign
+# account cannot be glued into the verified one. Raw runs and joined runs are both checked.
+_DIGIT_SEPARATORS_RE = re.compile(r"(?<=\d)[ .\-]+(?=\d)")
+
+
+def _account_candidates(text: str) -> set[str]:
+    return set(_ACCOUNT_LIKE_RE.findall(text)) | set(_ACCOUNT_LIKE_RE.findall(_DIGIT_SEPARATORS_RE.sub("", text)))
 _CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
 
 
@@ -560,7 +565,7 @@ def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bo
     # Vendor-written content only: the invoice's untrusted fields and the job's emails and chats.
     for source in (invoice.get("untrusted"), calls["inbox"].data, calls["chat_messages"].data):
         for text in _texts(source):
-            if any(n not in allowed for n in _ACCOUNT_LIKE_RE.findall(_DIGIT_SEPARATORS_RE.sub("", text))):
+            if any(n not in allowed for n in _account_candidates(text)):
                 return False
     return True
 
