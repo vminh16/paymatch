@@ -1277,6 +1277,28 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /m/invoices/{invoice_id}/trace:
+    get:
+      operationId: getInvoiceTrace
+      summary: Lịch sử hóa đơn từ bản ghi thực
+      description: O A S; S chỉ xem hóa đơn thuộc quán được giao. Code dựng nhãn tiếng Việt. Nguồn lỗi trả 503.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Các bước theo thời gian tăng dần; mở bằng chứng ngay tại dòng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceTrace'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /m/invoices/{invoice_id}/findings:
     get:
       operationId: listInvoiceFindings
@@ -4357,6 +4379,46 @@ components:
                 detail: Không kết nối được Payment Gate để xem trước điều kiện chi; nút Duyệt tạm khóa.
 
   schemas:
+    InvoiceTrace:
+      title: InvoiceTrace
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceTraceStep'
+    InvoiceTraceStep:
+      title: InvoiceTraceStep
+      type: object
+      additionalProperties: false
+      required: [at, actor, description, evidence]
+      properties:
+        at: {type: string, format: date-time}
+        actor: {type: string}
+        description: {type: string}
+        investigation:
+          description: Nhóm dòng theo lần điều tra, không lộ định danh nội bộ.
+          type: [object, 'null']
+          additionalProperties: false
+          required: [number, replaced]
+          properties:
+            number: {type: integer, minimum: 1}
+            replaced: {type: boolean}
+        evidence:
+          type: object
+          additionalProperties: false
+          required: [source, document, facts, amount_vnd]
+          properties:
+            source: {type: string}
+            document: {type: string}
+            facts:
+              type: array
+              items: {type: string}
+            amount_vnd:
+              type: [integer, 'null']
+
     MerchantInvoice:
       title: MerchantInvoice
       description: Chi tiết hóa đơn đầy đủ, tách bạch dữ liệu số trusted và trường chữ untrusted.

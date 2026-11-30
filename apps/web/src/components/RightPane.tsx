@@ -8,7 +8,7 @@ import { ActionFeedback } from './ui/action-feedback'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listInvoices, toSummary } from '../api/invoices'
 import { useApprovalQueue } from '../api/operation-queries'
-import { ChevronDown, MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
+import { MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
 import type { BotId, InvoiceSummary, Severity } from '../api/types'
@@ -18,7 +18,7 @@ import { readSession } from '../lib/session'
 import { dayLabel, vnd } from '../lib/format'
 import { receiptState, receivedQty, type ReceiptState } from '../lib/purchasing'
 import type { ChatTarget } from '../lib/threads'
-import * as core from '../sandbox/core'
+import { InvoiceTrace } from './InvoiceTrace'
 import type { Finding, Invoice } from '../sandbox/model'
 import { purchaseOrderViews, summaryOf, useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
@@ -207,7 +207,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <DocumentView invoice={invoice} highlight={anchor ?? null} />
       </Section>
 
-      <TraceSection invoiceId={invoiceId} />
+      <InvoiceTrace invoiceId={invoiceId} />
     </>
   )
 }
@@ -252,38 +252,6 @@ function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?:
         </div>
       )}
     </li>
-  )
-}
-
-const ACTOR: Record<string, string> = { owner: 'Bạn', store_manager: 'Quản lý quán', core: 'PayMatch', gate: 'Cổng thanh toán PayMatch', rail: 'MoMo', bot: 'Đội bot', momo: 'MoMo' }
-
-// Full trace of who did what to this invoice: ingest, bots, approvals, Gate, rail (audit trail).
-function TraceSection({ invoiceId }: { invoiceId: string }) {
-  const s = useSandbox()
-  const [open, setOpen] = useState(false)
-  // shortcut: the trace still comes from the sandbox, which only knows its own invoices; read GET /m/invoices/{id}/jobs at wiring step 4.
-  if (!s.invoices.some((i) => i.invoice_id === invoiceId)) return null
-  const rows = core.traceOf(invoiceId)
-  return (
-    <section className="px-5 py-4">
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center text-xs font-medium text-muted hover:text-ink">
-        Truy vết ({rows.length} bước)
-        <ChevronDown size={15} aria-hidden className={cn('ml-auto transition-transform', open && 'rotate-180')} />
-      </button>
-      {open && (
-        <ol className="mt-3 space-y-2">
-          {rows.map((r) => (
-            <li key={r.seq} className="flex gap-3 text-[13px]">
-              <span className="w-11 shrink-0 text-xs text-muted tabular-nums">{new Date(r.at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}</span>
-              <span className="min-w-0">
-                <span className="font-medium">{ACTOR[r.actor]}</span> <span className="text-muted">·</span> {displayText(r.detail)}
-                {r.to && <span className="block text-xs text-muted">{r.from ? `${STATUS_LABEL[r.from]} → ` : ''}{STATUS_LABEL[r.to]}</span>}
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
   )
 }
 

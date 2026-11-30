@@ -649,3 +649,21 @@ it('keeps numbered invoice titles used by sidebar chat and queue unchanged', asy
   expect(summary.total_vnd).toBe(invoice.total_vnd)
   expect(summary.status).toBe(invoice.status)
 })
+
+it.each(['owner', 'accountant', 'store_manager'] as const)('shows real invoice trace for %s while retaining the original invoice section', async (role) => {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: ['sto_q1'] } })
+  const originalInvoice = structuredClone(core.invoiceOf('inv_cups_0412'))
+  const backend = role === 'store_manager' ? storeManagerFetch() : fakeFetch
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => url.endsWith('/trace')
+    ? new Response(JSON.stringify({ items: [{ at: '2026-11-30T01:02:00Z', actor: 'Nguyễn Lan', description: 'Nhập số liệu từ chứng từ', evidence: { source: 'Nhật ký thao tác hóa đơn', document: 'Hóa đơn tháng mười.pdf', facts: ['Nhập số liệu từ chứng từ'], amount_vnd: 110000 } }] }))
+    : backend(url, init))
+  vi.stubGlobal('fetch', fetch)
+  await showInvoice('inv_cups_0412')
+  fireEvent.click(screen.getByRole('button', { name: /^Truy vết/ }))
+  expect(await screen.findByText('Nguyễn Lan')).toBeVisible()
+  expect(screen.getByText('Hóa đơn gốc')).toBeVisible()
+  fireEvent.click(screen.getByText('Xem bằng chứng'))
+  expect(screen.getByText('Hóa đơn tháng mười.pdf')).toBeVisible()
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/trace'))).toHaveLength(1)
+  expect(core.invoiceOf('inv_cups_0412')).toEqual(originalInvoice)
+})

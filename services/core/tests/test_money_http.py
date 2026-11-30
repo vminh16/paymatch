@@ -553,3 +553,45 @@ async def test_payment_metadata_survives_merchant_serialization_without_inventin
     assert by_source["gate"]["transfer_memo"] == "NCC · 12"
     assert by_source["prior_payable"]["rail_txn_id"] is None
     assert by_source["prior_payable"]["transfer_memo"] is None
+
+
+@pytest.mark.anyio
+async def test_pdf_finding_text_is_readable_without_mutating_business_data(money_http):
+    h = money_http
+    invoice_id = new_id('inv')
+    h.db.invoices = [{'invoice_id': invoice_id}]
+    raw = 'Hóa đơn PDF: amount_vnd = 0; DENY; prefetch bắt buộc. [Lỗi tool: INTERNAL_ERROR traceback secret]'
+    original = dict(finding_id=new_id('fnd'), job_id=None, attempt=1, bot_id='ingest', bot_version=1,
+        skill_version=1, prompt_hash='hash', severity='yellow', severity_reported='yellow',
+        reason_codes=['NON_XML_SOURCE'], reason={'text':raw,'provenance':'untrusted','source':'bot_reason'},
+        evidence=[{'kind':'invoice','ref_id':invoice_id}], provenance='untrusted', created_at=h.db.now)
+    h.db.findings = [deepcopy(original)]
+    response = await h.client.get(f'/m/invoices/{invoice_id}/findings', headers=h.headers())
+    assert response.status_code == 200
+    [finding] = response.json()
+    assert finding['reason']['text'] == 'Hóa đơn PDF: Số tiền (đồng) = 0; Không được chi; tra cứu bắt buộc. Nguồn dữ liệu chưa tra cứu được.'
+    assert finding['reason_codes'] == ['NON_XML_SOURCE']
+    assert finding['evidence'] == original['evidence']
+    assert h.db.findings == [original]
+
+
+@pytest.mark.anyio
+async def test_finding_display_names_the_bot_without_changing_normal_findings(money_http):
+    h = money_http
+    invoice_id = new_id('inv')
+    h.db.invoices = [{'invoice_id': invoice_id}]
+    original = dict(finding_id=new_id('fnd'), job_id=None, attempt=1, bot_id='system', bot_version=1,
+        skill_version=1, prompt_hash='hash', severity='yellow', severity_reported='yellow',
+        reason_codes=['NON_XML_SOURCE'], reason={'text':"Công cụ prefetch bắt buộc của bot 'tax' chưa hoàn tất.",
+        'provenance':'untrusted','source':'bot_reason'}, evidence=[], provenance='untrusted', created_at=h.db.now)
+    normal = deepcopy(original)
+    normal['reason']['text'] = 'Hóa đơn 0007123: tổng 1.250.000 đồng, cửa hàng số 2.'
+    h.db.findings = [original, normal]
+    response = await h.client.get(f'/m/invoices/{invoice_id}/findings', headers=h.headers())
+    assert response.status_code == 200
+    first, second = response.json()
+    assert first['reason']['text'] == 'Công cụ tra cứu bắt buộc của Thuế chưa hoàn tất.'
+    assert second['reason'] == normal['reason']
+    for result, stored in zip((first, second), h.db.findings):
+        for field in ('finding_id','job_id','bot_id','reason_codes','evidence','severity','attempt'):
+            assert result[field] == stored[field]

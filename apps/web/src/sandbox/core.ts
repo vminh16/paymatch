@@ -1,3 +1,5 @@
+import { http } from '../api/http'
+import type { InvoiceTraceData } from '../api/invoice-trace'
 import type { InvoiceStatus } from '../api/types'
 import { BOTS } from '../bots'
 import { vnd } from '../lib/format'
@@ -713,10 +715,7 @@ export type DailySummary = ReturnType<typeof dailySummary>
 export const jobOf = (job_id: string) => state.jobs.find((j) => j.job_id === job_id) ?? null
 export const latestJobOf = (invoice_id: string) => [...state.jobs].reverse().find((j) => j.invoice_id === invoice_id) ?? null
 export const visibleEvents = (job_id: string) => (jobOf(job_id)?.events ?? []).filter((e) => e.at_ms <= nowMs())
-export const traceOf = (invoice_id: string) => {
-  const inv = invoiceOf(invoice_id)
-  return state.trace.filter((t) => t.invoice_id === invoice_id || (inv.purchase_order_id && t.purchase_order_id === inv.purchase_order_id))
-}
+export const traceOf = (invoiceId: string) => http<InvoiceTraceData>(`/m/invoices/${encodeURIComponent(invoiceId)}/trace`)
 export const intentOf = (invoice_id: string) => [...state.intents].reverse().find((i) => i.invoice_id === invoice_id) ?? null
 export const channelFor = (inv: Invoice) => channelOf(state, inv)
 export const botName = (id: Finding['bot_id']) => (id === 'system' ? 'Kiểm tra tự động' : BOTS[id].name)

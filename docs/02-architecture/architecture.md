@@ -134,6 +134,8 @@ Quan sát agent: mỗi job sinh trace theo OpenTelemetry GenAI (`invoke_agent`, 
 
 | Ngày | Quyết định | Lý do |
 |---|---|---|
+| 30/11/2026 (T11c1c) | Trace dùng thứ tự nhân quả outbox/job/bước, nhóm từng job; Clock port cấp started_at nghiệp vụ, DB clock giữ nguyên lease/fencing. Finding merchant chỉ dịch chữ hiển thị. | Không trộn đồng hồ, không trộn lần điều tra hoặc đổi payload agent. |
+| 30/11/2026 (T11c1) | Merchant trace chỉ đọc, code ghép Core + Gate; quyền như chi tiết hóa đơn, bằng chứng mở tại dòng. Không tạo lời kể LLM, không suy đoán tác nhân thiếu; lỗi nguồn trả 503. | Truy vết thật theo tenant/quán, giữ payload agent và quyền di chuyển tiền. |
 | 30/11/2026 | T11a6: chốt bảy ngày gồm hôm nay đến +6; ledger đọc phương thức duyệt từ payment_intents bằng LEFT JOIN cùng tenant, giải ngân cọc không có intent trả null | Khớp migrations, không suy đoán phương thức từ approval hiện tại; các nhãn và trợ lý dùng cùng cửa sổ |
 | 30/11/2026 | T11a5: ngày nghiệp vụ do backend Clock cung cấp; truy vấn tiền giới hạn env 366 ngày; tự chi theo ledger method, duyệt gồm active/consumed; dòng tiền bảy ngày hôm nay đến +6, mọi khoản bị chặn hiện riêng có hạn trả; giữ nháp và cho dừng khôi phục ghi sổ | Sửa chênh lệch demo clock, thiếu khoản đã chi và giới hạn render; văn bản giữ từ thường, chỉ trường định danh bot được ánh xạ |
 | 30/11/2026 | T11a2: merchant-api được đọc Gate budget cho O/A; backend tính phân bổ chi, lịch phải trả bảy ngày và hạn mức còn lại từ nguồn thật; dữ liệu nghiệp vụ/người dùng giữ nguyên, chỉ lọc định danh đã biết trong chữ hệ thống/model | Khôi phục thông tin có nguồn, tránh sửa sai tên/chứng từ và không coi bị chặn là chờ duyệt |

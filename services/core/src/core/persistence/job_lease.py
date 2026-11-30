@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 
 from core.shared.errors import ProblemError
+from core.shared.clock import Clock
 
 
 def lookup_job_tenant(conn: psycopg.Connection, job_id: str) -> str:
@@ -27,11 +28,12 @@ def claim_next_job(
     allowed_types: list[str],
     lease_seconds: int,
     max_concurrent_per_tenant: int,
+    clock: Clock,
 ) -> dict[str, Any] | None:
-    """Atomically claim next queued or expired job via narrow SECURITY DEFINER function using DB clock_timestamp() (B1, I4)."""
+    """Claim atomically: DB time fences leases; the Clock port stamps business history."""
     return conn.execute(
-        "SELECT * FROM core.claim_next_job(%s, %s, %s, %s)",
-        (worker_id, allowed_types, int(lease_seconds), int(max_concurrent_per_tenant)),
+        "SELECT * FROM core.claim_next_job(%s, %s, %s, %s, %s)",
+        (worker_id, allowed_types, int(lease_seconds), int(max_concurrent_per_tenant), clock.now()),
     ).fetchone()
 
 

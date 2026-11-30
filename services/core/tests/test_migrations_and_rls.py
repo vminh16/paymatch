@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 
 from core.persistence.db import Database
 from core.persistence.migrator import apply_migrations
+from core.shared.clock import SystemClock
 from core.persistence.seeder import load_core_seed
 from core.shared.ids import new_id
 
@@ -521,6 +522,7 @@ def test_n8_cli_migrator_and_seeder_and_n7_negative_ledger_grant_and_n6_fair_cla
                 allowed_types=["investigate_invoice"],
                 lease_seconds=120,
                 max_concurrent_per_tenant=1,
+                clock=SystemClock(),
             )
     assert claimed is not None
     assert claimed["job_id"] == job_b

@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from core.merchant.domain.finding_display import finding_display_text
 from core.merchant.domain.question_display import humanize_question_text
 
 VN_TZ = timezone(timedelta(hours=7))
@@ -359,7 +360,7 @@ def serialize_finding(row: dict[str, Any]) -> dict[str, Any]:
         "severity": row["severity"],
         "severity_reported": row["severity_reported"],
         "reason_codes": list(row["reason_codes"]),
-        "reason": {**row["reason"], "text": humanize_question_text(row["reason"]["text"])},
+        "reason": {**row["reason"], "text": finding_display_text(row["reason"]["text"])},
         "evidence": list(row["evidence"]),
         "provenance": row["provenance"],
         "proposed_channel": row.get("proposed_channel"),

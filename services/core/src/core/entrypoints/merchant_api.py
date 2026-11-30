@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter, ValidationError, field_validator
 
 from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
+from core.merchant.application.invoice_trace import invoice_trace
 from core.merchant.application.serializers import (
     build_full_invoice,
     build_invoice_summary,
@@ -2125,6 +2126,22 @@ def create_merchant_app(
             )
         response.headers["ETag"] = full["etag"]
         return full
+
+    @app.get("/m/invoices/{invoice_id}/trace")
+    def get_invoice_trace(
+        invoice_id: str,
+        principal: SessionPrincipal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            invoice = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+                (principal.tenant_id, invoice_id),
+            ).fetchone()
+            if invoice is None or (principal.role == "store_manager" and (
+                invoice["store_id"] is None or invoice["store_id"] not in principal.store_ids
+            )):
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+            return invoice_trace(conn, tenant_id=principal.tenant_id, invoice=invoice, gate=gate_adapter)
 
     @app.get("/m/invoices/{invoice_id}/document")
     def get_invoice_document(

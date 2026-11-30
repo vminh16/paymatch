@@ -10,6 +10,41 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from typing_extensions import TypeAliasType
 
 
+class Investigation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    number: Annotated[int, Field(ge=1)]
+    replaced: bool
+
+
+class Evidence(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    source: str
+    document: str
+    facts: list[str]
+    amount_vnd: int | None
+
+
+class InvoiceTraceStep(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    at: AwareDatetime
+    actor: str
+    description: str
+    investigation: Annotated[
+        Investigation | None,
+        Field(description='Nhóm dòng theo lần điều tra, không lộ định danh nội bộ.'),
+    ] = None
+    evidence: Evidence
+
+
 class Format(StrEnum):
     xml = 'xml'
     pdf = 'pdf'
@@ -3481,6 +3516,14 @@ class FindingForSupervisor(BaseModel):
     severity: Severity
     reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
     evidence: list[EvidenceRef]
+
+
+class InvoiceTrace(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[InvoiceTraceStep]
 
 
 class InvoiceDocumentMeta(BaseModel):

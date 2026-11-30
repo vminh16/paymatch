@@ -1249,6 +1249,7 @@ def create_internal_app(
                     allowed_types=allowed_types,
                     lease_seconds=cfg.job_lease_seconds,
                     max_concurrent_per_tenant=cfg.max_concurrent_jobs_per_tenant,
+                    clock=clk,
                 )
                 if updated is None:
                     return Response(status_code=204)
