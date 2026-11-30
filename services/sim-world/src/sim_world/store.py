@@ -137,7 +137,7 @@ class SimWorldStore:
         self._escrow_action_keys: dict[tuple[str, str], str] = {}
         self._webhooks: list[WebhookRecord] = []
 
-    def reset(self, dataset: str, seed: int = 42) -> dict[str, Any]:
+    def reset(self, dataset: str, seed: int = 42, empty_inbox: bool = False) -> dict[str, Any]:
         if not DATASET_NAME_RE.fullmatch(dataset):
             raise ProblemError(
                 status=400,
@@ -171,6 +171,9 @@ class SimWorldStore:
         simo_data = load_json("simo_indicators.json")
         revenue_data = load_json("revenue.json")
         scenarios_data = load_json("scenarios.json")
+        # Optional: only the demo dataset ships core_seed; without it the catalog names no chain.
+        seed_path = dataset_dir / "core_seed" / "tenant_and_stores.json"
+        seed_tenants = json.loads(seed_path.read_text(encoding="utf-8"))["tenants"] if seed_path.is_file() else []
 
         base_clock = manifest["base_clock"]
         base_clock_dt = _parse_rfc3339(base_clock, "base_clock")
@@ -205,7 +208,7 @@ class SimWorldStore:
                 "attachments": attachments_meta,
             }
             inbox_templates[raw_msg["message_id"]] = msg_record
-            if raw_msg.get("delivered_by_default"):
+            if raw_msg.get("delivered_by_default") and not empty_inbox:
                 msg_seq += 1
                 delivered_copy = copy.deepcopy(msg_record)
                 delivered_messages.append((msg_seq, delivered_copy))
@@ -223,7 +226,7 @@ class SimWorldStore:
                 bill_xml_bytes[raw_bill["bill_id"]] = xml_path.read_bytes()
             bill_copy = copy.deepcopy(raw_bill)
             bill_templates[raw_bill["bill_id"]] = bill_copy
-            if raw_bill.get("delivered_by_default"):
+            if raw_bill.get("delivered_by_default") and not empty_inbox:
                 bill_seq += 1
                 active_bill = copy.deepcopy(bill_copy)
                 delivered_bills.append((bill_seq, active_bill))
@@ -241,7 +244,7 @@ class SimWorldStore:
                     "sent_at": m["sent_at"],
                 }
                 chat_template_messages[(raw_thr["thread_id"], m["message_id"])] = m_clean
-                if m.get("delivered_by_default"):
+                if m.get("delivered_by_default") and not empty_inbox:
                     delivered_chat.append(copy.deepcopy(m_clean))
             chat_threads[raw_thr["thread_id"]] = {
                 "thread_id": raw_thr["thread_id"],
@@ -310,6 +313,8 @@ class SimWorldStore:
             }
 
             self._scenarios_list = copy.deepcopy(scenarios_data["scenarios"])
+            self._tenant_by_mailbox = {t["mailbox"]: t for t in seed_tenants}
+            self._tenant_by_wallet = {t["wallet_id"]: t for t in seed_tenants}
             self._scenarios_by_id = {s["template_id"]: s for s in self._scenarios_list}
 
             # Clear runtime state
@@ -334,6 +339,7 @@ class SimWorldStore:
                     "bills": len(self._bill_templates),
                     "delivered_bills": len(self._delivered_bills),
                     "chat_threads": len(self._chat_threads),
+                    "delivered_chat_messages": sum(len(t["messages"]) for t in self._chat_threads.values()),
                     "einvoice_invoices": len(self._einvoice_index),
                     "taxpayers": len(self._taxpayers),
                     "scenarios": len(self._scenarios_list),
@@ -1206,9 +1212,19 @@ class SimWorldStore:
                     "group": s.get("group"),
                     "channel": s.get("channel"),
                     "notes": s.get("notes"),
+                    **self._scenario_tenant(s),
                 }
                 for s in self._scenarios_list
             ]
+
+    def _scenario_tenant(self, s: dict[str, Any]) -> dict[str, Any]:
+        """Which demo chain receives this scenario's invoice (from its mailbox or bill wallet)."""
+        msg = self._inbox_templates.get(s.get("message_id") or "")
+        bill = self._bill_templates.get(s.get("bill_id") or "")
+        tenant = (self._tenant_by_mailbox.get(msg["mailbox"]) if msg else None) or (
+            self._tenant_by_wallet.get(bill["wallet_id"]) if bill else None
+        )
+        return {"tenant_id": tenant["tenant_id"], "tenant_name": tenant["short_name"]} if tenant else {}
 
     def _deliver_inbox_template(
         self,

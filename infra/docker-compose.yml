@@ -1,6 +1,6 @@
 # Thêm service vào đây khi từng service có Dockerfile.
 # `up` chạy lại migration + seed demo của core (dữ liệu core về trạng thái demo);
-# `down -v` để xóa sạch cả ledger của Gate.
+# `POST /m/demo:reset` (bảng điều khiển demo) xóa cả ledger của Gate; `down -v` chỉ cần khi muốn xóa sạch volume.
 services:
   postgres:
     image: postgres:16
@@ -21,12 +21,17 @@ services:
     build:
       context: ..
       dockerfile: services/core/Dockerfile
-    command: ["sh", "-c", "python -m core.persistence.migrator && python -m core.persistence.seeder"]
+    # Demo only: (re)set the DB demo marker on every start, also on old volumes; Gate's ledger demo reset
+    # refuses without it. Runs as the DB owner; never when DEMO_MODE is not true.
+    command: ["sh", "-c", "python -m core.persistence.migrator && python -m core.persistence.seeder && if [ \"$$DEMO_MODE\" = true ]; then python -c \"import os, psycopg; psycopg.connect(os.environ['DATABASE_URL'], autocommit=True).execute(open('/demo-marker.sql').read())\"; fi"]
+    volumes:
+      - ./demo-marker.sql:/demo-marker.sql:ro
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       DATABASE_URL: ${CORE_MIGRATE_DATABASE_URL:-postgresql://paymatch:paymatch@postgres:5432/paymatch}
+      DEMO_MODE: ${DEMO_MODE:-true}
     restart: "no"
 
   sim-world:

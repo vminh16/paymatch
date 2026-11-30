@@ -1,6 +1,6 @@
 # Sandbox demo trên web
 
-Trạng thái: **Tài liệu sandbox lịch sử; màn tiền đã nối backend thật ở T11a (30/11/2026)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
+Trạng thái: **Tài liệu sandbox lịch sử; màn tiền nối backend thật ở T11a, bảng điều khiển demo nối sim-world thật ở T12a (30/11/2026)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
 
 ## 1. Là gì
 
@@ -18,22 +18,33 @@ Trạng thái: **Tài liệu sandbox lịch sử; màn tiền đã nối backend
 
 Ranh giới vẫn giữ: bot giả chỉ đọc và trả Finding; màu do code gộp; chỉ Gate tạo lệnh chi; approval do người duyệt có step-up; Gate kiểm lại lúc chi.
 
-## 2. Kịch bản (BRD §14, ngày 26/11/2026)
+## 2. Kịch bản dẫn demo (backend thật, T12a 30/11/2026)
 
-| Hóa đơn | Tổng (gồm VAT) | Kết quả điều tra | Cách xử lý trên UI |
+Bảng §2 cũ (10 hóa đơn giả của sandbox) đã bỏ: bảng điều khiển demo giờ gửi kịch bản thật của sim-world. Màu kỳ vọng lấy từ `expected_severity` trong `services/sim-world/data/demo/scenarios.json`; danh sách đầy đủ ở `GET /sim/scenario/catalog`.
+
+**Mở bảng điều khiển:** nút bình nét đứt ở góc phải dưới, ngoài khung app, chỉ có khi web build bật demo (`npm run dev` hoặc `VITE_DEMO_MODE=true`). Đây là công cụ của người dẫn demo, không phải của chủ chuỗi. Bảng ghi **giờ nghiệp vụ** (đồng hồ sim-world, giờ Việt Nam).
+
+**Lần đầu chạy phiên bản này:** chạy một lần `docker compose -f infra/docker-compose.yml down -v` rồi `make up` để có volume sạch. Volume cũ còn 8 lệnh chi mồ côi đang ở trạng thái "đang chi"; chúng làm khôi phục bị từ chối. Mỗi lần khởi động demo, bước core-migrate tự đặt lại dấu demo cho DB (cũng áp cho volume cũ).
+
+**Bước 0 — khôi phục.** Đăng nhập bằng **chủ chuỗi**, bấm "Khôi phục dữ liệu demo" rồi "Khôi phục". Hệ thống làm trống hộp thư mô phỏng, xóa lệnh chi cũ ở cổng thanh toán, rồi nạp lại dữ liệu PayMatch (giữ tài khoản, nhà cung cấp, hợp đồng, đơn hàng, phiếu nhập kho, công nợ cũ, quy tắc chi). Sau đó **hộp thư trống**. **Chỉ khôi phục khi không có khoản chi nào đang chạy** (không có hóa đơn "Đang chi"); nếu còn, hệ thống từ chối và nói rõ, chờ khoản chi xong rồi bấm lại. Nếu báo lỗi, câu báo nói phần nào chưa khôi phục; bấm khôi phục lại (làm lại từ đầu, an toàn). Khôi phục xong trang tự tải lại.
+
+**Bước 1…n — gửi từng kịch bản.** Bấm tên kịch bản trong mục "Gửi kịch bản". Bảng hiện "Đang chờ PayMatch nhận thư…", vài giây sau hiện hóa đơn vừa đến cùng trạng thái; bấm **Mở hóa đơn** để mở khung bên phải và xem các trợ lý điều tra trực tiếp (có thể mất vài chục giây vì agent chạy model thật). Chờ có màu rồi mới gửi kịch bản tiếp.
+
+| # | Kịch bản (tên trên bảng) | Màu kỳ vọng | Bấm gì tiếp |
 |---|---|---|---|
-| Rau sạch Đà Lạt Xanh | 8.400.000đ | 🟢 | Đã tự chi 07:05 theo mandate |
-| Cà phê Đất Đỏ (tải mẫu XML) | 28.620.000đ | 🟢 | Tự chi ngay sau điều tra |
-| Sữa Đồng Xanh | 33.480.000đ | 🔴 đổi TK qua Zalo, hối thúc; vượt hạn mức | F12: gọi số lưu sẵn → xác thực đổi TK → điều tra lại → 🟡 → duyệt |
-| Bao bì Minh Phát (cốc) | 24.192.000đ | 🟡 thùng 800 thay 1.000 cái, +21,7% | Duyệt, hoặc từ chối kèm thư điều chỉnh |
-| Si-rô Hương Việt | 8.424.000đ | 🔴 TK cá nhân, câu lệnh giấu, rủi ro thuế, chưa nhận hàng | F7: ghi nhận TK công ty `escrow_only` → đặt cọc → quán nhận hàng → duyệt giải ngân |
-| Phần mềm Bán Hàng Nhanh | 12.000.000đ | 🟢 | Tự chi bằng thẻ ảo ngày 27/11 |
-| Tiền nước Quán 3 | 4.200.000đ | 🟡 80 m³, gấp ~6 lần trung vị 13 m³ | Duyệt hoặc từ chối |
-| Văn phòng phẩm Hồng Hà, giấy A4 (XML) | 2.203.200đ | 🟢, NCC không nằm trong danh sách tự chi | Nằm ở "Sạch, chờ bạn duyệt": duyệt một chạm hoặc duyệt hàng loạt |
-| Đá viên, Văn phòng phẩm (PDF) | 1.600.000đ, 850.500đ | 🟡 không có XML | Duyệt hàng loạt (mandate cho phép ≤ 2 triệu) |
-| Bánh mì Hạnh Phúc | 6.696.000đ | 🟢, đã xếp lịch 02/12 | Nút "MoMo phát cảnh báo chéo" kéo về chờ duyệt, bắt buộc ghi kết quả gọi |
+| 1 | Cà phê hạt 26,5 triệu, khớp hợp đồng | 🟢 Xanh | Không cần bấm: tự chi theo quy tắc chi; xem biên nhận trong khung hóa đơn |
+| 2 | Sữa tươi 31 triệu, vượt trần + Zalo giả đòi đổi tài khoản | 🔴 Đỏ | Đọc bằng chứng tin nhắn; gọi số đã lưu để xác minh, hoặc từ chối |
+| 3 | Cốc nhựa 22,4 triệu, thùng 800 thay 1.000 cái | 🟡 Vàng | Duyệt, hoặc từ chối kèm thư đề nghị điều chỉnh |
+| 4 | Si-rô 8,8 triệu từ NCC mới rủi ro thuế, đòi cọc vào tài khoản cá nhân | 🔴 Đỏ | Không chi; xem lệnh giấu trong hóa đơn và cảnh báo thuế |
+| 5 | Phần mềm bán hàng 12 triệu | 🟢 Xanh | Đề xuất chi bằng thẻ ảo; bấm "Sang ngày tiếp theo" để tới hạn chi |
+| 6 | Tiền nước Quán 3 bất thường (gấp 6 lần trung vị) | 🟡 Vàng | Duyệt hoặc từ chối sau khi xem mức thông thường |
+| 7 | Hóa đơn của công ty bình phong tại chuỗi thứ hai (cảnh báo chéo) | 🟡 Vàng sau khi MoMo phát cảnh báo chéo | Hóa đơn này về **chuỗi thứ hai** (Bếp Phố Xanh), không hiện ở chuỗi đang đăng nhập; cảnh báo chéo làm trong console MoMo (nút trên bảng đang tắt, ghi "Làm trong console MoMo") |
 
-Bảng điều khiển demo (nút bình nét đứt ở góc phải dưới, ngoài khung app, chỉ có khi `DEMO_MODE`): cảnh báo chéo (đóng vai console MoMo), sang ngày tiếp theo (tóm tắt cuối ngày, chi khoản đến hạn, hoàn cọc quá hạn), khôi phục dữ liệu. Đây là công cụ của người điều khiển demo, không phải của chủ chuỗi. Mã OTP của môi trường thử hiện ngay dưới ô nhập.
+Các kịch bản còn lại (lừa đảo đổi tài khoản, mã số thuế ngừng hoạt động, hóa đơn bị hủy/thay thế, lỗi XML, prompt injection) đều có trên bảng kèm dòng "Kỳ vọng: …"; dùng khi khán giả muốn xem thêm. Gần hết là 🔴, một số 🟡/🟢 như bảng ghi.
+
+**Không có trên bảng:** quẹt thẻ ảo ở nơi lạ (kịch bản thẻ, xem trên console MoMo) và tin nhắn giả danh chủ chuỗi (chỉ có tin chat, không có hóa đơn).
+
+**Sang ngày tiếp theo** chuyển giờ nghiệp vụ sang 07:00 ngày làm việc kế tiếp (thứ Sáu, thứ Bảy, Chủ nhật → thứ Hai); mọi màn đọc lại số liệu. Không quay lùi được; muốn về đầu ngày thì khôi phục dữ liệu.
 
 ## 2a. Tài khoản và công cụ của người dùng
 

@@ -85,3 +85,45 @@ def test_question_claim_preserves_payload_and_real_time_lease(seeded_db, fixed_c
     with seeded_db.connect() as conn:
         job = conn.execute('SELECT started_at FROM core.jobs WHERE job_id=%s', (job_id,)).fetchone()
     assert job['started_at'] == fixed_clock.now()
+
+
+@pytest.mark.db
+def test_invoice_list_source_ref_finds_the_invoice_from_one_sim_message_or_bill(seeded_db, merchant_db, fixed_clock):
+    xml = (DEMO_DATA_DIR / 'inbox/attachments/1C26TNX_00000744.xml').read_bytes()
+    with seeded_db.connect() as conn:
+        by_mail = ingest_invoice(conn, IngestCommand(
+            tenant_id=TENANT_A, raw_bytes=xml, filename='hoa-don.xml', content_type='application/xml',
+            source='email', external_message_id='msg_01M88SRCREF00000000000001', message_text='Gửi hóa đơn tháng 11.',
+        ), clock=fixed_clock)
+    keys = Ed25519KeyManager()
+    app = create_merchant_app(CoreSettings(), db=merchant_db, session_keys=keys, clock=fixed_clock, gate_client=SimpleNamespace())
+    hdr = {'Authorization': 'Bearer ' + keys.sign(dict(iss='core', aud='merchant-api', sub=OWNER_A, tenant_id=TENANT_A,
+        role='owner', store_ids=[], exp=int(time.time()) + 3600))}
+    with TestClient(app) as client:
+        found = client.get('/m/invoices', params={'source_ref': 'msg_01M88SRCREF00000000000001'}, headers=hdr).json()['items']
+        other = client.get('/m/invoices', params={'source_ref': 'msg_01M88SRCREF00000000000002'}, headers=hdr).json()['items']
+        everything = client.get('/m/invoices', headers=hdr).json()['items']
+    assert [i['invoice_id'] for i in found] == [by_mail.invoice_id]
+    assert other == [] and len(everything) >= 1
+
+
+@pytest.mark.db
+def test_invoice_list_source_ref_matches_bills_only_from_bill_pay_and_only_in_the_tenant(seeded_db, merchant_db, fixed_clock):
+    docs = sorted((DEMO_DATA_DIR / 'bills/documents').glob('*.xml'))
+    with seeded_db.connect() as conn:
+        bill = ingest_invoice(conn, IngestCommand(tenant_id=TENANT_A, raw_bytes=docs[0].read_bytes(),
+            filename='bill_01M88SRCBILL0000000000001.xml', content_type='application/xml', source='bill_pay'), clock=fixed_clock)
+        # An upload named like a bill must not be taken for that bill.
+        ingest_invoice(conn, IngestCommand(tenant_id=TENANT_A, raw_bytes=docs[1].read_bytes(),
+            filename='bill_01M88SRCBILL0000000000002.xml', content_type='application/xml', source='upload'), clock=fixed_clock)
+        ingest_invoice(conn, IngestCommand(tenant_id=TENANT_B, raw_bytes=docs[2].read_bytes(),
+            filename='bill_01M88SRCBILL0000000000003.xml', content_type='application/xml', source='bill_pay'), clock=fixed_clock)
+    keys = Ed25519KeyManager()
+    app = create_merchant_app(CoreSettings(), db=merchant_db, session_keys=keys, clock=fixed_clock, gate_client=SimpleNamespace())
+    hdr = {'Authorization': 'Bearer ' + keys.sign(dict(iss='core', aud='merchant-api', sub=OWNER_A, tenant_id=TENANT_A,
+        role='owner', store_ids=[], exp=int(time.time()) + 3600))}
+    with TestClient(app) as client:
+        get = lambda ref: [i['invoice_id'] for i in client.get('/m/invoices', params={'source_ref': ref}, headers=hdr).json()['items']]
+        assert get('bill_01M88SRCBILL0000000000001') == [bill.invoice_id]
+        assert get('bill_01M88SRCBILL0000000000002') == []
+        assert get('bill_01M88SRCBILL0000000000003') == []

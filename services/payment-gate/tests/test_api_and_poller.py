@@ -673,7 +673,7 @@ def test_x_allowed_callers_matrix_from_gate_yaml_enforced():
         "/gate/escrows": ("POST", "/gate/escrows", {"approval_id": APV_ESC_CREATE, "expires_on": "2026-12-10"}),
         "/gate/escrows/{escrow_id}": ("GET", "/gate/escrows/esc_01M88A6SAP3R27VDQ55VAKCF0P", None),
         "/gate/escrows/{escrow_id}:release": ("POST", "/gate/escrows/esc_01M88A6SAP3R27VDQ55VAKCF0P:release", {"approval_id": APV_ESC_RELEASE, "goods_receipt_id": GRN_01}),
-        "/gate/escrows/{escrow_id}:refund": ("POST", "/gate/escrows/esc_01M88A6SAP3R27VDQ55VAKCF0P:refund", {"reason": "EXPIRED"}),
+        "/gate/escrows/{escrow_id}:refund": ("POST", "/gate/escrows/esc_01M88A6SAP3R27VDQ55VAKCF0P:refund", {"reason": "EXPIRED"}),        "/gate/demo:reset": ("POST", "/gate/demo:reset", None),
     }
 
     for path, path_item in spec["paths"].items():
@@ -688,6 +688,55 @@ def test_x_allowed_callers_matrix_from_gate_yaml_enforced():
                 resp = client.request(req_method, req_url, json=body, headers=_hdr(caller))
                 assert resp.status_code == 403, f"{caller} should get 403 on {req_method} {path}, got {resp.status_code}"
                 assert resp.json()["code"] == "FORBIDDEN"
+
+
+def test_demo_reset_route_demo_only_merchant_only_and_empties_ledger():
+    client, read_store, ledger_store, rail, clock, _ = _make_test_env()
+    outcome = client.app.state.service.create_intent(invoice_id=INV_COFFEE, approval_id=APV_01)
+    assert ledger_store.intents and outcome.intent.payment_intent_id in ledger_store.intents
+
+    assert client.post("/gate/demo:reset").status_code == 401
+    assert client.post("/gate/demo:reset", headers={"X-Service-Key": "wrong"}).status_code == 401
+    assert client.post("/gate/demo:reset", headers=_hdr("core-worker")).status_code == 403
+
+    r = client.post("/gate/demo:reset", headers=_hdr("merchant-api"))
+    assert r.status_code == 204
+    assert ledger_store.intents == {} and ledger_store.ledger_entries == [] and ledger_store.outbox == []
+
+    from dataclasses import replace
+
+    prod_app = create_app(
+        settings=replace(client.app.state.settings, demo_mode=False),
+        read_store=read_store, ledger_store=ledger_store, rail=rail, clock=clock,
+    )
+    prod = TestClient(prod_app)
+    assert prod.post("/gate/demo:reset", headers=_hdr("merchant-api")).status_code == 404
+    assert "/gate/demo:reset" not in prod_app.openapi()["paths"]
+
+
+def test_demo_reset_refuses_while_payment_in_flight_and_maps_db_errors_to_503():
+    from dataclasses import replace
+
+    from gate.domain.models import PaymentIntentStatus
+
+    client, _, ledger_store, *_ = _make_test_env()
+    pi = client.app.state.service.create_intent(invoice_id=INV_COFFEE, approval_id=APV_01).intent
+    assert client.post("/gate/demo:reset?check_only=true", headers=_hdr("merchant-api")).status_code == 204
+    assert pi.payment_intent_id in ledger_store.intents  # a check never deletes
+    ledger_store.intents[pi.payment_intent_id] = replace(pi, status=PaymentIntentStatus.executing)
+    assert client.post("/gate/demo:reset?check_only=true", headers=_hdr("merchant-api")).status_code == 409
+    r = client.post("/gate/demo:reset", headers=_hdr("merchant-api"))
+    assert r.status_code == 409 and r.json()["code"] == "INVALID_STATE"
+    assert "chưa có kết quả" in r.json()["detail"]
+    assert pi.payment_intent_id in ledger_store.intents
+
+    def broken() -> None:
+        raise RuntimeError("db down")
+
+    ledger_store.reset_demo_data = broken
+    r = client.post("/gate/demo:reset", headers=_hdr("merchant-api"))
+    assert r.status_code == 503 and r.headers["content-type"].startswith("application/problem+json")
+    assert r.json()["code"] == "UPSTREAM_UNAVAILABLE"
 
 
 def test_sim_world_rail_and_clock_adapters():

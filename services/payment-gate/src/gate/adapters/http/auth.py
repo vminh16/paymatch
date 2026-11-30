@@ -7,6 +7,7 @@ Matrix from docs/05-api/gate-api.md & contracts/openapi/gate.yaml:
                    POST /gate/intents, :execute, :cancel, GET /gate/intents, GET /gate/intents/{id},
                    POST /gate/escrows/{id}:release, :refund, GET /gate/escrows/{id}
   - internal-api : POST /gate/evaluate, GET /gate/budgets/{t}/{d}
+  - merchant-api : also POST /gate/demo:reset (mounted only when DEMO_MODE=true)
   - console-api  : GET /gate/intents/{id} ONLY (requires X-Ticket-Id header -> else 403 TICKET_REQUIRED)
   - agent-worker : NEVER has a Gate key
 """

@@ -39,6 +39,7 @@ from gate.ids import new_id
 from gate.ports.ledger_store import (
     CreateEscrowOutcome,
     CreateIntentOutcome,
+    DemoResetBusyError,
     EscrowActionPrepareOutcome,
     ExecutePrepareOutcome,
     RailTransactionRecord,
@@ -179,6 +180,24 @@ class PostgresLedgerStore:
 
     def __init__(self, conninfo: str) -> None:
         self._conninfo = conninfo
+
+    def reset_demo_data(self, *, check_only: bool = False) -> None:
+        if check_only:
+            with self._connect() as conn:
+                busy = conn.execute(
+                    "SELECT EXISTS (SELECT 1 FROM ledger.payment_intents WHERE status = 'executing')"
+                    " OR EXISTS (SELECT 1 FROM ledger.escrows WHERE status = 'pending' OR pending_action IS NOT NULL) AS busy"
+                ).fetchone()["busy"]
+            if busy:
+                raise DemoResetBusyError()
+            return
+        try:
+            with self._connect() as conn:
+                conn.execute("SELECT ledger.truncate_for_demo_reset()")
+        except psycopg.Error as exc:
+            if exc.sqlstate == "PMD09":
+                raise DemoResetBusyError() from exc
+            raise
 
     def _connect(self) -> psycopg.Connection[dict[str, Any]]:
         return psycopg.connect(self._conninfo, row_factory=dict_row, autocommit=False)

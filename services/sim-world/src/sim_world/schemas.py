@@ -312,6 +312,7 @@ class RevenueResponse(BaseModel):
 class ScenarioResetRequest(BaseModel):
     dataset: str = "demo"
     seed: int = 42
+    empty_inbox: bool = False
 
 
 class ScenarioResetResponse(BaseModel):
@@ -367,6 +368,8 @@ class ScenarioCatalogItem(BaseModel):
     group: str | None = None
     channel: str | None = None
     notes: str | None = None
+    tenant_id: str | None = None
+    tenant_name: str | None = None
 
 
 class SendScenarioInvoiceRequest(BaseModel):

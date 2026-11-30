@@ -24,6 +24,9 @@ class CoreSettings:
     sim_url: str = "http://localhost:8200/sim"
     gate_url: str = "http://localhost:8100/gate"
     demo_mode: bool = False
+    # Demo reset waits this long for a table lock held by core-worker before retrying (DEMO_RESET_LOCK_TIMEOUT_MS).
+    demo_reset_lock_timeout_ms: int = 5000
+    demo_reset_core_attempts: int = 4
     sim_core_service_key: str = ""
     gate_core_service_key: str = ""
     internal_agent_service_key: str = ""
@@ -70,6 +73,8 @@ class CoreSettings:
             sim_url=os.getenv("SIM_URL", "http://localhost:8200/sim").rstrip("/"),
             gate_url=os.getenv("GATE_URL", "http://localhost:8100/gate").rstrip("/"),
             demo_mode=demo_mode,
+            demo_reset_lock_timeout_ms=int(os.getenv("DEMO_RESET_LOCK_TIMEOUT_MS", "5000")),
+            demo_reset_core_attempts=int(os.getenv("DEMO_RESET_CORE_ATTEMPTS", "4")),
             sim_core_service_key=os.getenv("SIM_CORE_SERVICE_KEY", ""),
             gate_core_service_key=os.getenv("GATE_CORE_SERVICE_KEY", ""),
             internal_agent_service_key=os.getenv("INTERNAL_AGENT_SERVICE_KEY", ""),

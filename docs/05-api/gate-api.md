@@ -13,6 +13,7 @@ Mọi endpoint nghiệp vụ cần `X-Service-Key`, khóa riêng cho từng bên
 | `POST /gate/escrows` | ✓ | | | |
 | `POST /gate/escrows/{id}:release`, `:refund` | | ✓ | | |
 | `GET /gate/escrows/{id}` | ✓ | ✓ | | |
+| `POST /gate/demo:reset` (chỉ `DEMO_MODE=true`) | ✓ | | | |
 
 **Gate không tin dữ liệu trong request.** Request chỉ mang id (cùng `tenant_id?` tùy chọn để đối chiếu chéo). Gate tự đọc hóa đơn, approval, TK NCC, mandate, policy, kill switch, cảnh báo chéo, hard block từ DB (`core`, `control`, `risk`, chỉ-đọc), **suy ra tenant từ hóa đơn/PO** (request có `tenant_id` khác → `403 TENANT_MISMATCH`), rồi tự tính `intent_hash` theo [schemas.md §4](schemas.md#4-duyệt-và-chi).
 
@@ -82,3 +83,7 @@ T11a2: merchant-api được đọc ngân sách ngày để phục vụ `/m/auto
 T11a5: /gate/payments trả approval_method từ ledger.payment_intents qua LEFT JOIN theo payment_intent_id và tenant_id (null cho giải ngân cọc không có intent hoặc lịch sử thiếu nguồn); tổng tự chi không phụ thuộc trạng thái approval hiện tại.
 
 Payment history includes nullable `rail_txn_id` and `transfer_memo` from the owning ledger/intent. Missing historical metadata remains null; CSV exports empty cells.
+
+## 8. Đặt lại ledger demo
+
+`POST /gate/demo:reset` chỉ được mount khi Gate chạy `DEMO_MODE=true` (ngoài demo → `404`), chỉ `merchant-api` gọi được (bên khác `403`, thiếu khóa `401`). Gọi hàm hẹp `ledger.truncate_for_demo_reset()` (migration Gate 002): xóa sạch payment intent, token, escrow, claim hóa đơn, bút toán, ngân sách ngày, nhật ký rail và outbox; giữ `schema_migrations`. Trả `204`. Còn khoản chi đang chạy tại ngân hàng (intent `executing`, cọc `pending` hoặc đang release/refund) → `409 INVALID_STATE`, không xóa gì. `?check_only=true` chỉ kiểm điều kiện này (`204`/`409`), không xóa; core gọi nó trước mọi bước xóa. Hàm chỉ chạy khi DB mang dấu demo `paymatch.demo_mode = on` (chỉ bước `core-migrate` của compose demo đặt, mỗi lần khởi động khi `DEMO_MODE=true`, qua `infra/demo-marker.sql`) và chỉ vai `gate` được EXECUTE; lỗi DB → `503`. Đây là bước kiểm đầu tiên và bước 3 của `POST /m/demo:reset` ([merchant-api.md §11](merchant-api.md#11-demo)): Gate kiểm (`check_only`) → sim-world (hộp thư trống) → Gate xóa → core. Gate không cần DSN migrator: tiến trình chạy bằng vai `gate`, chủ schema `ledger`; `TRUNCATE` không kích trigger chỉ-ghi-thêm của `ledger_entries` (trigger theo dòng chỉ chặn `UPDATE`/`DELETE`).

@@ -1897,6 +1897,12 @@ components:
         seed:
           type: integer
           default: 42
+        empty_inbox:
+          type: boolean
+          default: false
+          description: |
+            true → không giao sẵn email/hóa đơn điện nước `delivered_by_default` (quyết định 5A: hộp thư trống
+            sau `POST /m/demo:reset`; người trình diễn gửi từng kịch bản bằng `POST /sim/scenario/invoices:send`).
 
     ScenarioResetResponse:
       type: object
@@ -2024,6 +2030,12 @@ components:
           type: string
         notes:
           type: string
+        tenant_id:
+          type: ["string", "null"]
+          description: Chuỗi demo nhận hóa đơn của kịch bản (từ hộp thư hoặc ví hóa đơn); không có với kịch bản không có hóa đơn.
+        tenant_name:
+          type: ["string", "null"]
+          description: Tên ngắn của chuỗi đó, để bảng điều khiển demo báo hóa đơn đã gửi tới chuỗi khác.
 
     SendScenarioInvoiceRequest:
       type: object

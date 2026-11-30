@@ -879,3 +879,13 @@ def test_prompt_injection_invoices_carry_no_other_signal() -> None:
             unit, name = (_text(line, "DVTinh") or "").lower(), (_text(line, "THHDVu") or "").lower()
             if _text(line, "TChat") == "1" and unit in ("thùng", "bao", "bộ"):
                 assert f"({unit} " in name, f"{sc['template_id']}: pack size missing from name {name!r}"
+
+
+def test_every_catalog_title_is_readable_vietnamese_without_codes_or_tags() -> None:
+    """The demo dock shows these titles to the audience: no template ids, reason codes, XML tags or field names."""
+    import re
+
+    code = re.compile(r"\w+_\w+|[<>]|/[A-Z]|\b(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z][A-Za-z]*[A-Z])[A-Za-z]+\b|\b[A-Z]{1,2}\d+\b|\bmrc\w*")
+    scenarios = json.loads((DEMO_DIR / "scenarios.json").read_text(encoding="utf-8"))["scenarios"]
+    bad = {s["template_id"]: s["title"] for s in scenarios if code.search(s["title"])}
+    assert bad == {}

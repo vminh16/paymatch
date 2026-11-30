@@ -1151,3 +1151,71 @@ def test_db_payment_read_projection_uses_only_settled_entries_with_tenant_filter
     assert payments[INV_COFFEE]['rail_txn_id']
     assert payments[INV_SYRUP]['transfer_memo'] is None
     assert payments[INV_SYRUP]['approval_method'] is None
+
+
+@pytest.mark.db
+def test_db_demo_reset_function_empties_every_ledger_table_as_gate_role(db_env):
+    """POST /gate/demo:reset path: the narrow ledger function runs as `gate` and leaves no rows behind."""
+    admin_url, gate_url, _, service, _, _, _ = db_env
+    _seed_invoice_and_approval(admin_url, invoice_id=INV_COFFEE, approval_id=APV_01, amount_vnd=26_500_000)
+    pi_id = service.create_intent(invoice_id=INV_COFFEE, approval_id=APV_01).intent.payment_intent_id
+    service.execute_intent(payment_intent_id=pi_id)
+
+    tables = ("payment_intents", "payment_tokens", "escrows", "invoice_claims", "ledger_entries",
+              "daily_budgets", "rail_transactions", "outbox")
+    with psycopg.connect(gate_url) as conn:
+        assert conn.execute("SELECT count(*) FROM ledger.ledger_entries").fetchone()[0] == 1
+
+    _set_demo_marker(admin_url, True)
+    try:
+        PostgresLedgerStore(gate_url).reset_demo_data()
+    finally:
+        _set_demo_marker(admin_url, False)
+
+    with psycopg.connect(gate_url) as conn:
+        for table in tables:
+            assert conn.execute(f"SELECT count(*) FROM ledger.{table}").fetchone()[0] == 0, table
+        assert conn.execute("SELECT count(*) FROM ledger.schema_migrations").fetchone()[0] >= 2
+
+
+def _set_demo_marker(admin_url: str, on: bool) -> None:
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        db = conn.execute("SELECT current_database()").fetchone()[0]
+        if on:  # the same script the demo compose runs on every start
+            conn.execute((Path(__file__).resolve().parents[3] / "infra" / "demo-marker.sql").read_text(encoding="utf-8"))
+        else:
+            conn.execute(f"ALTER DATABASE {db} RESET paymatch.demo_mode")
+
+
+@pytest.mark.db
+def test_db_demo_reset_function_guards_marker_role_and_in_flight_payments(db_env):
+    """The function exists everywhere: no demo marker -> refuse; non-owner roles -> no EXECUTE; executing intent -> busy."""
+    from gate.ports.ledger_store import DemoResetBusyError
+
+    admin_url, gate_url, _, service, _, _, _ = db_env
+    _seed_invoice_and_approval(admin_url, invoice_id=INV_COFFEE, approval_id=APV_01, amount_vnd=26_500_000)
+    pi_id = service.create_intent(invoice_id=INV_COFFEE, approval_id=APV_01).intent.payment_intent_id
+
+    with pytest.raises(psycopg.Error) as refused:
+        PostgresLedgerStore(gate_url).reset_demo_data()
+    assert refused.value.sqlstate == "PMD01"
+
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute("DROP ROLE IF EXISTS stranger; CREATE ROLE stranger LOGIN PASSWORD 'stranger';")
+        conn.execute("GRANT USAGE ON SCHEMA ledger TO stranger;")
+    _set_demo_marker(admin_url, True)
+    try:
+        with psycopg.connect(_as_role_url(admin_url, "stranger", "stranger")) as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT ledger.truncate_for_demo_reset()")
+
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute("UPDATE ledger.payment_intents SET status = 'executing' WHERE payment_intent_id = %s", (pi_id,))
+        with pytest.raises(DemoResetBusyError):
+            PostgresLedgerStore(gate_url).reset_demo_data(check_only=True)
+        with pytest.raises(DemoResetBusyError):
+            PostgresLedgerStore(gate_url).reset_demo_data()
+        with psycopg.connect(gate_url) as conn:
+            assert conn.execute("SELECT count(*) FROM ledger.payment_intents").fetchone()[0] == 1
+    finally:
+        _set_demo_marker(admin_url, False)

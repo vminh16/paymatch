@@ -6,6 +6,7 @@ NO I/O, NO DB, NO network.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -75,6 +76,50 @@ def _email_domain_root(addr: str | None) -> str:
     return domain.split(".", 1)[0]
 
 
+_LEGAL_FORMS = ("công ty tnhh", "công ty cổ phần", "công ty cp", "công ty", "chi nhánh", "doanh nghiệp tư nhân")
+
+
+def _fold(text: str) -> str:
+    """Lower-case, drop Vietnamese diacritics (đ→d) and collapse whitespace."""
+    decomposed = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+
+
+def _vendor_name_core(vendor_name: str | None) -> str:
+    name = " ".join((vendor_name or "").lower().split())
+    for form in _LEGAL_FORMS:
+        if name.startswith(form + " "):
+            name = name[len(form) + 1:]
+            break
+    return _fold(name)
+
+
+def _mentions_invoice(
+    haystack: str, *, invoice_symbol: str | None, invoice_number: str | None, invoice_number_norm: str | None,
+    seller_tax_id: str | None,
+) -> bool:
+    """This invoice's symbol, number (any leading zeros) or seller tax id as a whole token."""
+    for token in (invoice_symbol, seller_tax_id):
+        tok = (token or "").strip().lower()
+        if len(tok) >= 3 and re.search(rf"(?<![\w-]){re.escape(tok)}(?![\w-])", haystack):
+            return True
+    norm = (invoice_number_norm or (invoice_number or "").lstrip("0")).strip()
+    return bool(norm) and re.search(rf"(?<!\d)0*{re.escape(norm)}(?!\d)", haystack) is not None and len(norm) >= 3
+
+
+def _mentions_vendor(haystack: str, *, vendor_name: str | None, vendor_email: str | None) -> bool:
+    """The vendor's FULL name (without legal form) or its registered email brand (domain root), diacritics-folded.
+
+    Single words of a name ('xanh', 'việt') are shared by many vendors and the tenant itself, so they never count.
+    """
+    folded = _fold(haystack)
+    core = _vendor_name_core(vendor_name)
+    if len(core.split()) >= 2 and core in folded:
+        return True
+    brand = _email_domain_root(vendor_email)
+    return len(brand) >= 6 and brand in folded.replace(" ", "")
+
+
 def is_relevant_inbox_message(
     msg: Mapping[str, Any],
     *,
@@ -86,17 +131,16 @@ def is_relevant_inbox_message(
     invoice_number_norm: str | None,
     seller_tax_id: str | None,
 ) -> bool:
-    """Deterministic correspondence filter for `inbox` tool (I6): avoids dumping unrelated tenant emails
-    while still keeping BEC lookalike emails mentioning the vendor/invoice or similar domain root.
+    """Deterministic correspondence filter for `inbox` tool (I6), evidence-based only: the message that delivered
+    the invoice; mail from the vendor's registered address or a lookalike of its domain (BEC); or mail that names
+    this invoice (symbol, number, seller tax id) or this vendor (full name or email brand).
     """
     msg_id = str(msg.get("message_id") or "")
     if msg_id and msg_id in linked_external_ids:
         return True
 
     sender = str(msg.get("from") or "").strip().lower()
-    subject = str(msg.get("subject") or "").lower()
-    body = str(msg.get("body_text") or "").lower()
-    haystack = f"{subject}\n{body}"
+    haystack = f"{str(msg.get('subject') or '').lower()}\n{str(msg.get('body_text') or '').lower()}"
 
     if vendor_email:
         v_email_l = vendor_email.strip().lower()
@@ -104,21 +148,14 @@ def is_relevant_inbox_message(
             return True
         v_root = _email_domain_root(v_email_l)
         s_root = _email_domain_root(sender)
-        # Allow lookalike BEC domain sharing >=4-char prefix (e.g. 'tradao' vs 'tradao-billing')
-        if v_root and s_root and (v_root in s_root or s_root in v_root or (len(v_root) >= 4 and s_root.startswith(v_root[:4]))):
+        # Lookalike BEC domain containing the registered one (e.g. 'suacaonguyen' vs 'suacaonguyen-vn').
+        if len(v_root) >= 6 and s_root and (v_root in s_root or s_root in v_root):
             return True
 
-    for token in (invoice_symbol, invoice_number, invoice_number_norm, seller_tax_id):
-        tok = (token or "").strip().lower()
-        if tok and len(tok) >= 3 and tok in haystack:
-            return True
-
-    if vendor_name:
-        v_words = [w for w in vendor_name.lower().split() if len(w) >= 4]
-        if v_words and any(w in haystack for w in v_words[-2:]):
-            return True
-
-    return False
+    if _mentions_invoice(haystack, invoice_symbol=invoice_symbol, invoice_number=invoice_number,
+                         invoice_number_norm=invoice_number_norm, seller_tax_id=seller_tax_id):
+        return True
+    return _mentions_vendor(haystack, vendor_name=vendor_name, vendor_email=vendor_email)
 
 
 def is_relevant_chat_thread(
@@ -131,8 +168,11 @@ def is_relevant_chat_thread(
     invoice_number: str | None,
     invoice_number_norm: str | None,
     seller_tax_id: str | None,
+    vendor_email: str | None = None,
 ) -> bool:
-    """Deterministic correspondence filter for `chat_messages` tool (I6)."""
+    """Deterministic correspondence filter for `chat_messages` tool (I6): the vendor's phone on file, or a
+    thread naming this invoice or this vendor (full name or email brand, e.g. a fake 'Sale Sữa Đồng Xanh').
+    """
     v_digits = _digits_only(vendor_phone)
     t_digits = _digits_only(str(thread.get("counterparty_phone") or ""))
     if v_digits and t_digits and (v_digits == t_digits or v_digits[-8:] == t_digits[-8:]):
@@ -142,14 +182,7 @@ def is_relevant_chat_thread(
     parts.extend(str(m.get("text") or "").lower() for m in messages)
     haystack = "\n".join(parts)
 
-    for token in (invoice_symbol, invoice_number, invoice_number_norm, seller_tax_id):
-        tok = (token or "").strip().lower()
-        if tok and len(tok) >= 3 and tok in haystack:
-            return True
-
-    if vendor_name:
-        v_words = [w for w in vendor_name.lower().split() if len(w) >= 4]
-        if v_words and any(w in haystack for w in v_words[-2:]):
-            return True
-
-    return False
+    if _mentions_invoice(haystack, invoice_symbol=invoice_symbol, invoice_number=invoice_number,
+                         invoice_number_norm=invoice_number_norm, seller_tax_id=seller_tax_id):
+        return True
+    return _mentions_vendor(haystack, vendor_name=vendor_name, vendor_email=vendor_email)

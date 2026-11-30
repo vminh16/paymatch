@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -1967,6 +1968,7 @@ def create_merchant_app(
         issued_from: date | None = Query(default=None),
         issued_to: date | None = Query(default=None),
         q: str | None = Query(default=None, max_length=64),
+        source_ref: str | None = Query(default=None, max_length=64),
         limit: int = Query(default=50, ge=1, le=200),
         cursor: str | None = Query(default=None),
         principal: SessionPrincipal = Depends(require_principal),
@@ -2007,6 +2009,15 @@ def create_merchant_app(
             clauses.append("(i.symbol ILIKE %s OR i.number ILIKE %s)")
             like = f"%{q}%"
             params.extend([like, like])
+        if source_ref:
+            # Email ingest records the sim message id. Bill-pay ingest names the document after the bill id;
+            # that name is trusted only for source = 'bill_pay' (an upload can carry any file name).
+            clauses.append(
+                "(EXISTS (SELECT 1 FROM core.invoice_messages m WHERE m.tenant_id = i.tenant_id"
+                " AND m.invoice_id = i.invoice_id AND m.external_message_id = %s)"
+                " OR (i.source = 'bill_pay' AND d.filename = %s))"
+            )
+            params.extend([source_ref, f"{source_ref}.xml"])
 
         offset = int(cursor) if (cursor and cursor.isdigit()) else 0
         params.extend([limit + 1, offset])
@@ -3998,31 +4009,121 @@ def create_merchant_app(
                     "Demo reset database not configured",
                     "DEMO_RESET_DATABASE_URL chưa được cấu hình.",
                 )
-            with admin_database.connect() as conn:
-                counts = load_core_seed(conn, seed_dir=cfg.seed_dir, reset=True)
-
-            try:
-                sim_res = sim_adapter.reset_scenario(dataset="demo", seed=42)
-                sim_counts = sim_res.get("counts") or {}
-                if "scenarios" in sim_counts:
-                    counts["scenarios"] = int(sim_counts["scenarios"])
-            except UpstreamToolError as exc:
+            replay_key = (principal.tenant_id, principal.user_id, idempotency_key)
+            if not demo_reset_lock.acquire(blocking=False):
                 raise ProblemError(
-                    503,
-                    "UPSTREAM_UNAVAILABLE",
-                    "sim-world unavailable",
-                    f"Không đặt lại được sim-world: {exc.detail}",
-                ) from exc
+                    409, "INVALID_STATE", "Demo reset running", "Đang khôi phục dữ liệu demo; chờ lần này xong rồi thử lại."
+                )
+            try:  # cache lookup and record stay inside the lock: one key never runs twice
+                now_s = time.monotonic()
+                for key in [k for k, (until, _) in demo_reset_done.items() if until < now_s]:
+                    del demo_reset_done[key]
+                if replay_key not in demo_reset_done:
+                    demo_reset_done[replay_key] = (time.monotonic() + DEMO_RESET_REPLAY_SECONDS, _run_demo_reset())
+                content = demo_reset_done[replay_key][1]
+            finally:
+                demo_reset_lock.release()
+            return JSONResponse(status_code=200, content=content)
 
-            return JSONResponse(
-                status_code=200,
-                content={"reset_at": fmt_ts(clk.now()), "counts": counts},
-            )
+        # ponytail: per-process lock and replay memory; move both to the DB if merchant-api scales out.
+        demo_reset_lock = threading.Lock()
+        demo_reset_done: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+        def _reseed_core() -> dict[str, Any]:
+            """Truncate + reseed core in one transaction. core-worker may hold row locks on the tables (it keeps
+            investigating seed invoices), so wait a bounded time for TRUNCATE's lock and retry on lock timeout
+            or deadlock instead of failing the whole reset on the first click."""
+            for attempt in range(1, cfg.demo_reset_core_attempts + 1):
+                try:
+                    with admin_database.connect() as conn:
+                        conn.execute(f"SET LOCAL lock_timeout = {int(cfg.demo_reset_lock_timeout_ms)}")
+                        return load_core_seed(conn, seed_dir=cfg.seed_dir, reset=True)
+                except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+                    if attempt == cfg.demo_reset_core_attempts:
+                        raise
+                    logger.warning("Demo reset: core tables busy (attempt %s), retrying", attempt, exc_info=True)
+                    time.sleep(0.2 * attempt)
+            raise AssertionError("unreachable")
+
+        def _run_demo_reset() -> dict[str, Any]:
+            # Order matters: refuse while a payment is in flight before anything is destroyed, then empty
+            # the sim inbox so core-worker cannot ingest an old message mid-reset, then Gate's ledger,
+            # then core. A failed step stops here and says what is left.
+            try:
+                gate_adapter.reset_demo(check_only=True)
+            except UpstreamToolError as exc:
+                if exc.code == "INVALID_STATE":
+                    raise ProblemError(
+                        409, "INVALID_STATE", "Payment in flight",
+                        "Còn khoản chi đang chờ kết quả ngân hàng; chưa phần nào được đặt lại. Chờ khoản chi xong rồi thử lại.",
+                    ) from exc
+                raise _demo_reset_failed("Không kiểm được cổng thanh toán; chưa phần nào được đặt lại.") from exc
+            try:
+                sim_res = sim_adapter.reset_scenario(dataset="demo", seed=42, empty_inbox=True)
+            except UpstreamToolError as exc:
+                raise _demo_reset_failed(
+                    "Chưa rõ đã đặt lại hộp thư mô phỏng hay chưa; dữ liệu PayMatch và cổng thanh toán chưa bị đụng tới."
+                    if _timed_out(exc) else
+                    "Không đặt lại được thế giới mô phỏng (hộp thư, đồng hồ); chưa phần nào được đặt lại."
+                ) from exc
+            except Exception as exc:  # the call went out but the answer is unreadable
+                raise _demo_reset_failed(
+                    "Chưa rõ đã đặt lại hộp thư mô phỏng hay chưa; dữ liệu PayMatch và cổng thanh toán chưa bị đụng tới."
+                ) from exc
+            try:
+                sim_counts = {k: int(v) for k, v in sim_res["counts"].items()}
+                leftover = sum(sim_counts[k] for k in DEMO_RESET_EMPTY_SIM_COUNTS)
+            except Exception as exc:
+                raise _demo_reset_failed(
+                    "Chưa rõ đã đặt lại hộp thư mô phỏng hay chưa; dữ liệu PayMatch và cổng thanh toán chưa bị đụng tới."
+                ) from exc
+            if leftover:
+                raise _demo_reset_failed(
+                    "Thế giới mô phỏng vẫn còn thư hoặc tin nhắn được giao sẵn; cổng thanh toán và dữ liệu PayMatch chưa bị đụng tới."
+                )
+            try:
+                gate_adapter.reset_demo()
+            except UpstreamToolError as exc:
+                if exc.code == "INVALID_STATE":  # a payment started between the check and the reset
+                    raise ProblemError(
+                        409, "INVALID_STATE", "Payment in flight",
+                        "Đã làm trống hộp thư mô phỏng nhưng còn khoản chi đang chờ kết quả ngân hàng; "
+                        "cổng thanh toán và dữ liệu PayMatch chưa bị đặt lại. Chờ khoản chi xong rồi thử lại.",
+                    ) from exc
+                raise _demo_reset_failed(
+                    "Đã làm trống hộp thư mô phỏng nhưng chưa rõ cổng thanh toán đã được đặt lại hay chưa; "
+                    "dữ liệu PayMatch chưa bị đụng tới." if _timed_out(exc) else
+                    "Đã làm trống hộp thư mô phỏng nhưng không đặt lại được cổng thanh toán; "
+                    "lệnh chi và dữ liệu PayMatch cũ vẫn còn."
+                ) from exc
+            try:
+                counts = _reseed_core()
+            except Exception as exc:
+                logger.exception("Demo reset: core truncate + reseed failed")
+                raise _demo_reset_failed(
+                    "Đã đặt lại thế giới mô phỏng và cổng thanh toán nhưng không đặt lại được dữ liệu PayMatch "
+                    "(hóa đơn, hội thoại cũ vẫn còn)."
+                ) from exc
+            if "scenarios" in sim_counts:
+                counts["scenarios"] = sim_counts["scenarios"]
+            return {"reset_at": fmt_ts(clk.now()), "counts": counts}
 
     from core.entrypoints.merchant_money import install_money_routes
     install_money_routes(app, settings=cfg, database=database, gate=gate_adapter, sim=sim_adapter, clock=clk, require_roles=require_roles)
 
     return app
+
+
+DEMO_RESET_REPLAY_SECONDS = 600
+DEMO_RESET_EMPTY_SIM_COUNTS = ("delivered_inbox_messages", "delivered_bills", "delivered_chat_messages")
+
+
+def _timed_out(exc: BaseException) -> bool:
+    return isinstance(exc, UpstreamToolError) and exc.code == "UPSTREAM_TIMEOUT"
+
+
+def _demo_reset_failed(detail: str) -> ProblemError:
+    return ProblemError(503, "UPSTREAM_UNAVAILABLE", "Demo reset incomplete", f"{detail} Hãy thử lại.")
 
 
 def main() -> None:

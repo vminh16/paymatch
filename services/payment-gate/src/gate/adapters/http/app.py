@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from gate.adapters.http.errors import HttpProblemError, build_problem_response
-from gate.adapters.http.routes import router
+from gate.adapters.http.routes import demo_router, router
 from gate.adapters.http.serializers import to_gate_reason, to_payment_intent
 from gate.adapters.postgres.ledger_store import PostgresLedgerStore
 from gate.adapters.postgres.migrator import apply_migrations
@@ -116,6 +116,7 @@ def create_app(
     app.state.settings = cfg
     app.state.service = service
     app.state.poller = poller
+    app.state.ledger_store = l_store
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -269,6 +270,8 @@ def create_app(
         )
 
     app.include_router(router)
+    if cfg.demo_mode:
+        app.include_router(demo_router)
     return app
 
 

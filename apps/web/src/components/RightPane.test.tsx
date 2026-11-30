@@ -588,8 +588,9 @@ it('offers manual entry instead of approving an unknown PDF amount', async () =>
   await showInvoice('inv_cups_0412')
   expect(screen.queryByRole('button', {name:/^Duyệt /})).toBeNull()
   expect(screen.getByText(/receipt.pdf/)).toHaveTextContent('09:03:00 30/11/2026')
-  expect(screen.getByText(/^Lá Xanh Quán 01 - Đồng Khởi · hạn/)).toBeVisible()
-  expect(screen.getByRole('button', {name:/^Từ chối$/})).toBeVisible()
+  // Motion transition may still be running: wait for it rather than racing it.
+  await waitFor(() => expect(screen.getByText(/^Lá Xanh Quán 01 - Đồng Khởi · hạn/)).toBeVisible())
+  await waitFor(() => expect(screen.getByRole('button', {name:/^Từ chối$/})).toBeVisible())
   await screen.findByRole('heading', {name:'Nhập số liệu từ ảnh hoặc PDF'})
   fireEvent.click(screen.getByRole('button', {name:/^Nhập số liệu$/}))
   expect(scroll).toHaveBeenCalled()
@@ -638,7 +639,7 @@ it('preserves a UUID-shaped user upload name through merchant mapping', async ()
   const filename = 'manual-entry-6af9eda4-56af-4637-95dd-fca293e9b8e8.pdf'
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/invoices/inv_cups_0412' ? Promise.resolve(new Response(JSON.stringify({...original,source:'upload',symbol:'',number:'',original_filename:filename}))) : fakeFetch(url,init)))
   await showInvoice('inv_cups_0412')
-  expect(screen.getByText(filename)).toBeVisible()
+  await waitFor(() => expect(screen.getByText(filename)).toBeVisible()) // Motion transition may still be running
 })
 
 it('keeps numbered invoice titles used by sidebar chat and queue unchanged', async () => {

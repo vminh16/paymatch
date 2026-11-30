@@ -971,6 +971,41 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /gate/demo:reset:
+    post:
+      operationId: resetDemoLedger
+      x-allowed-callers:
+        - merchant-api
+      summary: Xóa sạch dữ liệu ledger demo (chỉ khi DEMO_MODE=true)
+      description: |
+        Chỉ mount khi Gate chạy `DEMO_MODE=true`; ngoài demo route không tồn tại (`404`).
+        Bên gọi được phép: **chỉ `merchant-api`** (bước 2 của `POST /m/demo:reset`).
+        Xóa mọi dòng dữ liệu của schema `ledger` (payment intent, token, escrow, invoice claim,
+        bút toán, ngân sách ngày, nhật ký rail, outbox) qua hàm hẹp `ledger.truncate_for_demo_reset()`;
+        giữ `ledger.schema_migrations`. Một DB demo chỉ chứa tenant demo.
+        Hàm từ chối nếu DB không mang dấu demo `paymatch.demo_mode = on` (chỉ bước core-migrate của compose demo đặt khi `DEMO_MODE=true`) → `503`;
+        còn khoản chi `executing` hoặc cọc `pending`/đang release-refund → `409 INVALID_STATE` (lý do tiếng Việt).
+        `check_only=true`: chỉ kiểm điều kiện đó, không xóa gì (`204` nếu đặt lại được); core gọi bước này trước mọi thao tác xóa.
+      tags: [System]
+      parameters:
+        - name: check_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '204':
+          description: Ledger demo đã trống
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
 components:
   securitySchemes:
     ServiceKeyAuth:

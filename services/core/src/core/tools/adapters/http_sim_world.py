@@ -138,11 +138,13 @@ class HttpSimWorldAdapter:
         assert isinstance(data, dict)
         return data
 
-    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42) -> dict[str, Any]:
+    def reset_scenario(
+        self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False
+    ) -> dict[str, Any]:
         data = self._request(
             "POST",
             "/scenario:reset",
-            json_body={"dataset": dataset, "seed": seed},
+            json_body={"dataset": dataset, "seed": seed, "empty_inbox": empty_inbox},
         )
         assert isinstance(data, dict)
         return data

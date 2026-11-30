@@ -239,10 +239,14 @@ class StubGate:
     def get_escrow(self, *, escrow_id: str):
         return self.escrows.get(escrow_id)
 
+    def reset_demo(self, *, check_only: bool = False) -> None:
+        pass
+
 
 class StubSim:
-    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42):
-        return {"loaded_at": "2026-11-26T08:00:00+07:00", "counts": {"scenarios": 49}}
+    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False):
+        return {"loaded_at": "2026-11-26T08:00:00+07:00", "counts": {
+            "scenarios": 49, "delivered_inbox_messages": 0, "delivered_bills": 0, "delivered_chat_messages": 0}}
 
     def __getattr__(self, name: str):
         raise AssertionError(f"Unexpected sim call: {name}")
@@ -617,6 +621,161 @@ def test_mark_notification_read(
         visible_id: read_at,
         private_id: None,
     }
+
+
+_UPSTREAM = {"down": "UPSTREAM_UNAVAILABLE", "timeout": "UPSTREAM_TIMEOUT", "busy": "INVALID_STATE"}
+EMPTY_SIM_COUNTS = {"scenarios": 49, "delivered_inbox_messages": 0, "delivered_bills": 0, "delivered_chat_messages": 0}
+
+
+class _RecordingResetSim(StubSim):
+    def __init__(self, log: list, fail: str | None = None, during=None) -> None:
+        self.log, self.fail, self.during = log, fail, during
+
+    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False):
+        self.log.append(("sim", empty_inbox))
+        if self.during:
+            self.during()
+        if self.fail == "leftover":
+            return {"counts": {**EMPTY_SIM_COUNTS, "delivered_bills": 4}}
+        if self.fail == "garbage":
+            raise ValueError("not json")
+        if self.fail == "nocounts":
+            return {"loaded_at": "2026-11-26T08:00:00+07:00"}
+        if self.fail:
+            raise UpstreamToolError(_UPSTREAM[self.fail], "x")
+        return {"loaded_at": "2026-11-26T08:00:00+07:00", "counts": EMPTY_SIM_COUNTS}
+
+
+class _RecordingResetGate(StubGate):
+    def __init__(self, log: list, db: Database, fail: str | None = None) -> None:
+        super().__init__(db=db)
+        self.log, self.fail = log, fail
+
+    def reset_demo(self, *, check_only: bool = False) -> None:
+        self.log.append(("gate_check",) if check_only else ("gate",))
+        if self.fail == "busy" and check_only:
+            raise UpstreamToolError("INVALID_STATE", "x")
+        if self.fail and self.fail != "busy" and not check_only:
+            raise UpstreamToolError(_UPSTREAM[self.fail], "x")
+
+
+@pytest.mark.db
+def test_demo_reset_order_sim_empty_inbox_then_gate_then_core_and_partial_failure_is_503(
+    seeded_db: Database, merchant_db: Database, migrator_db: Database, fixed_clock: FixedClock
+) -> None:
+    idp = FakeIdentityProvider()
+
+    def run(sim_fail: str | None = None, gate_fail: str | None = None, key: str = "k", app_client=None, during=None):
+        log: list = []
+        cfg = CoreSettings(database_url=merchant_db.dsn, demo_mode=True, seed_dir=DEMO_SEED_DIR)
+        client = app_client or TestClient(create_merchant_app(
+            cfg, db=merchant_db, admin_db=migrator_db,
+            sim_world=_RecordingResetSim(log, fail=sim_fail, during=during),
+            gate_client=_RecordingResetGate(log, seeded_db, fail=gate_fail),
+            jwks_verifier=StaticJwksVerifier(idp.jwks()), clock=fixed_clock,
+        ))
+        tok = client.post(
+            "/m/auth/session", json={"momo_token": idp.issue_momo_token(OWNER_A, TENANT_A)}
+        ).json()["session_jwt"]
+        with migrator_db.connect() as conn:
+            conn.execute("UPDATE core.tenants SET name = 'chua-reset' WHERE tenant_id = %s", (TENANT_A,))
+        r = client.post("/m/demo:reset", json={}, headers={"Authorization": f"Bearer {tok}", "Idempotency-Key": key})
+        with migrator_db.connect() as conn:
+            name = conn.execute("SELECT name FROM core.tenants WHERE tenant_id = %s", (TENANT_A,)).fetchone()["name"]
+        return r, log, name, client
+
+    r, log, name, client = run()
+    assert r.status_code == 200 and log == [("gate_check",), ("sim", True), ("gate",)] and name != "chua-reset"
+    # Same key again: the first result comes back and nothing is wiped a second time.
+    r2, _, name, _ = run(app_client=client)
+    assert r2.status_code == 200 and r2.json() == r.json() and name == "chua-reset"
+    assert log == [("gate_check",), ("sim", True), ("gate",)]
+
+    r, log, name, _ = run(gate_fail="down")
+    assert r.status_code == 503 and log == [("gate_check",), ("sim", True), ("gate",)] and name == "chua-reset"
+    assert "cổng thanh toán" in r.json()["detail"] and "UPSTREAM" not in r.json()["detail"]
+
+    # A payment in flight is found before anything is destroyed: sim, Gate and core stay untouched.
+    r, log, name, _ = run(gate_fail="busy")
+    assert r.status_code == 409 and name == "chua-reset" and log == [("gate_check",)]
+    assert "chưa phần nào được đặt lại" in r.json()["detail"]
+
+    r, _, name, _ = run(gate_fail="timeout")
+    assert r.status_code == 503 and "chưa rõ" in r.json()["detail"] and name == "chua-reset"
+
+    r, log, name, _ = run(sim_fail="down")
+    assert r.status_code == 503 and log == [("gate_check",), ("sim", True)] and name == "chua-reset"
+    assert "chưa phần nào" in r.json()["detail"]
+
+    r, _, _, _ = run(sim_fail="timeout")
+    assert r.status_code == 503 and "Chưa rõ" in r.json()["detail"]
+
+    for bad in ("leftover", "garbage", "nocounts"):
+        r, log, name, _ = run(sim_fail=bad)
+        assert r.status_code == 503 and log == [("gate_check",), ("sim", True)] and name == "chua-reset", bad
+        if bad != "leftover":
+            assert "Chưa rõ đã đặt lại hộp thư" in r.json()["detail"], bad
+
+    # A second reset while one is running is refused, not run in parallel.
+    holder: dict = {}
+
+    def second_call() -> None:
+        tok = holder["client"].post(
+            "/m/auth/session", json={"momo_token": idp.issue_momo_token(OWNER_A, TENANT_A)}
+        ).json()["session_jwt"]
+        holder["inner"] = holder["client"].post(
+            "/m/demo:reset", json={}, headers={"Authorization": f"Bearer {tok}", "Idempotency-Key": "k1"}
+        )
+
+    cfg = CoreSettings(database_url=merchant_db.dsn, demo_mode=True, seed_dir=DEMO_SEED_DIR)
+    holder["client"] = TestClient(create_merchant_app(
+        cfg, db=merchant_db, admin_db=migrator_db, sim_world=_RecordingResetSim([], during=second_call),
+        gate_client=_RecordingResetGate([], seeded_db), jwks_verifier=StaticJwksVerifier(idp.jwks()), clock=fixed_clock,
+    ))
+    r, _, _, _ = run(key="k1", app_client=holder["client"])
+    assert r.status_code == 200
+    assert holder["inner"].status_code == 409 and "Đang khôi phục" in holder["inner"].json()["detail"]
+
+
+@pytest.mark.db
+def test_demo_reset_core_step_waits_out_a_worker_row_lock_and_reports_root_cause(
+    seeded_db: Database, merchant_db: Database, migrator_db: Database, fixed_clock: FixedClock, caplog
+) -> None:
+    """core-worker holding a row lock (as when agents investigate seed invoices) must not make one click fail."""
+    import threading
+
+    idp = FakeIdentityProvider()
+
+    def reset_with(attempts: int, hold_s: float):
+        cfg = CoreSettings(database_url=merchant_db.dsn, demo_mode=True, seed_dir=DEMO_SEED_DIR,
+                           demo_reset_lock_timeout_ms=200, demo_reset_core_attempts=attempts)
+        client = TestClient(create_merchant_app(
+            cfg, db=merchant_db, admin_db=migrator_db, sim_world=_RecordingResetSim([]),
+            gate_client=_RecordingResetGate([], seeded_db), jwks_verifier=StaticJwksVerifier(idp.jwks()), clock=fixed_clock,
+        ))
+        tok = client.post("/m/auth/session", json={"momo_token": idp.issue_momo_token(OWNER_A, TENANT_A)}).json()["session_jwt"]
+        locked = threading.Event()
+
+        def worker_tx() -> None:
+            with migrator_db.connect() as conn:
+                conn.execute("SELECT 1 FROM core.tenants WHERE tenant_id = %s FOR UPDATE", (TENANT_A,))
+                locked.set()
+                time.sleep(hold_s)
+
+        holder = threading.Thread(target=worker_tx)
+        holder.start()
+        locked.wait(5)
+        r = client.post("/m/demo:reset", json={}, headers={"Authorization": f"Bearer {tok}", "Idempotency-Key": f"k{attempts}"})
+        holder.join()
+        return r
+
+    # The lock outlives one 200 ms wait but not the retries: the single click succeeds.
+    assert reset_with(attempts=6, hold_s=0.8).status_code == 200
+    # Retries exhausted: honest 503 and the root error is in the log.
+    with caplog.at_level("ERROR"):
+        r = reset_with(attempts=1, hold_s=1.0)
+    assert r.status_code == 503 and "không đặt lại được dữ liệu PayMatch" in r.json()["detail"]
+    assert any("core truncate + reseed failed" in rec.message and rec.exc_info for rec in caplog.records)
 
 
 @pytest.mark.db

@@ -245,6 +245,29 @@ test('settings: theme dark/light, accent, avatar kind; persisted per user; sign-
   err.expectNone()
 })
 
+test('demo dock reads the real scenario catalog and business clock; reset needs a confirm (reset stubbed)', async ({ page }) => {
+  const err = watchErrors(page)
+  let resets = 0
+  await page.route('**/m/demo:reset', (route) => { resets++; return route.fulfill({ json: { reset_at: '2026-11-26T08:00:00+07:00', counts: {} } }) })
+  await signIn(page)
+  await page.getByRole('button', { name: 'Bảng điều khiển demo' }).click()
+  const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
+  await expect(dock).toContainText('Giờ nghiệp vụ: ')
+  await expect(dock.getByRole('button', { name: /Cà phê hạt 26,5 triệu/ })).toBeVisible()
+  await expect(dock).not.toContainText('BRD_01')
+  await expect(dock).not.toContainText('Quẹt thẻ ảo')
+  await expect(dock.getByRole('button', { name: /Làm trong console MoMo/ })).toBeDisabled()
+  await shot(page, '15-demo-dock-open')
+  await dock.getByRole('button', { name: 'Khôi phục dữ liệu demo' }).click()
+  expect(resets).toBe(0)
+  const reloaded = page.waitForEvent('load')
+  await dock.getByRole('button', { name: 'Khôi phục', exact: true }).click()
+  await reloaded // success reloads the page so the event stream restarts from the new sequence
+  expect(resets).toBe(1)
+  await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
+  err.expectNone()
+})
+
 // shortcut: still drives the sandbox invoices; restore against the merchant API at wiring step 12.
 test.fixme('demo dock: cross alert pulls the scheduled bread invoice back and demands a verification call', async ({ page }) => {
   const err = watchErrors(page)

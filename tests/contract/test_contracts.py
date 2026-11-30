@@ -131,6 +131,7 @@ EXPECTED_GATE_PATHS = {
     "/gate/escrows/{escrow_id}",
     "/gate/escrows/{escrow_id}:release",
     "/gate/escrows/{escrow_id}:refund",
+    "/gate/demo:reset",
 }
 
 EVENT_ENVELOPE_REQUIRED = {
@@ -1219,6 +1220,7 @@ def test_negative_constraints_i3_capability_tokens_and_gate_caller_matrix():
         ("get", "/gate/escrows/{escrow_id}"): {"merchant-api", "core-worker"},
         ("post", "/gate/escrows/{escrow_id}:release"): {"core-worker"},
         ("post", "/gate/escrows/{escrow_id}:refund"): {"core-worker"},
+        ("post", "/gate/demo:reset"): {"merchant-api"},
     }
     seen: dict[tuple[str, str], set[str]] = {}
     for path, path_item in gate_spec["paths"].items():

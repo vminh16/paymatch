@@ -35,6 +35,7 @@ from gate.adapters.http.serializers import (
     to_payment_intent_page,
 )
 from gate.application.service import PaymentGateService
+from gate.ports.ledger_store import DemoResetBusyError
 
 router = APIRouter(prefix="/gate")
 
@@ -329,3 +330,34 @@ def refund_escrow(
         trace_id=_extract_trace_id(traceparent),
     )
     return to_escrow(escrow)
+
+
+# --- Demo reset (included by create_app ONLY when DEMO_MODE=true) ---
+
+demo_router = APIRouter(prefix="/gate")
+
+
+@demo_router.post(
+    "/demo:reset",
+    status_code=204,
+    tags=["System"],
+    dependencies=[Depends(require_caller("merchant-api"))],
+)
+def reset_demo_ledger(request: Request, check_only: bool = Query(default=False)) -> Response:
+    try:
+        request.app.state.ledger_store.reset_demo_data(check_only=check_only)
+    except DemoResetBusyError as exc:
+        raise HttpProblemError(
+            status=409,
+            code="INVALID_STATE",
+            title="Payment in flight",
+            detail="Đang có khoản chi hoặc cọc chưa có kết quả từ ngân hàng; chờ xong rồi mới đặt lại demo.",
+        ) from exc
+    except Exception as exc:
+        raise HttpProblemError(
+            status=503,
+            code="UPSTREAM_UNAVAILABLE",
+            title="Ledger reset failed",
+            detail="Không đặt lại được sổ cái của cổng thanh toán.",
+        ) from exc
+    return Response(status_code=204)

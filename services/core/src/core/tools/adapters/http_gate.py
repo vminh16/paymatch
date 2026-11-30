@@ -131,6 +131,15 @@ class HttpGateAdapter:
             return resp.json()
         raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate :{action} HTTP {resp.status_code}")
 
+    def reset_demo(self, *, check_only: bool = False) -> None:
+        resp = self._request(
+            "POST", "/demo:reset", params={"check_only": "true"} if check_only else None, timeout_s=self._execute_timeout_s
+        )
+        if resp.status_code == 409:
+            raise UpstreamToolError("INVALID_STATE", "gate /demo:reset: payment in flight")
+        if resp.status_code != 204:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /demo:reset HTTP {resp.status_code}")
+
     def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
         from pydantic import ValidationError
         from paymatch_contracts.gate import SettledPaymentsResponse

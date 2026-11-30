@@ -57,7 +57,7 @@ ToolResult:
 | `price_history` | procurement | giá các lần mua trước | trusted |
 | `purchase_orders`, `goods_receipts`, `payables_ledger` | accounts-payable, treasury | chứng từ liên quan | trusted |
 | `three_way_match` | accounts-payable | kết quả đối chiếu PO ↔ phiếu nhập ↔ hóa đơn | trusted |
-| `inbox`, `chat_messages` | fraud-control | thư/tin nhắn liên quan hóa đơn hoặc NCC | **untrusted** |
+| `inbox`, `chat_messages` | fraud-control | thư/tin nhắn liên quan hóa đơn hoặc NCC. "Liên quan" chỉ theo bằng chứng: thư đã giao hóa đơn này; thư từ email đã đăng ký của NCC hoặc tên miền nhái chứa tên miền đó; số điện thoại đã lưu; hoặc nội dung nêu ký hiệu/số hóa đơn (nguyên token), MST người bán, **tên đầy đủ** NCC (bỏ loại hình) hoặc thương hiệu trong email NCC. Một từ lẻ của tên ("xanh", "việt") không tính (T12a) | **untrusted** |
 | `vendor_registry` | fraud-control, tax | NCC, TK đã xác minh, SĐT lưu sẵn | trusted |
 | `cross_alerts` | fraud-control | indicator khớp cảnh báo chéo | trusted |
 | `einvoice_portal`, `tax_id_lookup`, `tax_risk_list` | tax | kết quả tra cổng HĐĐT (`tthai` 1–6, `ttxly` 0–8, `bhphap`), 10 mã trạng thái MST (`TT 90/2026`: `00`–`10` trừ `08`), có trong DS doanh nghiệp rủi ro | trusted |

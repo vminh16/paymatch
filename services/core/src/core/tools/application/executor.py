@@ -773,14 +773,16 @@ def _dispatch_tool(
             raise UpstreamToolError("INVALID_INPUT", "Cần chọn hóa đơn trong quán được phép xem để đọc thư hoặc tin nhắn.")
         vendor_phone: str | None = None
         vendor_name_c: str | None = None
+        vendor_email_c: str | None = None
         if inv is not None and inv.get("vendor_id"):
             v = conn.execute(
-                "SELECT phone_on_file, name FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s",
+                "SELECT phone_on_file, name, email FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s",
                 (tid, inv["vendor_id"]),
             ).fetchone()
             if v:
                 vendor_phone = v.get("phone_on_file")
                 vendor_name_c = v.get("name")
+                vendor_email_c = v.get("email")
 
         threads = sim_world.get_chat_threads(tenant_ref=tid)
         since_str = fmt_ts(inp.get("since"))
@@ -792,6 +794,7 @@ def _dispatch_tool(
                 msgs,
                 vendor_phone=vendor_phone,
                 vendor_name=vendor_name_c,
+                vendor_email=vendor_email_c,
                 invoice_symbol=inv.get("symbol"),
                 invoice_number=inv.get("number"),
                 invoice_number_norm=inv.get("number_norm"),

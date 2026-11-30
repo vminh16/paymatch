@@ -945,6 +945,38 @@ def test_scenario_catalog_clock_advance_and_reset_reloads_state(
     assert state_after["inbox_count"] == 5
 
 
+def test_catalog_names_the_chain_that_receives_each_invoice(client: TestClient) -> None:
+    cat = {s["template_id"]: s for s in client.get("/sim/scenario/catalog").json()}
+    assert cat["BRD_01_COFFEE_26M5"]["tenant_name"] == "Chuỗi Lá Xanh"
+    assert cat["BRD_06_WATER_STORE3_4M2"]["tenant_name"] == "Chuỗi Lá Xanh"
+    assert cat["TRAP_02_CROSS_ALERT_TENANT_B"]["tenant_id"] != cat["BRD_01_COFFEE_26M5"]["tenant_id"]
+    assert cat["TRAP_02_CROSS_ALERT_TENANT_B"]["tenant_name"]
+    assert cat["SCAM_CEO_ZALO_CLONE"]["tenant_id"] is None
+
+
+def test_reset_with_empty_inbox_delivers_nothing_until_a_scenario_is_sent(client: TestClient) -> None:
+    """Decision 5A: after a demo reset the inbox is empty; scenarios are sent one by one from the dock."""
+    r = client.post("/sim/scenario:reset", json={"dataset": "demo", "seed": 42, "empty_inbox": True})
+    assert r.status_code == 200
+    state = client.get("/sim/scenario/state").json()
+    assert state["inbox_count"] == 0 and state["bills_count"] == 0
+    counts = r.json()["counts"]
+    assert (counts["delivered_inbox_messages"], counts["delivered_bills"], counts["delivered_chat_messages"]) == (0, 0, 0)
+    default = client.post("/sim/scenario:reset", json={"dataset": "demo", "seed": 42}).json()["counts"]
+    assert default["delivered_inbox_messages"] == 5 and default["delivered_bills"] == 4
+    assert default["delivered_chat_messages"] > 0
+    client.post("/sim/scenario:reset", json={"dataset": "demo", "seed": 42, "empty_inbox": True})
+    assert client.post("/sim/scenario/invoices:send", json={"template_id": "BRD_02_MILK_31M_ZALO_PAYEE"}).json()["chat_message_ids"]
+    client.post("/sim/scenario:reset", json={"dataset": "demo", "seed": 42, "empty_inbox": True})
+
+    sent = client.post("/sim/scenario/invoices:send", json={"template_id": "BRD_03_CUPS_SHRINKFLATION"})
+    assert sent.status_code == 200
+    assert client.get("/sim/scenario/state").json()["inbox_count"] == 1
+
+    client.post("/sim/scenario:reset", json={"dataset": "demo", "seed": 42})
+    assert client.get("/sim/scenario/state").json()["inbox_count"] == 5
+
+
 def test_inbox_cursor_from_before_reset_restarts_instead_of_stalling(client: TestClient, demo_ids: dict[str, Any]) -> None:
     """A poller keeps its cursor across /sim/scenario:reset; an unknown cursor must not hide new mail forever."""
     mailbox = json.loads((DEMO_DIR / "inbox" / "messages.json").read_text(encoding="utf-8"))["messages"][0]["mailbox"]

@@ -73,6 +73,17 @@ class LedgerStore(Protocol):
 
     def check_required_relations(self) -> bool: ...
 
+    def reset_demo_data(self, *, check_only: bool = False) -> None:
+        """Empty every ledger data table (POST /gate/demo:reset, DEMO_MODE only); check_only changes nothing.
+
+        Raises DemoResetBusyError while a payment or escrow is still in flight at the rail.
+        """
+        ...
+
+
+class DemoResetBusyError(Exception):
+    """A payment or escrow is still executing at the rail; the demo ledger must not be wiped."""
+
     def has_settled_ledger_for_invoice(self, invoice_id: str) -> bool: ...
 
     def is_approval_tainted(self, approval_id: str) -> bool:

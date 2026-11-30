@@ -75,9 +75,9 @@ Sự kiện phía rail (thẻ bị quẹt sai, chuyển khoản xong) được s
 
 | Method | Path | Body → Kết quả |
 |---|---|---|
-| POST | `/sim/scenario:reset` | `{dataset: string, seed: integer}` → `{loaded_at, counts}` |
+| POST | `/sim/scenario:reset` | `{dataset: string, seed: integer, empty_inbox?: boolean = false}` → `{loaded_at, counts}`. `empty_inbox: true` bỏ qua email, hóa đơn điện nước và tin chat `delivered_by_default` (mẫu vẫn gửi được); `counts` có `delivered_inbox_messages`, `delivered_bills`, `delivered_chat_messages` (quyết định 5A, `POST /m/demo:reset` dùng) |
 | GET | `/sim/scenario/state` | đồng hồ, số tin trong hộp thư, ví, thẻ |
-| GET | `/sim/scenario/catalog` | `[{template_id, title, expected_severity, expected_reason_codes}]` (6 kịch bản BRD §14, Bẫy cuối, ca tấn công) |
+| GET | `/sim/scenario/catalog` | `[{template_id, title, expected_severity, expected_reason_codes, group?, channel?, notes?, tenant_id?, tenant_name?}]` (6 kịch bản BRD §14, Bẫy cuối, ca tấn công). `title` là tiếng Việt dễ đọc, không chứa mã/thẻ (có test quét); `tenant_*` là chuỗi nhận hóa đơn (null nếu kịch bản không có hóa đơn) |
 | POST | `/sim/scenario/invoices:send` | `{template_id, overrides?}` → `{message_id \| bill_id}`. Đặt email kèm XML vào hộp thư, hoặc thêm hóa đơn điện nước |
 | POST | `/sim/scenario/chat-messages` | `{thread_id, text}` → tin nhắn từ phía NCC (ví dụ "đổi TK") |
 | POST | `/sim/scenario/cards/{card_id}:swipe` | `{merchant_id, amount_vnd}` → `{approved: boolean, reason}`. Sai merchant/lần hai → từ chối + webhook `card.authorization_declined` |

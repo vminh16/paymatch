@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { INVOICES } from './test/api-fixtures'
@@ -47,6 +47,16 @@ afterEach(() => vi.unstubAllGlobals())
 const renderApp = () => render(<QueryClientProvider client={new QueryClient()}><App /></QueryClientProvider>)
 
 describe('account', () => {
+  it('opens the invoice the demo dock points at, in the signed-in workspace', async () => {
+    renderApp()
+    fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+    expect(await screen.findByRole('navigation', { name: 'Điều hướng chính' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hỏi Kế toán trưởng về hóa đơn này' })).not.toBeInTheDocument()
+    window.dispatchEvent(new CustomEvent('paymatch.open-invoice', { detail: 'inv_uploaded' }))
+    expect(await screen.findByRole('button', { name: 'Hỏi Kế toán trưởng về hóa đơn này' })).toBeInTheDocument()
+  })
+
   it('signs in, changes theme and accent in settings, then signs out', async () => {
     renderApp()
     fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
@@ -284,6 +294,9 @@ it('T11b opens the original document pane for a PDF upload and retains the local
   fireEvent.click(await screen.findByRole('button',{name:'Tải hóa đơn XML, PDF hoặc ảnh'}))
   expect(document.querySelector('input[type=file]')).toHaveAttribute('accept', '.xml,.pdf,.png,.jpg,.jpeg,.webp,.gif,application/xml,text/xml,application/pdf,image/*')
   fireEvent.change(document.querySelector('input[type=file]')!,{target:{files:[new File(['%PDF-original'],'chung-tu.pdf',{type:'application/pdf'})]}})
-  expect(await screen.findByRole('heading',{name:'Nhập số liệu từ ảnh hoặc PDF'})).toBeVisible()
-  expect(await screen.findByText(/Tải lên chung-tu.pdf.*Chỉ hiển thị/)).toBeVisible()
+  // The pane slides in with Motion; wait for the transition to finish instead of racing it.
+  const heading = await screen.findByRole('heading',{name:'Nhập số liệu từ ảnh hoặc PDF'})
+  await waitFor(() => expect(heading).toBeVisible())
+  const note = await screen.findByText(/Tải lên chung-tu.pdf.*Chỉ hiển thị/)
+  await waitFor(() => expect(note).toBeVisible())
 })

@@ -166,6 +166,16 @@ class InMemoryLedgerStore:
                 settled_at=record.settled_at if entry.get('payment_intent_id') else record.released_at))
         return payments
 
+    def reset_demo_data(self, *, check_only: bool = False) -> None:
+        from gate.ports.ledger_store import DemoResetBusyError
+
+        if any(i.status == PaymentIntentStatus.executing for i in self.intents.values()) or any(
+            e.status == EscrowStatus.pending or e.pending_action for e in self.escrows.values()
+        ):
+            raise DemoResetBusyError()
+        if not check_only:
+            self.__init__()
+
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.intents: dict[str, PaymentIntentRecord] = {}

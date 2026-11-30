@@ -9,7 +9,7 @@ import { AccountMenu, SettingsDialog } from './components/Account'
 import { ChatView } from './components/ChatView'
 import { RightPane, type Pane } from './components/RightPane'
 import { Sidebar } from './components/Sidebar'
-import { DemoDock, DEMO_MODE } from './demo/DemoDock'
+import { DemoDock, DEMO_MODE, OPEN_INVOICE_EVENT } from './demo/DemoDock'
 import { Landing } from './landing/Landing'
 import { SignIn, type SignInKind } from './landing/SignIn'
 import { applyPreferences, DEFAULT_PREFERENCES, loadPreferences, usePreferences, watchSystemTheme } from './lib/preferences'
@@ -78,7 +78,7 @@ export default function App() {
           {session ? <Workspace session={session} onSignOut={signOut} /> : <SignedOut expired={expired} onSignIn={signIn} />}
         </motion.div>
       </AnimatePresence>
-      {DEMO_MODE && <DemoDock />}
+      {DEMO_MODE && <DemoDock session={session} />}
     </>
   )
 }
@@ -112,6 +112,11 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const [draftKey, setDraftKey] = useState(() => sessionStorage.getItem(`paymatch.chat-draft.${user.user_id}`) ?? crypto.randomUUID())
   const [pane, setPane] = useState<Pane | null>(null)
   const [notice, setNotice] = useState<{ id: string; text: string } | null>(null)
+  useEffect(() => {
+    const openInvoice = (e: Event) => setPane({ kind: 'invoice', invoiceId: (e as CustomEvent<string>).detail })
+    window.addEventListener(OPEN_INVOICE_EVENT, openInvoice)
+    return () => window.removeEventListener(OPEN_INVOICE_EVENT, openInvoice)
+  }, [])
   // Persist before sending so reload keeps the draft and idempotency keys.
   const workKey = `paymatch.chat-work.${user.user_id}`
   const [work, setWork] = useState<Record<string, ChatWork>>(() => {
