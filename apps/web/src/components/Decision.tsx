@@ -16,7 +16,7 @@ import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
 import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
-import { FRAUD_SIGNALS, reasonLabel } from '../labels'
+import { FRAUD_SIGNALS, gateReasonLabel, reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
 import { dayLabel, quantity, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
@@ -203,6 +203,11 @@ function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalL
           ? 'Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.'
           : 'Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi duyệt.'
       }</Notice>}
+      {preview?.gate_decision === 'DENY' && (
+        <Notice tone="red" icon={<CircleAlert size={15} />}>
+          <span role="status">Chưa duyệt được: {[...new Set(preview.gate_reasons.map((r) => gateReasonLabel(r.code)))].join(' ') || gateReasonLabel('')}</span>
+        </Notice>
+      )}
       <div className="flex gap-2">
         {renderApprove && <Button variant="primary" className="flex-1" disabled={!preview || approvalLoading || preview.gate_decision === 'DENY' || reviewOnly} onClick={() => setMode('approve')}>
           Duyệt {vnd(invoice.parsed.total_vnd)}
@@ -449,9 +454,18 @@ function PaymentProgress({ steps, error, busy, onPayNow, onCancel }: {
   )
 }
 
-function RealReceipt({ invoice: { invoice_id, payment, approval } }: { invoice: MerchantInvoiceView }) {
+function RealReceipt({ invoice: { invoice_id, payment, approval, escrow } }: { invoice: MerchantInvoiceView }) {
+  // F7: an invoice paid by an escrow release has no transfer intent; its receipt comes from the released escrow.
+  const released = useQuery({
+    queryKey: ['escrow', escrow?.escrow_id],
+    queryFn: () => getEscrow(escrow!.escrow_id),
+    enabled: escrow?.status === 'released' && payment?.status !== 'settled',
+    retry: false,
+  })
+  const viaEscrow = released.data?.status === 'released' && released.data.release_invoice_id === invoice_id ? released.data : null
+  const settledAt = payment?.status === 'settled' ? payment.settled_at : viaEscrow?.released_at ?? payment?.settled_at ?? null
   // The paid amount, payee and memo come from the payment history of the settlement day.
-  const day = payment?.settled_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(payment.settled_at)) : null
+  const day = settledAt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(settledAt)) : null
   const history = useQuery({
     queryKey: ['payments', day, day],
     queryFn: () => http<History>(`/m/payments?from=${day}&to=${day}`),
@@ -461,11 +475,11 @@ function RealReceipt({ invoice: { invoice_id, payment, approval } }: { invoice: 
   const paid = history.data?.payments.find((p) => p.invoice_id === invoice_id)
   return <>
   <Receipt
-    amount={paid?.amount_vnd}
+    amount={paid?.amount_vnd ?? viaEscrow?.amount_vnd}
     payee={paid?.vendor_name}
     memo={paid?.transfer_memo ?? undefined}
-    channel={payment ? CHANNEL[payment.channel] : undefined}
-    time={payment?.settled_at ? merchantTime(payment.settled_at) : undefined}
+    channel={viaEscrow ? CHANNEL.escrow : payment ? CHANNEL[payment.channel] : undefined}
+    time={settledAt ? merchantTime(settledAt) : undefined}
     approved={approval && approval.status !== 'superseded' ? `${APPROVAL_LABEL[approval.method]} · ${merchantTime(approval.created_at)}` : undefined}
   />
   {day && history.isPending && <p className="text-[12.5px] text-muted">Đang tải số tiền, người nhận và nội dung chuyển khoản…</p>}

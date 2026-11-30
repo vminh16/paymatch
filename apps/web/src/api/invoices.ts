@@ -30,6 +30,7 @@ export type ApiInvoice = ApiInvoiceSummary & {
   escrow: { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed' } | null
   purchase_order_id: string | null
   rejection?: { reason_code: string; at: string } | null
+  brief_outdated?: string | null
   payment: {
     payment_intent_id: string; status: 'created' | 'authorized' | 'executing' | 'settled' | 'failed' | 'expired' | 'denied'
     channel: Channel; settled_at: string | null
@@ -111,7 +112,7 @@ function toFinding(f: ApiFinding, inv: ApiInvoice): Finding {
 const num = (v: string | number) => Number(v)
 
 // The screen components were built on the sandbox record; this maps the API onto it so their markup and motion stay as they are.
-export type MerchantInvoiceView = Invoice & Pick<ApiInvoice, 'allowed_actions' | 'approval' | 'payment' | 'escrow'>
+export type MerchantInvoiceView = Invoice & Pick<ApiInvoice, 'allowed_actions' | 'approval' | 'payment' | 'escrow' | 'brief_outdated'>
 
 export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): MerchantInvoiceView {
   return {
@@ -131,7 +132,7 @@ export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): Merchant
     manual_fields: null,
     messages: inv.untrusted.messages.map((m) => ({ channel: m.channel, from: m.from ?? '', received_at: m.received_at, body: m.body.text })),
     status: inv.status, severity: inv.severity, reason_codes: inv.reason_codes, allowed_actions: inv.allowed_actions,
-    approval: inv.approval, payment: inv.payment, escrow: inv.escrow ?? null,
+    approval: inv.approval, payment: inv.payment, escrow: inv.escrow ?? null, brief_outdated: inv.brief_outdated ?? null,
     findings: findings.map((f) => toFinding(f, inv)),
     brief: inv.brief?.lines.map((l) => l.text) ?? [],
     job_id: inv.brief?.job_id ?? null, due_on: inv.due_on, scheduled_for: inv.scheduled_for,

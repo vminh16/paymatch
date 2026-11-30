@@ -32,7 +32,11 @@ export function BulkEntry({ onOpen }: { onOpen: () => void }) {
   const queue = useApprovalQueue(true)
   if (readSession()?.user.role !== 'owner') return null
   const count = queue.data?.groups.reduce((n, g) => n + g.bulk_approvable_count, 0) ?? 0
-  return <Button variant="outline" className="m-2" disabled={queue.isFetching || !!queue.error || count === 0} onClick={onOpen}>Xem trước duyệt hàng loạt{count > 0 ? ` · ${count} khoản đủ điều kiện` : ''}</Button>
+  const why = queue.error ? 'Chưa tải được hàng chờ duyệt.' : !queue.isFetching && count === 0 ? 'Chưa có khoản nào đủ điều kiện duyệt hàng loạt theo quy tắc chi tiền hiện tại.' : null
+  return <div className="m-2">
+    <Button variant="outline" className="w-full" disabled={queue.isFetching || !!queue.error || count === 0} aria-describedby={why ? 'bulk-why' : undefined} onClick={onOpen}>Xem trước duyệt hàng loạt{count > 0 ? ` · ${count} khoản đủ điều kiện` : ''}</Button>
+    {why && <p id="bulk-why" className="mt-1 text-[12px] text-muted">{why}</p>}
+  </div>
 }
 
 type BulkSnapshot = BatchPreview & { invoices: ApiInvoiceSummary[]; truncated: boolean }

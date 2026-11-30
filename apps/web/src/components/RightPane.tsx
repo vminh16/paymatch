@@ -234,6 +234,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
 
       {invoice.brief.length > 0 && (
         <Section title="Tờ trình">
+          {invoice.brief_outdated && <p role="note" className="mb-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">{invoice.brief_outdated}</p>}
           <ol className="space-y-1.5 text-sm leading-relaxed">
             {invoice.brief.map((line, i) => (
               <li key={i} className="flex gap-2.5">

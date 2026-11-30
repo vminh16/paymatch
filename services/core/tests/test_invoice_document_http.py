@@ -131,7 +131,7 @@ async def test_list_and_detail_keep_stored_upload_identity(document_http, source
     original = h.db.execute
     def execute(sql, params=()):
         if 'FROM core.payment_intent_links' in sql:
-            return SimpleNamespace(fetchone=lambda:None)
+            return SimpleNamespace(fetchone=lambda:None, fetchall=lambda: [])
         result = original(sql, params)
         if 'FROM core.invoices i' in sql and 'LIMIT' in sql and 'd.filename AS original_filename' in sql and 'd.tenant_id = i.tenant_id' in sql:
             return SimpleNamespace(fetchall=lambda:[{**h.db.invoice, 'original_filename':'receipt.pdf', 'received_at':h.db.now}])
@@ -161,7 +161,7 @@ async def test_invoice_detail_validates_rows_with_upload_metadata(document_http)
 
     def execute(sql, params=()):
         if 'FROM core.payment_intent_links' in sql:
-            return SimpleNamespace(fetchone=lambda: None)
+            return SimpleNamespace(fetchone=lambda: None, fetchall=lambda: [])
         result = original(sql, params)
         if 'FROM core.invoice_documents' in sql:
             return SimpleNamespace(fetchone=lambda: {**result.fetchone(), 'filename': 'receipt.pdf'})

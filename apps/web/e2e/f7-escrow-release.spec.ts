@@ -63,6 +63,12 @@ test('F7: escrow held -> delivery invoice linked -> approve (escrow) -> goods re
   await pane.getByRole('button', { name: 'Xác thực và duyệt' }).click()
   await stepUp(page, pane)
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status, { timeout: 60_000 }).toBe('approved')
+  // D-ESCROW-AUTO: the escrow invoice is paid only by the release, never scheduled or paid by transfer.
+  const approved = await apiGet<ApiInvoice>(page, path)
+  expect(approved.allowed_actions).not.toContain('pay_now')
+  expect(approved.allowed_actions).not.toContain('schedule')
+  const seen = new Set<string>()
+  const watch = setInterval(() => { void apiGet<ApiInvoice>(page, path).then((i) => seen.add(i.status)).catch(() => undefined) }, 2_000)
   await shot(page, '40-f7-approved-escrow')
 
   // The store manager confirms the goods on the purchasing pane.
@@ -77,9 +83,14 @@ test('F7: escrow held -> delivery invoice linked -> approve (escrow) -> goods re
 
   await expect.poll(async () => (await apiGet<{ status: string }>(page, `/m/escrows/${escrowId}`)).status, { timeout: 180_000, intervals: [2_000, 5_000] }).toBe('released')
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status, { timeout: 180_000, intervals: [2_000, 5_000] }).toBe('paid')
+  clearInterval(watch)
+  expect([...seen].filter((st) => st === 'scheduled' || st === 'auto_pay_eligible' || st === 'paying'), 'never scheduled or auto-paid').toEqual([])
   await page.reload()
   const paid = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
-  await expect(paid.getByRole('region', { name: 'Biên nhận chi tiền' })).toBeVisible()
+  const receipt = paid.getByRole('region', { name: 'Biên nhận chi tiền' })
+  await expect(receipt).toContainText('Đã chi 8.800.000')
+  await expect(receipt).toContainText('Giải ngân từ cọc tạm giữ')
+  await expect(receipt).toContainText(/Thời gian/)
   await shot(page, '41-f7-released-paid')
   err.expectNone()
 })

@@ -1,7 +1,7 @@
 import { http } from './http'
 import { listAll } from './purchase-orders'
 
-export type Escrow = { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed'; amount_vnd: number; expires_on: string }
+export type Escrow = { escrow_id: string; status: 'pending' | 'held' | 'released' | 'refunded' | 'failed'; amount_vnd: number; expires_on: string; release_invoice_id?: string | null; released_at?: string | null }
 export type EscrowPreview = {
   action_hash: string
   gate_decision: 'ALLOW' | 'REQUIRE_APPROVAL' | 'DENY'

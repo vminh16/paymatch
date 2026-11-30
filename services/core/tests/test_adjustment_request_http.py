@@ -43,6 +43,8 @@ class MemoryDatabase:
             if "rejection_reason_code = %s" in sql:
                 self.invoice["rejection_reason_code"] = params[1]
             row = dict(self.invoice)
+        elif sql.startswith("SELECT line_id, name FROM core.invoice_lines"):
+            row = None
         elif "FROM core.adjustment_requests" in sql:
             row = self.letter
         elif "FROM core.tenants" in sql:
@@ -59,7 +61,7 @@ class MemoryDatabase:
             "INSERT INTO core.outbox", "INSERT INTO core.sse_events",
         )):
             raise AssertionError(f"Unexpected SQL: {sql}")
-        return SimpleNamespace(fetchone=lambda: row)
+        return SimpleNamespace(fetchone=lambda: row, fetchall=lambda: [])
 
 
 @pytest.fixture

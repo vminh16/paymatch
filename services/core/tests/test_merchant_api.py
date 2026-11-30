@@ -481,7 +481,10 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
     assert rej.status_code == 200
     assert rej.json()["invoice"]["status"] == "rejected"
     assert rej.json()["adjustment_request"] is not None
-    assert "CUP-PP500-1000" in rej.json()["adjustment_request"]["body"]
+    letter = rej.json()["adjustment_request"]["body"]
+    # The letter names the goods as the invoice does (no SKU) with plain Vietnamese numbers.
+    assert "CUP-PP500-1000" not in letter and "SKU" not in letter
+    assert 'Mặt hàng "' in letter and ".000000" not in letter
 
     adj_get = client.get(f"/m/invoices/{inv_id}/adjustment-request", headers=acc_hdr)
     assert adj_get.status_code == 200
@@ -3042,3 +3045,73 @@ def test_latest_job_tie_on_business_clock_breaks_by_job_id(invoice_actions, seed
     preview = client.get(f"/m/invoices/{invoice_id}/approval-preview", headers=headers["owner"])
     assert preview.status_code == 200, preview.text
     assert preview.json()["job_id"] == second
+
+
+@pytest.mark.db
+def test_paid_invoice_receipt_uses_the_settled_intent_not_a_newer_denied_one(invoice_actions, seeded_db, fixed_clock, monkeypatch):
+    client, invoice_id, headers = invoice_actions
+    settled, denied, approval_id = new_id("pi"), new_id("pi"), new_id("apv")
+    now = fixed_clock.now()
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'paid' WHERE invoice_id = %s", (invoice_id,))
+        conn.execute(
+            """
+            INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+                                        channel, intent_hash, method, approver_user_id)
+            SELECT %s, i.tenant_id, i.invoice_id, 'consumed', i.total_vnd, va.vendor_account_id, 'bank_transfer', %s, 'single', %s
+            FROM core.invoices i JOIN core.vendor_accounts va ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+            WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1
+            """,
+            (approval_id, "a" * 64, OWNER_A, invoice_id),
+        )
+        conn.execute(
+            "INSERT INTO core.payment_intent_links (payment_intent_id, tenant_id, invoice_id, approval_id, created_at, gate_created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s), (%s, %s, %s, %s, %s, %s)",
+            (settled, TENANT_A, invoice_id, approval_id, now, now,
+             denied, TENANT_A, invoice_id, approval_id, now + timedelta(minutes=1), now + timedelta(minutes=1)),
+        )
+    statuses = {settled: ("settled", now.isoformat()), denied: ("denied", None)}
+    seen = []
+
+    def get_intent(*, payment_intent_id):
+        seen.append(payment_intent_id)
+        status, settled_at = statuses[payment_intent_id]
+        return {"payment_intent_id": payment_intent_id, "status": status, "channel": "bank_transfer", "settled_at": settled_at}
+
+    monkeypatch.setattr(client.app.state.gate, "get_intent", get_intent)
+    detail = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert seen == [denied, settled]
+    assert detail["payment"]["payment_intent_id"] == settled
+    assert detail["payment"]["status"] == "settled"
+
+
+@pytest.mark.db
+def test_brief_is_marked_outdated_after_a_later_system_finding(invoice_actions, seeded_db, fixed_clock):
+    from psycopg.types.json import Jsonb
+
+    client, invoice_id, headers = invoice_actions
+    now = fixed_clock.now()
+    with seeded_db.connect() as conn:
+        job = conn.execute("SELECT job_id FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()["job_id"]
+        conn.execute(
+            "INSERT INTO core.briefs (brief_id, tenant_id, job_id, invoice_id, lines, model, prompt_hash, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, 'm', 'h', %s)",
+            (new_id("brf"), TENANT_A, job, invoice_id,
+             Jsonb([{"text": "Các kiểm tra đều OK, không ngoại lệ.", "provenance": "untrusted", "source": "bot_reason"}]), now),
+        )
+    fresh = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert fresh["brief_outdated"] is None
+    with seeded_db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO core.findings (finding_id, tenant_id, job_id, invoice_id, attempt, bot_id, bot_version, skill_version,
+                                       prompt_hash, severity, severity_reported, reason_codes, reason, evidence, provenance, created_at)
+            VALUES (%s, %s, NULL, %s, 0, 'system', 1, 1, 'cross-alert-reval', 'yellow', 'yellow', ARRAY['CROSS_ALERT_HIT'],
+                    %s, '[]'::jsonb, 'trusted', %s)
+            """,
+            (new_id("fnd"), TENANT_A, invoice_id, Jsonb({"text": "x", "provenance": "untrusted", "source": "bot_reason"}),
+             now + timedelta(minutes=5)),
+        )
+    stale = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert "Tờ trình viết trước kết luận mới" in stale["brief_outdated"]
+    assert "cxa_" not in stale["brief_outdated"]

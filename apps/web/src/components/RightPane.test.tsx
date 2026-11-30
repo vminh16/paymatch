@@ -510,6 +510,26 @@ describe('RightPane', () => {
     expect(screen.queryByText(/cảnh báo chéo/)).toBeNull()
   })
 
+  it('a Gate refusal says why next to the disabled approve button, without ids', async () => {
+    await showDecisionInvoice('inv_cups_0412', { denyCode: 'KILL_SWITCH' })
+    expect(await screen.findByText(/Chưa duyệt được: MoMo đang tạm dừng thanh toán/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Duyệt/ })).toBeDisabled()
+    expect(screen.queryByText(/ksw_|KILL_SWITCH/)).toBeNull()
+  })
+
+  it('an invoice paid by an escrow release shows amount and time from the released escrow', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid', payment: { payment_intent_id: 'pi_denied', status: 'denied', channel: 'escrow', settled_at: null }, escrow: { escrow_id: 'esc_released', status: 'released' } } })
+    const receipt = screen.getByLabelText('Biên nhận chi tiền')
+    await waitFor(() => expect(receipt).toHaveTextContent(/Đã chi 8\.800\.000/))
+    expect(receipt).toHaveTextContent('Giải ngân từ cọc tạm giữ')
+    expect(receipt).toHaveTextContent(/10:15.*27\/11\/2026/)
+  })
+
+  it('marks the brief as outdated when code says newer facts arrived', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { brief_outdated: 'Tờ trình viết trước kết luận mới của hệ thống (ví dụ cảnh báo chéo); xem kết luận hiện tại của từng bot bên dưới.' } })
+    expect(await screen.findByRole('note')).toHaveTextContent('Tờ trình viết trước kết luận mới của hệ thống')
+  })
+
   it('shows a paid receipt when payment details are null', async () => {
     await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid' } })
     expect(screen.getByLabelText('Biên nhận chi tiền')).toHaveTextContent('Đã chi')

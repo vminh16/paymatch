@@ -14,6 +14,22 @@ def adjustment_request_applies(*, vendor_id: str | None, rejection_reason_code: 
     return bool(vendor_id) and rejection_reason_code != "OTHER" and not FRAUD_INDICATOR_REASON_CODES.intersection(reason_codes)
 
 
+def _fmt_qty(value: Any) -> str:
+    """'7.000000' -> '7', '1234.5' -> '1.234,5' (Vietnamese grouping)."""
+    if value is None:
+        return "chưa rõ"
+    d = Decimal(str(value)).normalize()
+    whole, _, frac = f"{d:f}".partition(".")
+    sign = "-" if whole.startswith("-") else ""
+    grouped = f"{int(whole.lstrip('-') or 0):,}".replace(",", ".")
+    return sign + grouped + ("," + frac if frac else "")
+
+
+def _fmt_day(value: Any) -> str:
+    text = str(value or "")
+    return f"{text[8:10]}/{text[5:7]}/{text[0:4]}" if len(text) >= 10 and text[4] == "-" else text
+
+
 def _fmt_vnd(amount: int | None) -> str:
     if amount is None:
         return "0 đ"
@@ -30,13 +46,19 @@ def build_adjustment_request_template(
     price_check_items: Sequence[Mapping[str, Any]] = (),
     three_way_match: Mapping[str, Any] | None = None,
     note: str | None = None,
+    line_names: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Build trusted AdjustmentRequest purely from DB & tool-computed numbers (D3)."""
     vendor_id = vendor["vendor_id"] if vendor else None
     vendor_name = vendor["name"] if vendor else f"NCC MST {invoice.get('seller_tax_id', '')}"
     symbol = invoice.get("symbol") or ""
     number = invoice.get("number") or ""
-    issued_on = invoice.get("issued_on") or ""
+    issued_on = _fmt_day(invoice.get("issued_on"))
+    names = {ln.get("line_id"): ln.get("name") for ln in line_names}
+
+    def item_label(line_id: Any) -> str:
+        # The letter names the goods as the invoice does; internal SKUs stay out of it.
+        return f"Mặt hàng \"{names[line_id]}\"" if names.get(line_id) else "Mặt hàng trên hóa đơn"
     total_str = _fmt_vnd(invoice.get("total_vnd"))
 
     rule = REASON_CODE_RULES.get(reason_code)
@@ -59,10 +81,10 @@ def build_adjustment_request_template(
         if lid:
             cited_lines.append(lid)
         detail_lines.append(
-            f"- SKU {item.get('sku')}: Hợp đồng quy định quy cách {item.get('pack_qty_contract')} "
-            f"(đơn giá {item.get('unit_price_contract')} đ/đơn vị), "
-            f"hóa đơn ghi quy cách {item.get('pack_qty_parsed') or 'chưa rõ'} "
-            f"(đơn giá {item.get('unit_price_invoice')} đ/đơn vị, chênh lệch {item.get('delta_pct')}%)."
+            f"- {item_label(lid)}: Hợp đồng quy định quy cách {_fmt_qty(item.get('pack_qty_contract'))} "
+            f"(đơn giá {_fmt_qty(item.get('unit_price_contract'))} đ/đơn vị), "
+            f"hóa đơn ghi quy cách {_fmt_qty(item.get('pack_qty_parsed'))} "
+            f"(đơn giá {_fmt_qty(item.get('unit_price_invoice'))} đ/đơn vị, chênh lệch {_fmt_qty(item.get('delta_pct'))}%)."
         )
 
     if reason_code == "QUANTITY_ABOVE_NORM" and three_way_match:
@@ -78,8 +100,8 @@ def build_adjustment_request_template(
             if ln.get("line_id"):
                 cited_lines.append(ln["line_id"])
             detail_lines.append(
-                f"- SKU {ln.get('sku') or 'N/A'}: Số lượng hóa đơn {ln.get('invoice_quantity')}, "
-                f"{reference_label} {reference_quantity}, chênh lệch {delta}."
+                f"- {item_label(ln.get('line_id'))}: Số lượng hóa đơn {_fmt_qty(ln.get('invoice_quantity'))}, "
+                f"{reference_label} {_fmt_qty(reference_quantity)}, chênh lệch {_fmt_qty(delta)}."
             )
 
     if not detail_lines:

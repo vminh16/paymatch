@@ -4860,6 +4860,11 @@ components:
               status:
                 $ref: ../schemas/escrow-status.schema.json
           - type: 'null'
+        brief_outdated:
+          description: Câu tiếng Việt do code viết khi tờ trình đã cũ so với dữ liệu hiện tại (kết luận hệ thống mới sau tờ trình, ví dụ cảnh báo chéo, hoặc phiếu nhập hàng xác nhận sau tờ trình); null khi tờ trình còn khớp.
+          type:
+          - string
+          - 'null'
         rejection:
           description: Lý do và thời điểm chủ chuỗi từ chối; null khi hóa đơn không ở trạng thái rejected. Ghi chú tự do không được lưu nên không trả.
           anyOf:

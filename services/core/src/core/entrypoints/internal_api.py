@@ -32,6 +32,7 @@ from core.persistence.job_lease import (
     renew_job_lease,
     verify_active_job_lease_readonly,
 )
+from core.risk.application.escrow_guard import invoice_escrow_linked
 from core.risk.domain.aggregation import (
     FindingInput,
     aggregate_findings,
@@ -690,6 +691,7 @@ def _complete_investigation_job(
         platform_per_invoice_vnd=platform_per_inv,
         is_vendor_suspended=is_suspended,
         now_vn=now,
+        escrow_linked=invoice_escrow_linked(conn, tid, inv.get("purchase_order_id")),
     )
 
     with conn.transaction():

@@ -46,6 +46,7 @@ from core.persistence.contract_items import load_effective_contract_prices
 from core.persistence.db import Database
 from core.persistence.outbox import emit_invoice_status_changed
 from core.persistence.seeder import load_core_seed
+from core.risk.application.escrow_guard import invoice_escrow_linked
 from core.risk.domain.aggregation import REASON_CODE_RULES, SEVERITY_RANK
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
@@ -2151,33 +2152,39 @@ def create_merchant_app(
                 "SELECT mode FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
                 (principal.tenant_id,),
             ).fetchone()
-            # As in the worker, Gate timestamps take precedence over local cache order.
-            link = conn.execute(
+            # As in the worker, Gate timestamps take precedence over local cache order. A settled intent wins over a
+            # newer denied or failed one, so the receipt names the payment that actually moved money.
+            links = conn.execute(
                 """
                 SELECT payment_intent_id FROM core.payment_intent_links
                 WHERE tenant_id = %s AND invoice_id = %s
                 ORDER BY gate_created_at DESC NULLS LAST, created_at DESC
-                LIMIT 1
+                LIMIT %s
                 """,
-                (principal.tenant_id, invoice_id),
-            ).fetchone()
+                # Only a paid invoice looks past the newest intent; otherwise the newest one is the current payment.
+                (principal.tenant_id, invoice_id, 10 if inv["status"] == "paid" else 1),
+            ).fetchall()
             payment = None
-            if link is not None:
+            for link in links:
                 intent_id = link["payment_intent_id"]
                 try:
                     intent = gate_adapter.get_intent(payment_intent_id=intent_id)
                 except UpstreamToolError as exc:
                     logger.warning("Gate intent %s unavailable for invoice %s: %s", intent_id, invoice_id, exc.code)
-                else:
-                    if intent is None:
-                        logger.warning("Gate intent %s missing for invoice %s", intent_id, invoice_id)
-                    else:
-                        payment = {
-                            "payment_intent_id": intent["payment_intent_id"],
-                            "status": intent["status"],
-                            "channel": intent["channel"],
-                            "settled_at": intent["settled_at"],
-                        }
+                    break
+                if intent is None:
+                    logger.warning("Gate intent %s missing for invoice %s", intent_id, invoice_id)
+                    continue
+                current = {
+                    "payment_intent_id": intent["payment_intent_id"],
+                    "status": intent["status"],
+                    "channel": intent["channel"],
+                    "settled_at": intent["settled_at"],
+                }
+                payment = payment or current
+                if intent["status"] == "settled":
+                    payment = current
+                    break
             full = build_full_invoice(
                 conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None, payment=payment,
                 include_upload_metadata=True
@@ -3174,6 +3181,10 @@ def create_merchant_app(
             price_check_items=(pc_row["output"].get("items", []) if pc_row else []),
             three_way_match=(tw_row["output"] if tw_row else None),
             note=note,
+            line_names=[{"line_id": r["line_id"], "name": (r["name"] or {}).get("text")} for r in conn.execute(
+                "SELECT line_id, name FROM core.invoice_lines WHERE tenant_id = %s AND invoice_id = %s",
+                (inv.get("tenant_id"), inv.get("invoice_id")),
+            ).fetchall()] if inv.get("invoice_id") else [],
         )
         if persist:
             conn.execute(
@@ -3332,6 +3343,11 @@ def create_merchant_app(
                                    "Nhập số liệu từ ảnh hoặc PDF trước khi duyệt hoặc chi tiền.")
             if target_status == "scheduled":
                 _require_payment_mandate(conn, tenant_id=tenant_id, status=inv["status"])
+            if target_status == "scheduled" and invoice_escrow_linked(conn, tenant_id, inv.get("purchase_order_id")):
+                # D-ESCROW-AUTO: an escrow-backed invoice is paid by releasing the escrow after the goods receipt.
+                raise ProblemError(409, "INVALID_STATE", "Escrow invoice is paid by release",
+                                   "Hóa đơn này được trả bằng giải ngân cọc tạm giữ khi quán xác nhận nhận hàng; "
+                                   "không đặt lịch hay trả ngay được.", current_status=inv["status"])
             if inv["status"] not in allowed_states:
                 raise ProblemError(
                     409, "INVALID_STATE", "Action not allowed in current state",
