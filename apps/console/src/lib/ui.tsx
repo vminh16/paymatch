@@ -124,12 +124,13 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 }
 
 // Keeps unsent input on failure and reuses the same Idempotency-Key across retries of the same payload.
-export function ReasonDialog({ title, effect, label = 'Lý do', confirm, danger, ready = true, payloadKey, onConfirm, onClose, children }: {
+export function ReasonDialog({ title, effect, label = 'Lý do', confirm, pendingLabel = 'Đang gửi…', danger, ready = true, payloadKey, onConfirm, onClose, children }: {
   title: string
   ready?: boolean
   effect?: ReactNode
   label?: string
   confirm: string
+  pendingLabel?: string
   danger?: boolean
   payloadKey?: string
   onConfirm: (reason: string, idempotencyKey: string) => Promise<boolean> | boolean
@@ -190,7 +191,7 @@ export function ReasonDialog({ title, effect, label = 'Lý do', confirm, danger,
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Hủy</Button>
           <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={!reason.trim() || !ready || submitting}>
-            {submitting ? 'Đang gửi…' : confirm}
+            {submitting ? pendingLabel : confirm}
           </Button>
         </div>
       </form>

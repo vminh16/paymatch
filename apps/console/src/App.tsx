@@ -3,9 +3,10 @@ import { ConsoleApiError, getMe } from './api/client'
 import { ConsoleDataProvider } from './api/store'
 import type { StaffSession } from './api/types'
 import { ToastHost } from './lib/ui'
+import { AccessLog, Evidence } from './pages/Evidence'
 import { Home } from './pages/Home'
 import { KillSwitches } from './pages/KillSwitches'
-import { Alerts, CrossAlerts } from './pages/Risk'
+import { Alerts, Cases, CrossAlerts } from './pages/Risk'
 import { allowedPage, Shell, type Route } from './Shell'
 import { SignIn } from './SignIn'
 
@@ -81,7 +82,15 @@ export default function App() {
 }
 
 function PageView({ route }: { route: Route }) {
-  const pages = { home: Home, alerts: Alerts, cross: CrossAlerts, kill: KillSwitches }
+  const pages = {
+    home: Home,
+    alerts: Alerts,
+    cases: Cases,
+    cross: CrossAlerts,
+    kill: KillSwitches,
+    evidence: Evidence,
+    access: AccessLog,
+  }
   const Page = pages[route.page]
   return <Page id={route.id} />
 }

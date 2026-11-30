@@ -3,9 +3,12 @@ info:
   title: PayMatch Console API
   version: 0.1.0
   description: |
-    Hợp đồng API Console MoMo (`/console/*`, cổng 8002) cho phạm vi v1 tối thiểu (C1–C2):
-    phiên đăng nhập nhân viên, hàng chờ cảnh báo kèm `occurrences` ẩn danh, cảnh báo chéo (F3),
-    và ngắt khẩn cấp / kill switch (F4, bật 1 người bởi RA/RL, gỡ maker-checker bởi RL ≠ maker).
+    Hợp đồng API Console MoMo (`/console/*`, cổng 8002) cho phạm vi v1 (C1–C3):
+    phiên đăng nhập nhân viên, hàng chờ cảnh báo kèm `occurrences` ẩn danh, case & chặn cứng
+    (maker-checker + kiểm danh sách chính thức SIMO), cảnh báo chéo (F3, gỡ qua case maker-checker),
+    ngắt khẩn cấp / kill switch (F4, bật 1 người bởi RA/RL, gỡ maker-checker bởi RL ≠ maker),
+    tra bằng chứng CSKH theo mã ticket `^CS-\d{8}-\d{4}$` (F6, che PII, ghi `access_log`),
+    và nhật ký truy cập (`access-log`).
 
     **Quy ước chung:** Chỉ mở trong mạng nội bộ MoMo. Mọi endpoint (trừ `/console/healthz`,
     `/console/readyz`, `POST /console/auth/session`) bắt buộc `Authorization: Bearer <staff_jwt>`.
@@ -27,10 +30,14 @@ tags:
     description: Phiên đăng nhập SSO nhân viên và thông tin tài khoản hiện tại
   - name: Alerts
     description: Hàng chờ cảnh báo rủi ro toàn mạng (ẩn danh cửa hàng)
+  - name: Cases
+    description: Hồ sơ xử lý rủi ro, chặn cứng theo danh sách chính thức và gỡ cảnh báo chéo (maker-checker)
   - name: CrossAlerts
     description: Cảnh báo chéo toàn mạng (F3)
   - name: KillSwitches
     description: Ngắt khẩn cấp Payment Gate và quy trình gỡ 2 người (F4)
+  - name: Evidence
+    description: Tra bằng chứng CSKH theo mã ticket (F6, che PII) và nhật ký truy cập
 
 paths:
   /console/healthz:
@@ -659,6 +666,393 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /console/cases:
+    get:
+      operationId: listConsoleCases
+      summary: Danh sách hồ sơ rủi ro (RA, RL)
+      tags: [Cases]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/CaseStatus'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang danh sách hồ sơ rủi ro
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CasePage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createConsoleCase
+      summary: Mở hồ sơ rủi ro mới từ một hoặc nhiều cảnh báo (RA, RL)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCaseRequest'
+            example:
+              alert_ids:
+                - alr_01M885AXP309SER6BAC46N5FJT
+              summary: Xác minh chỉ báo lừa đảo từ cảnh báo người bán si-rô
+      responses:
+        '201':
+          description: Đã tạo hồ sơ rủi ro mới
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/cases/{case_id}:
+    get:
+      operationId: getConsoleCase
+      summary: Chi tiết hồ sơ rủi ro kèm danh sách hành động và chỉ báo liên quan (RA, RL)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseIdPath'
+      responses:
+        '200':
+          description: Chi tiết hồ sơ rủi ro
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /console/cases/{case_id}/actions:
+    post:
+      operationId: createConsoleCaseAction
+      summary: Thêm ghi chú hoặc đề xuất chặn cứng / gỡ cảnh báo chéo trong hồ sơ (RA, RL)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCaseActionRequest'
+            example:
+              type: note
+              payload:
+                text: Đã đối chiếu chỉ báo trên danh sách SIMO chính thức.
+      responses:
+        '201':
+          description: Đã ghi nhận hành động (note ở trạng thái applied; đề xuất ở trạng thái proposed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseAction'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /console/case-actions/{action_id}:approve:
+    post:
+      operationId: approveConsoleCaseAction
+      summary: Phê duyệt và áp dụng đề xuất trong hồ sơ rủi ro (RL Checker ≠ Maker)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseActionIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      responses:
+        '200':
+          description: Đã duyệt và áp dụng hành động (ghi hard block / gỡ cross alert và phát sự kiện)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseAction'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /console/case-actions/{action_id}:reject:
+    post:
+      operationId: rejectConsoleCaseAction
+      summary: Từ chối đề xuất trong hồ sơ rủi ro (RL Checker ≠ Maker)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseActionIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectCaseActionRequest'
+            example:
+              note: Chưa đủ căn cứ từ danh sách chính thức.
+      responses:
+        '200':
+          description: Đã từ chối đề xuất
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseAction'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/case-actions/{action_id}:withdraw:
+    post:
+      operationId: withdrawConsoleCaseAction
+      summary: Người đề xuất tự rút đề xuất đang chờ duyệt (Maker == staff hiện tại)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseActionIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawCaseActionRequest'
+            example:
+              note: Đề xuất lại sau khi bổ sung thêm chỉ báo.
+      responses:
+        '200':
+          description: Đã rút đề xuất
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseAction'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/cases/{case_id}:close:
+    post:
+      operationId: closeConsoleCase
+      summary: Đóng hồ sơ rủi ro (RA, RL)
+      tags: [Cases]
+      parameters:
+        - $ref: '#/components/parameters/CaseIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseCaseRequest'
+            example:
+              note: Đã hoàn tất xử lý và áp dụng biện pháp chặn.
+      responses:
+        '200':
+          description: Đã đóng hồ sơ rủi ro
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Case'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/evidence:
+    get:
+      operationId: lookupConsoleEvidence
+      summary: Tra chuỗi bằng chứng CSKH theo mã ticket (CS, RL; che PII; ghi access_log)
+      tags: [Evidence]
+      parameters:
+        - $ref: '#/components/parameters/TicketIdHeader'
+        - name: payment_intent_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: rail_txn_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: invoice_ref
+          in: query
+          required: false
+          description: 'Định dạng <MST bán>:<ký hiệu>:<số>'
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Chuỗi bằng chứng đã che thông tin cá nhân
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvidenceChain'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /console/evidence/documents/{document_id}:
+    get:
+      operationId: getConsoleEvidenceDocument
+      summary: Tải bản chứng từ đã che PII kèm sha256 gốc (CS, RL; cùng ticket trong 1 giờ)
+      tags: [Evidence]
+      parameters:
+        - $ref: '#/components/parameters/TicketIdHeader'
+        - $ref: '#/components/parameters/DocumentIdPath'
+      responses:
+        '200':
+          description: Bản chứng từ đã che thông tin cá nhân kèm sha256 gốc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaskedEvidenceDocument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /console/access-log:
+    get:
+      operationId: listConsoleAccessLog
+      summary: Nhật ký truy cập bằng chứng CSKH (RL, PA)
+      tags: [Evidence]
+      parameters:
+        - name: staff_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: ticket_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: from
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/timestamp.schema.json'
+        - name: to
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/timestamp.schema.json'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang nhật ký truy cập bằng chứng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessLogPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     staffBearerAuth:
@@ -703,6 +1097,35 @@ components:
       schema:
         type: string
         minLength: 1
+    CaseIdPath:
+      name: case_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CaseActionIdPath:
+      name: action_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    DocumentIdPath:
+      name: document_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    TicketIdHeader:
+      name: X-Ticket-Id
+      in: header
+      required: true
+      description: 'Mã ticket CSKH bắt buộc, định dạng ^CS-\d{8}-\d{4}$'
+      schema:
+        type: string
+        minLength: 1
 
   responses:
     ValidationFailed:
@@ -711,6 +1134,25 @@ components:
         application/problem+json:
           schema:
             $ref: '../schemas/problem.schema.json'
+    UnprocessableEntity:
+      description: Vi phạm quy tắc nghiệp vụ (ví dụ chỉ báo không nằm trong danh sách chính thức SIMO)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+          examples:
+            not_on_official_list:
+              value:
+                type: https://paymatch.dev/problems/validation-failed
+                title: Indicator not on official list
+                status: 422
+                code: VALIDATION_FAILED
+                detail: Chỉ báo chưa có trên danh sách chính thức (SIMO), không thể áp dụng chặn cứng.
+                instance: /console/cases/cas_01M885AXP309SER6BAC46N5FJT/actions
+                errors:
+                  - field: payload.indicator_ids
+                    code: NOT_ON_OFFICIAL_LIST
+                    detail: Chỉ báo không có trong danh sách chính thức SIMO.
     Unauthorized:
       description: Chưa đăng nhập hoặc token hết hạn
       content:
@@ -1223,3 +1665,462 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/KillSwitchTargetOption'
+
+    CaseStatus:
+      type: string
+      enum: [open, closed]
+
+    CaseActionType:
+      type: string
+      enum: [note, propose_hard_block, propose_cross_alert_withdrawal]
+
+    CaseActionStatus:
+      type: string
+      enum: [proposed, approved, rejected, applied, withdrawn]
+
+    CreateCaseRequest:
+      type: object
+      additionalProperties: false
+      required: [alert_ids, summary]
+      properties:
+        alert_ids:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        summary:
+          type: string
+          minLength: 1
+
+    Case:
+      type: object
+      additionalProperties: false
+      required: [case_id, alert_ids, status, summary, created_by, created_at]
+      properties:
+        case_id:
+          type: string
+          minLength: 1
+        alert_ids:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        summary:
+          type: string
+        created_by:
+          type: string
+        created_by_name:
+          type: [string, 'null']
+        close_note:
+          type: [string, 'null']
+        closed_by:
+          type: [string, 'null']
+        closed_by_name:
+          type: [string, 'null']
+        closed_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        pending_action_count:
+          type: integer
+          minimum: 0
+        pending_checker_count:
+          type: integer
+          minimum: 0
+
+    CaseAction:
+      type: object
+      additionalProperties: false
+      required: [action_id, case_id, type, payload, maker, checker, status, created_at, decided_at]
+      properties:
+        action_id:
+          type: string
+          minLength: 1
+        case_id:
+          type: string
+          minLength: 1
+        type:
+          $ref: '#/components/schemas/CaseActionType'
+        payload:
+          type: object
+          additionalProperties: true
+        maker:
+          type: string
+        maker_name:
+          type: [string, 'null']
+        checker:
+          type: [string, 'null']
+        checker_name:
+          type: [string, 'null']
+        decision_note:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/CaseActionStatus'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        decided_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+
+    CaseDetail:
+      type: object
+      additionalProperties: false
+      required: [case_id, alert_ids, status, summary, created_by, created_at, actions, indicators]
+      properties:
+        case_id:
+          type: string
+          minLength: 1
+        alert_ids:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        summary:
+          type: string
+        created_by:
+          type: string
+        created_by_name:
+          type: [string, 'null']
+        close_note:
+          type: [string, 'null']
+        closed_by:
+          type: [string, 'null']
+        closed_by_name:
+          type: [string, 'null']
+        closed_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        pending_action_count:
+          type: integer
+          minimum: 0
+        pending_checker_count:
+          type: integer
+          minimum: 0
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CaseAction'
+        indicators:
+          type: array
+          items:
+            $ref: '#/components/schemas/Indicator'
+
+    CasePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Case'
+        next_cursor:
+          type: [string, 'null']
+
+    CreateCaseActionRequest:
+      type: object
+      additionalProperties: false
+      required: [type, payload]
+      properties:
+        type:
+          $ref: '#/components/schemas/CaseActionType'
+        payload:
+          type: object
+          additionalProperties: true
+
+    RejectCaseActionRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+
+    WithdrawCaseActionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: string
+
+    CloseCaseRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+
+    EvidencePaymentIntent:
+      type: object
+      additionalProperties: false
+      required: [payment_intent_id, status, channel, amount_vnd]
+      properties:
+        payment_intent_id:
+          type: string
+        status:
+          type: string
+        channel:
+          type: string
+        amount_vnd:
+          $ref: '../schemas/money-vnd.schema.json'
+        payee_account_masked:
+          type: [string, 'null']
+        rail_txn_id:
+          type: [string, 'null']
+        failure_code:
+          type: [string, 'null']
+        transfer_memo:
+          type: [string, 'null']
+        settled_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        created_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+
+    EvidenceInvoice:
+      type: object
+      additionalProperties: false
+      required:
+        - invoice_id
+        - document_id
+        - document_format
+        - document_sha256
+        - seller_tax_id
+        - symbol
+        - number
+        - status
+        - reason_codes
+      properties:
+        invoice_id:
+          type: string
+        document_id:
+          type: string
+        document_format:
+          type: string
+          enum: [xml, pdf, image]
+        document_sha256:
+          type: string
+        seller_name:
+          type: [string, 'null']
+        seller_tax_id:
+          type: string
+        symbol:
+          type: string
+        number:
+          type: string
+        issued_on:
+          anyOf:
+            - $ref: '../schemas/local-date.schema.json'
+            - type: 'null'
+        total_vnd:
+          anyOf:
+            - $ref: '../schemas/signed-money-vnd.schema.json'
+            - type: 'null'
+        status:
+          type: string
+        severity:
+          anyOf:
+            - $ref: '../schemas/severity.schema.json'
+            - type: 'null'
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        payee_account_masked:
+          type: [string, 'null']
+        seller_phone_masked:
+          type: [string, 'null']
+
+    EvidenceContractItem:
+      type: object
+      additionalProperties: false
+      required: [item_id, sku, name, unit_price]
+      properties:
+        item_id:
+          type: string
+        sku:
+          type: string
+        name:
+          type: string
+        base_unit:
+          type: [string, 'null']
+        pack_spec:
+          type: [string, 'null']
+        unit_price:
+          type: string
+
+    EvidenceFinding:
+      type: object
+      additionalProperties: false
+      required: [finding_id, bot_id, severity, reason_codes, provenance, created_at]
+      properties:
+        finding_id:
+          type: string
+        bot_id:
+          type: string
+        severity:
+          $ref: '../schemas/severity.schema.json'
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        provenance:
+          $ref: '../schemas/provenance.schema.json'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    EvidenceToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool_call_id, tool_id, bot_id, provenance, at]
+      properties:
+        tool_call_id:
+          type: string
+        tool_id:
+          type: string
+        bot_id:
+          type: string
+        provenance:
+          $ref: '../schemas/provenance.schema.json'
+        at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    EvidenceApproval:
+      type: object
+      additionalProperties: false
+      required: [approval_id, status, method, channel, amount_vnd, created_at]
+      properties:
+        approval_id:
+          type: string
+        status:
+          type: string
+        method:
+          type: string
+        channel:
+          type: string
+        amount_vnd:
+          $ref: '../schemas/money-vnd.schema.json'
+        payee_account_masked:
+          type: [string, 'null']
+        approver_role:
+          type: [string, 'null']
+        verification_result:
+          type: [string, 'null']
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    EvidenceChain:
+      type: object
+      additionalProperties: false
+      required:
+        - ticket_id
+        - tenant_ref
+        - payment_intent
+        - invoice
+        - contract_items_matched
+        - findings
+        - tool_calls
+        - trace_id
+        - approval
+      properties:
+        ticket_id:
+          type: string
+        tenant_ref:
+          type: string
+        payment_intent:
+          anyOf:
+            - $ref: '#/components/schemas/EvidencePaymentIntent'
+            - type: 'null'
+        invoice:
+          $ref: '#/components/schemas/EvidenceInvoice'
+        contract_items_matched:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceContractItem'
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceFinding'
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/EvidenceToolCall'
+        trace_id:
+          type: [string, 'null']
+        approval:
+          anyOf:
+            - $ref: '#/components/schemas/EvidenceApproval'
+            - type: 'null'
+
+    MaskedEvidenceDocument:
+      type: object
+      additionalProperties: false
+      required: [document_id, ticket_id, format, content_type, sha256, masked_text, received_at]
+      properties:
+        document_id:
+          type: string
+        ticket_id:
+          type: string
+        format:
+          type: string
+          enum: [xml, pdf, image]
+        content_type:
+          type: string
+        sha256:
+          type: string
+        masked_text:
+          type: string
+        received_at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    AccessLogOutcome:
+      type: string
+      enum: [ok, refused, not_found, ambiguous, error]
+
+    AccessLogEntry:
+      type: object
+      additionalProperties: false
+      required: [log_id, ticket_id, staff_id, resource_type, resource_id, outcome, accessed_at]
+      properties:
+        log_id:
+          type: string
+        ticket_id:
+          type: string
+        staff_id:
+          type: string
+        staff_name:
+          type: [string, 'null']
+        resource_type:
+          type: string
+        resource_id:
+          type: string
+        outcome:
+          $ref: '#/components/schemas/AccessLogOutcome'
+        accessed_at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    AccessLogPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccessLogEntry'
+        next_cursor:
+          type: [string, 'null']

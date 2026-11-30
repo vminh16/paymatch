@@ -1,6 +1,6 @@
 # Console API (`/console/*`, cổng 8002)
 
-Trạng thái: **v0.3 (30/11/2026)**, cập nhật theo quyết định phạm vi v1 tối thiểu (C1–C2). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C2: §1 Phiên, §2 Cảnh báo, §3 Cảnh báo chéo, §4 Kill switch). Các phần case & chặn cứng (§2), tra bằng chứng CSKH & nhật ký truy cập (§5), Nền tảng (§6) và Sự cố agent (§7) chuyển sang **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
+Trạng thái: **v0.4 (30/11/2026)**, cập nhật theo quyết định mở rộng phạm vi v1 sang C1–C3 (T14). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C3: §1 Phiên, §2 Cảnh báo & case / chặn cứng, §3 Cảnh báo chéo, §4 Kill switch, §5 Tra bằng chứng CSKH & nhật ký truy cập). Các phần Nền tảng (§6) và Sự cố agent (§7) vẫn ở **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
 
 Mọi endpoint cần `Authorization: Bearer <staff_jwt>`. Vai nhân viên (`staff_roles`): **RA** = `risk_analyst`, **RL** = `risk_lead`, **CS** = `support_agent`, **PA** = `platform_admin`. Console **không có endpoint nào đọc danh sách hóa đơn của tenant**; chỉ tra bằng chứng theo ticket (§5).
 
@@ -13,7 +13,7 @@ Maker-checker: hành động có cột "Checker" cần người thứ hai có va
 | POST | `/console/auth/session` | — | `{sso_token}` → `{staff_jwt, expires_at, staff: {staff_id, name, roles}}` (demo: token từ `POST /sim/identity/staff-tokens`) |
 | GET | `/console/me` | mọi vai | thông tin nhân viên |
 
-## 2. Cảnh báo (v1) và case *(case & chặn cứng: lộ trình)*
+## 2. Cảnh báo và case (v1)
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
@@ -27,6 +27,7 @@ Maker-checker: hành động có cột "Checker" cần người thứ hai có va
 | POST | `/console/cases/{case_id}/actions` | RA RL | `{type: note \| propose_hard_block \| propose_cross_alert_withdrawal, payload}` → `201 CaseAction (proposed; note = applied ngay)` |
 | POST | `/console/case-actions/{action_id}:approve` | RL (Checker) | → `CaseAction (applied)` |
 | POST | `/console/case-actions/{action_id}:reject` | RL (Checker) | `{note}` |
+| POST | `/console/case-actions/{action_id}:withdraw` | Maker (RA RL) | `{note?}` → `CaseAction (withdrawn)` (người đề xuất tự rút đề xuất đang chờ duyệt) |
 | POST | `/console/cases/{case_id}:close` | RA RL | `{note}` |
 
 `propose_hard_block` (`payload {indicator_ids, list_ref}`) chỉ hợp lệ khi indicator có trong danh sách chính thức (core tra `GET /sim/simo/indicators:check`); không có → `422 VALIDATION_FAILED code=NOT_ON_OFFICIAL_LIST` (D6). Áp dụng → ghi `risk.hard_blocks` (Gate đọc) và phát `hard_block.applied`.
@@ -53,9 +54,9 @@ Gỡ cảnh báo chéo (nới lỏng) đi qua case action `propose_cross_alert_w
 
 `target_id`: `indicator_id` · `tenant_id` · `bot_id` · `tool_id` · `null` khi `auto_pay_global`.
 
-## 5. Tra bằng chứng cho CSKH (F6) *(lộ trình)*
+## 5. Tra bằng chứng cho CSKH (F6)
 
-Mọi endpoint ở đây bắt buộc header `X-Ticket-Id`; thiếu → `403 TICKET_REQUIRED`. v1 không nối hệ thống CSKH: chỉ kiểm định dạng mã ticket và ghi `access_log`. Mỗi lần gọi ghi một dòng `access_log` (ai, ticket, tài nguyên, lúc nào), kể cả khi lỗi.
+Mọi endpoint ở đây bắt buộc header `X-Ticket-Id` theo định dạng `^CS-\d{8}-\d{4}$`; thiếu hoặc sai định dạng → `403 TICKET_REQUIRED`. v1 không nối hệ thống CSKH: kiểm định dạng mã ticket và ghi **đúng một** dòng `access_log` (ai, ticket hợp lệ, loại tài nguyên, kết quả cuối cùng `ok | refused | not_found | ambiguous | error`, lúc nào) cho mỗi request, kể cả khi lỗi 4xx hoặc lỗi Gate. Ranh giới DB: quyền `EXECUTE` trên hai hàm `SECURITY DEFINER` tra bằng chứng chỉ cấp riêng cho login role `console_api` (không cấp cho role `staff`); `console-api` chỉ truyền `staff_id` sau khi xác thực JWT và hàm trong DB kiểm tra `staff_id` tồn tại trong `control.staff_users` kèm vai `support_agent` hoặc `risk_lead`. Hàm DB chỉ trả các trường có kiểu cố định trong allowlist (không trả chữ tự do của bot hay byte gốc chứng từ). MST người bán chỉ hiện khi trùng MST của NCC trong danh bạ tenant; ngược lại hiện `không xác minh được` (trường MST trong XML có thể chứa bất cứ gì, ví dụ SĐT). Bản che của chứng từ không có tài khoản nhận: một chứng từ có thể thuộc nhiều chuỗi lệnh chi cùng ticket, tài khoản nhận chỉ xem trong `EvidenceChain`. `access_log.resource_id` chỉ lưu mã đã tra ra chuỗi bằng chứng; mã chưa tra ra lưu dạng `<loại>:hmac_<16 hex>` (HMAC khóa `TENANT_REF_HMAC_SECRET`), sai định dạng lưu `invalid_ref`.
 
 | Method | Path | Vai | Kết quả |
 |---|---|---|---|

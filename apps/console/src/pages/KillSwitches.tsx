@@ -12,11 +12,13 @@ import { useConsoleData } from '../api/store'
 import { hasRole, type KillSwitch, type KillSwitchScope, type KillSwitchTargetsResponse } from '../api/types'
 import { cn } from '../lib/cn'
 import { when } from '../lib/format'
-import { SCOPE } from '../lib/labels'
+import { botLabel, SCOPE, toolLabel } from '../lib/labels'
 import { Button, Card, Dialog, LoadError, PageHead, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
 import { useSession, useStaff } from '../Shell'
 
 export function ksTargetLabel(k: Pick<KillSwitch, 'scope' | 'target_id' | 'target_label'>): string {
+  if (k.scope === 'tool' && k.target_id) return toolLabel(k.target_id)
+  if (k.scope === 'bot' && k.target_id) return botLabel(k.target_id)
   if (k.target_label) return k.target_label
   if (k.scope === 'auto_pay_global' || !k.target_id) return 'toàn mạng'
   return k.target_id
@@ -36,7 +38,7 @@ export function KillSwitches() {
     <div>
       <PageHead
         title="Ngắt khẩn cấp"
-        sub="Bật: một người (Chuyên viên/Trưởng nhóm Rủi ro), có hiệu lực ngay ở Payment Gate. Gỡ: một người đề xuất, một Trưởng nhóm Rủi ro khác duyệt."
+        sub="Bật: một người (Chuyên viên/Trưởng nhóm Rủi ro), có hiệu lực ngay ở cổng thanh toán. Gỡ: một người đề xuất, một Trưởng nhóm Rủi ro khác duyệt."
         right={risk && <Button variant="danger" onClick={() => setEngaging(true)}>Bật ngắt khẩn cấp</Button>}
       />
 
@@ -57,7 +59,7 @@ export function KillSwitches() {
               </Table>
             ) : (
               <Card className="px-4 py-3 text-[13.5px] text-muted">
-                Không có ngắt nào đang bật. Mọi khoản chi đi theo luật bình thường của Payment Gate.
+                Không có ngắt nào đang bật. Mọi khoản chi đi theo luật bình thường của cổng thanh toán.
               </Card>
             )}
           </Section>
@@ -182,7 +184,7 @@ function EngagedRow({ k }: { k: KillSwitch }) {
         {dialog === 'approve' && req && (
           <Dialog title="Duyệt gỡ ngắt khẩn cấp" onClose={() => setDialog(null)}>
             <div className="mt-3 border-l-2 border-red py-0.5 pl-3 text-[13.5px] text-red">
-              Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {ksTargetLabel(k)} hoạt động lại ngay ở Payment Gate.
+              Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {ksTargetLabel(k)} hoạt động lại ngay ở cổng thanh toán.
             </div>
             <p className="mt-3 text-[13.5px]">{req.maker_name ?? 'Nhân viên rủi ro'} đề xuất: “{req.reason}”</p>
             {approveErr && <p role="alert" className="mt-2 text-[13px] text-red">{approveErr}</p>}
@@ -278,6 +280,7 @@ export function EngageDialog({
       danger
       effect={<>{SCOPE[scope].effect}. Có hiệu lực ngay; muốn gỡ cần Trưởng nhóm Rủi ro khác duyệt.</>}
       confirm="Bật ngay"
+      pendingLabel="Đang bật…"
       ready={scope === 'auto_pay_global' || !!target.trim()}
       payloadKey={`${scope}:${target.trim()}`}
       onClose={onClose}
@@ -330,7 +333,13 @@ export function EngageDialog({
                   {targetsLoading ? 'Đang tải…' : options.length ? 'Chọn đối tượng…' : 'Chưa có đối tượng khả dụng'}
                 </option>
                 {options.map((o) => (
-                  <option key={o.target_id} value={o.target_id}>{o.label}</option>
+                  <option key={o.target_id} value={o.target_id}>
+                    {scope === 'tool'
+                      ? toolLabel(o.target_id)
+                      : scope === 'bot'
+                        ? botLabel(o.target_id)
+                        : o.label}
+                  </option>
                 ))}
               </select>
             )}

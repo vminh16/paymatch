@@ -110,6 +110,13 @@ EXPECTED_CONSOLE_PATHS = {
     "/console/alerts/{alert_id}",
     "/console/alerts/{alert_id}:assign",
     "/console/alerts/{alert_id}:dismiss",
+    "/console/cases",
+    "/console/cases/{case_id}",
+    "/console/cases/{case_id}/actions",
+    "/console/case-actions/{action_id}:approve",
+    "/console/case-actions/{action_id}:reject",
+    "/console/case-actions/{action_id}:withdraw",
+    "/console/cases/{case_id}:close",
     "/console/cross-alerts",
     "/console/cross-alerts/{cross_alert_id}",
     "/console/kill-switches",
@@ -117,6 +124,9 @@ EXPECTED_CONSOLE_PATHS = {
     "/console/kill-switches/{kill_switch_id}/release-requests",
     "/console/kill-switch-release-requests/{request_id}:approve",
     "/console/kill-switch-release-requests/{request_id}:reject",
+    "/console/evidence",
+    "/console/evidence/documents/{document_id}",
+    "/console/access-log",
 }
 
 EXPECTED_INTERNAL_PATHS = {

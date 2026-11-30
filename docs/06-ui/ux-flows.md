@@ -40,9 +40,9 @@
 ├───────────────────────────────────────────┤   ├────────────────────────────────────────┤
 │ • [M1] Hàng chờ duyệt & Tóm tắt ngày      │   │ • [C1] Luồng Cảnh báo (RA, RL)         │
 │   ├─ Duyệt hàng loạt [M6] (Sheet/Modal)   │   │   ├─ Phát Cảnh báo chéo 1 chạm (F3)    │
-│   └─ Chi tiết HĐ & Thẻ duyệt 5 dòng [M2]  │   │   └─ Case & Hard Block (lộ trình)    │
+│   └─ Chi tiết HĐ & Thẻ duyệt 5 dòng [M2]  │   │   └─ Case & Hard Block (RA, RL)        │
 │       ├─ Tab 1: 6 Bot Live SSE [M2.1]     │   │ • [C2] Kill Switch (Bật 1 / Gỡ 2 người)│
-│       ├─ Tab 2: Đối chiếu HĐ↔HĐK/PO/Nước  │   │ • [C3] Tra bằng chứng CSKH (lộ trình)  │
+│       ├─ Tab 2: Đối chiếu HĐ↔HĐK/PO/Nước  │   │ • [C3] Tra bằng chứng CSKH & Nhật ký   │
 │       ├─ Tab 3: Email/Zalo & Untrusted    │   │ • [C4] Quản trị Bot & Model (lộ trình) │
 │       ├─ Tab 4: XML/PDF gốc & Thuế        │   └────────────────────────────────────────┘
 │       ├─ Modal Từ chối + Mẫu điều chỉnh[M4]
@@ -82,7 +82,7 @@
 | **M7. Danh sách Hóa đơn & Tải lên** (`InvoicesListPage`) | Tra cứu toàn bộ hóa đơn (kể cả 🟢 đã `paid`), lọc đa chiều và tải file XML/PDF/ảnh thử nghiệm. | `Table`, `Command` / bộ lọc Popover (`status`, `severity`, `invoice_type`, `reason_code`), `Dialog` kéo-thả upload file. | `GET /m/invoices`, `POST /m/invoices:upload`, `PATCH /m/invoices/{id}/manual-fields` *(P)*. | `invoice.status_changed`. |
 | **M8. Mandate & Tạm ngưng QT-03** (`MandatePage`) | Cài đặt 3 chế độ (`review_only` / `ask_first` / `auto_pay`), hạn mức ≤ trần 30tr/50tr và bật lại NCC bị treo tự chi. | `RadioGroup` (3 chế độ), `Slider` / `Input` có vạch khóa trần nền tảng, `MultiSelect` NCC, `Table` `AutoPaySuspension`. | `GET /m/platform-limits` *(P)*, `GET /m/mandate` *(P)*, `POST /m/mandates` *(P, step-up)*, `GET /m/auto-pay-suspensions` *(P)*, `POST /m/auto-pay-suspensions/{vendor_id}:lift` *(P)*. | — |
 | **M10. Ngăn kéo Hỏi đáp Kế toán trưởng** (`AssistantSheet`) | Hỏi đáp chỉ-đọc về chi tiêu, NCC, hóa đơn kèm bảng số liệu trích dẫn `tool_call` và nút hành động gợi ý. | `Sheet` trượt phải, bong bóng chat, `Table` kết quả, `Badge` `[Nguồn: tool_call]`, `Button` cho `ProposedAction`. | `POST /m/conversations` *(P)*, `POST /m/conversations/{id}/messages` *(P)*, `GET /m/conversations/{id}` *(P)*. | `GET /m/jobs/{job_id}/events`: `answer.delta` (streaming nháp) → `job.completed` (tải lại bản đã kiểm số). |
-| **C1–C2. MoMo Console tối thiểu** (`ConsoleApp`) | Giám sát cảnh báo đỏ toàn mạng, phát cảnh báo chéo 1 chạm và bật/gỡ Kill Switch (Case/Hard Block, CSKH Evidence, Platform và Incidents để lộ trình). | `Tabs` (`Cảnh báo` \| `Cảnh báo chéo` \| `Ngắt khẩn cấp`), `Table`, `Badge`, `Dialog` xác nhận khẩn cấp. | `POST /console/auth/session`, `GET /console/me`, `GET /console/alerts`, `GET /console/alerts/{id}`, `POST /console/alerts/{id}:assign`, `POST /console/alerts/{id}:dismiss`, `POST/GET /console/cross-alerts`, `GET /console/cross-alerts/{id}`, `POST/GET /console/kill-switches`, `POST /console/kill-switches/{id}/release-requests`, `POST /console/kill-switch-release-requests/{id}:approve`, `:reject` (`contracts/openapi/core-console.yaml`). | Polling `2500ms` (không xóa trắng màn hình khi tải lại). |
+| **C1–C3. MoMo Console v1** (`ConsoleApp`) | Giám sát cảnh báo đỏ toàn mạng, case & chặn cứng theo danh sách chính thức, cảnh báo chéo (1 người phát, 2 người gỡ qua case), Kill Switch (1 người bật, 2 người gỡ), tra bằng chứng CSKH có mã ticket (F6, che PII) và nhật ký truy cập (Platform §6 và Incidents §7 để lộ trình). | `Tabs` (`Cảnh báo` \| `Hồ sơ` \| `Cảnh báo chéo` \| `Ngắt khẩn cấp` \| `Tra bằng chứng` \| `Nhật ký truy cập`), `Table`, `Badge`, `Dialog` xác nhận khẩn cấp. | `POST /console/auth/session`, `GET /console/me`, `GET/POST /console/alerts*`, `GET/POST /console/cases*`, `POST /console/case-actions/{id}:approve|:reject`, `POST/GET /console/cross-alerts*`, `POST/GET /console/kill-switches*`, `GET /console/evidence`, `GET /console/evidence/documents/{id}`, `GET /console/access-log` (`contracts/openapi/core-console.yaml`). | Polling `2500ms` cho cảnh báo (không xóa trắng màn hình khi tải lại). |
 
 *(Ký hiệu `*(P)*`: đã có trong đặc tả `docs/05-api/*.md` nhưng chưa khai báo trong `contracts/openapi/core-merchant.yaml` v0.1.0 — xem đầy đủ ở Mục 8).*
 
@@ -283,7 +283,7 @@ Chủ chuỗi mở HĐ 🟡 ──► GET /approval-preview (Core hỏi Gate /ev
 | **Hóa đơn đổi dữ liệu lúc đang mở modal (`409 INTENT_HASH_MISMATCH`)** | `Stale Preview` | Đóng hộp OTP, hiện thông báo *"Kết quả điều tra của hóa đơn vừa được cập nhật. Hệ thống đã tải lại bản mới nhất để bạn xem trước khi ký."* |
 | **Mandate đang ở `review_only` (`409 INVALID_STATE`, `errors[].code = MANDATE_REVIEW_ONLY`)** | `Policy Info` | Ẩn/khóa nút `Duyệt chi qua PayMatch`, đổi nhãn thành *"Chế độ Chỉ đối soát: Chị tự chuyển khoản bên ngoài sau khi xem kết quả"* + link sang cài đặt `Mandate`. |
 | **Vi phạm 2 người trên Console (`409 MAKER_CHECKER_VIOLATION`)** | `Error 409` | Trên `web-console`, nếu cùng `staff_id` vừa tạo đề xuất gỡ `KillSwitch` / `HardBlock` vừa bấm duyệt: khóa nút `Approve` ngay trên client kèm tooltip *"Cần Trưởng nhóm Rủi ro (RL) khác người đề xuất phê duyệt."* |
-| **Thiếu mã ticket CSKH (`403 TICKET_REQUIRED`)** | `Guard` | Nút `Tra cứu bằng chứng` trên tab CSKH bị `disabled` cho tới khi ô `Mã Ticket khiếu nại` có giá trị (định dạng ticket chưa chốt trong [console-api.md §5](../05-api/console-api.md); FE chỉ chặn ô rỗng, để backend kiểm định dạng), ghi rõ *"Mọi lượt xem đều lưu nhật ký kiểm toán `access_log`."* |
+| **Thiếu mã ticket CSKH (`403 TICKET_REQUIRED`)** | `Guard` | Nút `Tra cứu bằng chứng` trên tab CSKH bị `disabled` cho tới khi ô `Mã Ticket khiếu nại` có giá trị hợp lệ (định dạng `^CS-\d{8}-\d{4}$`, backend kiểm lại và vẫn ghi `access_log` khi sai/thiếu), ghi rõ *"Mọi lượt xem đều lưu nhật ký kiểm toán `access_log`."* |
 
 ---
 

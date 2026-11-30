@@ -1,25 +1,35 @@
-import { Home, LogOut, Menu, Network, Power, Search, ShieldAlert, type LucideIcon } from 'lucide-react'
+import { Bell, ClipboardList, FileSearch, FolderOpen, Home, LogOut, Menu, Network, Power, Search, ShieldAlert, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useConsoleData } from './api/store'
-import type { StaffRole, StaffSession } from './api/types'
+import { hasRole, type StaffRole, type StaffSession } from './api/types'
 import { cn } from './lib/cn'
 import { alertTitle, persona } from './lib/labels'
 
-export type Page = 'home' | 'alerts' | 'cross' | 'kill'
+export type Page = 'home' | 'alerts' | 'cases' | 'cross' | 'kill' | 'evidence' | 'access'
 export type Route = { page: Page; id?: string }
 
-// C1-C2 minimal scope (30/11 decision): deferred pages (cases, evidence, access-log, platform, incidents) are hidden.
+// C1-C3 scope (30/11 decision): Platform (§6) and Incidents (§7) remain hidden until backed.
 type NavItem = { page: Page; label: string; icon: LucideIcon; roles: StaffRole[]; hint: string }
 const ALL: StaffRole[] = ['risk_analyst', 'risk_lead', 'support_agent', 'platform_admin']
 const RISK: StaffRole[] = ['risk_analyst', 'risk_lead']
+const EVIDENCE: StaffRole[] = ['support_agent', 'risk_lead']
+const ACCESS_LOG: StaffRole[] = ['risk_lead', 'platform_admin']
 export const NAV: { group: string | null; items: NavItem[] }[] = [
   { group: null, items: [{ page: 'home', label: 'Việc của tôi', icon: Home, roles: ALL, hint: 'Mọi việc đang chờ bạn, gấp nhất lên đầu' }] },
   {
     group: 'Rủi ro',
     items: [
       { page: 'alerts', label: 'Cảnh báo', icon: ShieldAlert, roles: RISK, hint: 'Dấu hiệu gian lận (tài khoản, số điện thoại, thẻ) bị báo ở một hay nhiều cửa hàng' },
+      { page: 'cases', label: 'Hồ sơ rủi ro', icon: FolderOpen, roles: RISK, hint: 'Mở hồ sơ điều tra, đề xuất chặn cứng theo danh sách SIMO hoặc gỡ cảnh báo chéo (2 người)' },
       { page: 'cross', label: 'Cảnh báo chéo', icon: Network, roles: RISK, hint: 'Báo một dấu hiệu cho mọi cửa hàng: hóa đơn khớp phải xác minh trước khi trả' },
       { page: 'kill', label: 'Ngắt khẩn cấp', icon: Power, roles: ALL, hint: 'Chặn ngay một dấu hiệu, cửa hàng, bot hoặc tool ở cổng thanh toán' },
+    ],
+  },
+  {
+    group: 'CSKH & Kiểm toán',
+    items: [
+      { page: 'evidence', label: 'Tra bằng chứng', icon: FileSearch, roles: EVIDENCE, hint: 'Tra chuỗi chứng từ theo mã ticket khiếu nại (che thông tin cá nhân, tự ghi nhật ký)' },
+      { page: 'access', label: 'Nhật ký truy cập', icon: ClipboardList, roles: ACCESS_LOG, hint: 'Theo dõi mọi lượt tra bằng chứng CSKH theo mã ticket và người thực hiện' },
     ],
   },
 ]
@@ -42,7 +52,7 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
   onSignOut: () => void
   children: ReactNode
 }) {
-  const { alerts, killSwitches } = useConsoleData()
+  const { alerts, cases, killSwitches } = useConsoleData()
   const me = session.staff
   const [wide, setWide] = useState(() => (localStorage.getItem(NAV_KEY) ?? (window.innerWidth >= NARROW_PX ? 'open' : 'rail')) === 'open')
   const [peek, setPeek] = useState(false)
@@ -51,6 +61,7 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
 
   const badges: Partial<Record<Page, number>> = {
     alerts: alerts.data ? alerts.data.filter((a) => a.status === 'open').length : 0,
+    cases: cases.data ? cases.data.filter((c) => c.status === 'open').length : 0,
     kill: killSwitches.data ? killSwitches.data.filter((k) => k.status === 'engaged').length : 0,
   }
 
@@ -68,7 +79,8 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
               <span className="size-2 rounded-full bg-green" aria-hidden />Mạng lưới MoMo · Kiểm soát rủi ro
             </span>
             <GlobalSearch />
-            <div className="ml-auto">
+            <div className="ml-auto flex items-center gap-2">
+              <NotificationBell />
               <AccountMenu session={session} onSwitch={onSwitch} onSignOut={onSignOut} />
             </div>
           </header>
@@ -116,7 +128,7 @@ export function Shell({ session, route, onRoute, onSwitch, onSignOut, children }
 }
 
 function GlobalSearch() {
-  const { alerts } = useConsoleData()
+  const { alerts, cases } = useConsoleData()
   const me = useStaff()
   const go = useNav()
   const [q, setQ] = useState('')
@@ -133,6 +145,7 @@ function GlobalSearch() {
   const all: { label: string; hint: string; to: Route }[] = [
     ...NAV.flatMap((g) => g.items).filter((i) => ok(i.page)).map((i) => ({ label: i.label, hint: 'Trang', to: { page: i.page } })),
     ...(ok('alerts') && alerts.data ? alerts.data.map((x) => ({ label: alertTitle(x), hint: 'Cảnh báo', to: { page: 'alerts' as Page, id: x.alert_id } })) : []),
+    ...(ok('cases') && cases.data ? cases.data.map((x) => ({ label: x.summary, hint: 'Hồ sơ', to: { page: 'cases' as Page, id: x.case_id } })) : []),
   ]
   const hits = q.trim() ? all.filter((x) => x.label.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 7) : []
   const pick = (to: Route) => { go(to); setQ(''); setOpen(false); box.current?.blur() }
@@ -154,6 +167,111 @@ function GlobalSearch() {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  )
+}
+
+function NotificationBell() {
+  const { cases, killSwitches, refreshAll } = useConsoleData()
+  const me = useStaff()
+  const go = useNav()
+  const [open, setOpen] = useState(false)
+
+  const isLead = hasRole(me, ['risk_lead'])
+  const loading = killSwitches.loading && killSwitches.data === null || (isLead && cases.loading && cases.data === null)
+  const error = killSwitches.error || (isLead ? cases.error : null)
+  const items: { id: string; label: string; meta: string; to: Route }[] = []
+
+  // Bell counts ONLY items this user can act on as checker (RL, maker !== me)
+  if (isLead && killSwitches.data) {
+    for (const k of killSwitches.data) {
+      for (const r of k.release_requests ?? []) {
+        if (r.status === 'proposed' && r.maker !== me.staff_id) {
+          items.push({
+            id: `ksr:${r.request_id}`,
+            label: 'Đề xuất gỡ ngắt khẩn cấp chờ duyệt',
+            meta: r.maker_name ?? 'Nhân viên rủi ro',
+            to: { page: 'kill' },
+          })
+        }
+      }
+    }
+  }
+  if (isLead && cases.data) {
+    for (const c of cases.data) {
+      const checkerCount = c.pending_checker_count ?? 0
+      if (c.status === 'open' && checkerCount > 0) {
+        items.push({
+          id: `cas:${c.case_id}`,
+          label: `Hồ sơ chờ duyệt: ${c.summary}`,
+          meta: `${checkerCount} đề xuất`,
+          to: { page: 'cases', id: c.case_id },
+        })
+      }
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        aria-label={items.length > 0 ? `Thông báo (${items.length})` : 'Thông báo'}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="relative grid size-9 place-items-center rounded-full text-muted hover:bg-hover hover:text-ink"
+      >
+        <Bell size={18} aria-hidden />
+        {loading ? (
+          <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-amber" />
+        ) : error ? (
+          <span aria-hidden className="absolute top-1.5 right-1.5 size-2 rounded-full bg-red" />
+        ) : items.length > 0 ? (
+          <span className="absolute top-1 right-1 grid min-w-[16px] place-items-center rounded-full bg-red px-1 text-[10px] font-semibold text-white tabular-nums">
+            {items.length > 9 ? '9+' : items.length}
+          </span>
+        ) : null}
+      </button>
+      {open && (
+        <div className="absolute top-11 right-0 z-40 w-80 rounded-xl border border-line bg-surface p-3 shadow-lg">
+          <p className="px-1 pb-2 text-[13px] font-semibold">
+            {loading ? 'Đang tải thông báo…' : `Chờ bạn duyệt (${items.length})`}
+          </p>
+          {error ? (
+            <div className="space-y-2 px-1 py-1 text-[13px]">
+              <p className="text-red">Không tải được thông báo: {error}</p>
+              <button
+                type="button"
+                onClick={() => void refreshAll()}
+                className="rounded-md border border-line px-2.5 py-1 text-[12.5px] font-medium hover:bg-hover"
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : loading ? (
+            <p className="px-1 py-2 text-[13px] text-muted">Đang kiểm tra các đề xuất chờ duyệt…</p>
+          ) : items.length ? (
+            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
+              {items.map((it) => (
+                <li key={it.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      go(it.to)
+                      setOpen(false)
+                    }}
+                    className="block w-full rounded-md px-2 py-2 text-left hover:bg-hover"
+                  >
+                    <span className="block truncate text-[13px] font-medium">{it.label}</span>
+                    <span className="block text-[12px] text-muted">{it.meta}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="px-1 py-2 text-[13px] text-muted">Không có đề xuất nào chờ bạn duyệt.</p>
+          )}
+        </div>
       )}
     </div>
   )

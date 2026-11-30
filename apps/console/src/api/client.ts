@@ -1,12 +1,19 @@
 import type {
+  AccessLogEntry,
   Alert,
   AlertDetail,
+  Case,
+  CaseAction,
+  CaseActionType,
+  CaseDetail,
   CrossAlert,
   DemoStaffAccount,
+  EvidenceChain,
   KillSwitch,
   KillSwitchReleaseRequest,
   KillSwitchScope,
   KillSwitchTargetsResponse,
+  MaskedEvidenceDocument,
   Page,
   StaffProfile,
   StaffSession,
@@ -55,6 +62,8 @@ const CODE_FALLBACK_VI: Record<string, string> = {
   FORBIDDEN: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.',
   NOT_FOUND: 'Không tìm thấy dữ liệu yêu cầu.',
   MAKER_CHECKER_VIOLATION: 'Người duyệt phải là Trưởng nhóm Rủi ro khác với người đề xuất.',
+  TICKET_REQUIRED: 'Cần mã ticket CSKH hợp lệ theo định dạng CS-YYYYMMDD-NNNN để tra bằng chứng.',
+  NOT_ON_OFFICIAL_LIST: 'Chỉ báo chưa có trên danh sách chính thức (SIMO), không thể áp dụng chặn cứng.',
   INVALID_STATE: 'Trạng thái đã thay đổi, vui lòng tải lại và kiểm tra.',
   IDEMPOTENCY_KEY_REUSED: 'Thao tác trùng mã chống lặp với nội dung khác.',
   VALIDATION_FAILED: 'Dữ liệu nhập chưa hợp lệ, vui lòng kiểm tra lại.',
@@ -73,6 +82,7 @@ async function requestJson<T>(
     token?: string
     body?: unknown
     idempotencyKey?: string
+    ticketId?: string
     signal?: AbortSignal
   } = {},
 ): Promise<T> {
@@ -82,6 +92,7 @@ async function requestJson<T>(
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
+  if (opts.ticketId !== undefined) headers['X-Ticket-Id'] = opts.ticketId
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
@@ -293,4 +304,140 @@ export function rejectReleaseRequest(
       idempotencyKey,
     },
   )
+}
+
+export function listCases(token: string, signal?: AbortSignal): Promise<Page<Case>> {
+  return fetchAllPages<Case>('/console/cases', token, signal)
+}
+
+export function getCase(token: string, caseId: string, signal?: AbortSignal): Promise<CaseDetail> {
+  return requestJson<CaseDetail>(`/console/cases/${encodeURIComponent(caseId)}`, { token, signal })
+}
+
+export function createCase(
+  token: string,
+  body: { alert_ids: string[]; summary: string },
+  idempotencyKey: string,
+): Promise<Case> {
+  return requestJson<Case>('/console/cases', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  })
+}
+
+export function createCaseAction(
+  token: string,
+  caseId: string,
+  body: { type: CaseActionType; payload: Record<string, unknown> },
+  idempotencyKey: string,
+): Promise<CaseAction> {
+  return requestJson<CaseAction>(`/console/cases/${encodeURIComponent(caseId)}/actions`, {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  })
+}
+
+export function approveCaseAction(
+  token: string,
+  actionId: string,
+  idempotencyKey: string,
+): Promise<CaseAction> {
+  return requestJson<CaseAction>(`/console/case-actions/${encodeURIComponent(actionId)}:approve`, {
+    method: 'POST',
+    token,
+    idempotencyKey,
+  })
+}
+
+export function rejectCaseAction(
+  token: string,
+  actionId: string,
+  note: string,
+  idempotencyKey: string,
+): Promise<CaseAction> {
+  return requestJson<CaseAction>(`/console/case-actions/${encodeURIComponent(actionId)}:reject`, {
+    method: 'POST',
+    token,
+    body: { note },
+    idempotencyKey,
+  })
+}
+
+export function withdrawCaseAction(
+  token: string,
+  actionId: string,
+  idempotencyKey: string,
+  note?: string,
+): Promise<CaseAction> {
+  return requestJson<CaseAction>(`/console/case-actions/${encodeURIComponent(actionId)}:withdraw`, {
+    method: 'POST',
+    token,
+    body: note ? { note } : {},
+    idempotencyKey,
+  })
+}
+
+export function closeCase(
+  token: string,
+  caseId: string,
+  note: string,
+  idempotencyKey: string,
+): Promise<Case> {
+  return requestJson<Case>(`/console/cases/${encodeURIComponent(caseId)}:close`, {
+    method: 'POST',
+    token,
+    body: { note },
+    idempotencyKey,
+  })
+}
+
+export const TICKET_FORMAT = /^CS-\d{8}-\d{4}$/
+
+export function lookupEvidence(
+  token: string,
+  ticketId: string,
+  params: { payment_intent_id?: string; rail_txn_id?: string; invoice_ref?: string },
+  signal?: AbortSignal,
+): Promise<EvidenceChain> {
+  const qs = new URLSearchParams()
+  if (params.payment_intent_id) qs.set('payment_intent_id', params.payment_intent_id)
+  if (params.rail_txn_id) qs.set('rail_txn_id', params.rail_txn_id)
+  if (params.invoice_ref) qs.set('invoice_ref', params.invoice_ref)
+  return requestJson<EvidenceChain>(`/console/evidence?${qs.toString()}`, {
+    token,
+    ticketId,
+    signal,
+  })
+}
+
+export function getEvidenceDocument(
+  token: string,
+  ticketId: string,
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<MaskedEvidenceDocument> {
+  return requestJson<MaskedEvidenceDocument>(
+    `/console/evidence/documents/${encodeURIComponent(documentId)}`,
+    {
+      token,
+      ticketId,
+      signal,
+    },
+  )
+}
+
+export function listAccessLog(
+  token: string,
+  params: { ticket_id?: string; staff_id?: string } = {},
+  signal?: AbortSignal,
+): Promise<Page<AccessLogEntry>> {
+  const qs = new URLSearchParams()
+  qs.set('limit', '100')
+  if (params.ticket_id?.trim()) qs.set('ticket_id', params.ticket_id.trim())
+  if (params.staff_id?.trim()) qs.set('staff_id', params.staff_id.trim())
+  return requestJson<Page<AccessLogEntry>>(`/console/access-log?${qs.toString()}`, { token, signal })
 }

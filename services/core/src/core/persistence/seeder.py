@@ -89,6 +89,7 @@ def truncate_all(conn: psycopg.Connection) -> None:
             control.staff_roles,
             control.staff_users,
             control.tools,
+            risk.evidence_document_grants,
             risk.access_log,
             risk.cross_alert_metadata,
             risk.cross_alerts,

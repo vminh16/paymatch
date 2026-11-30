@@ -12,7 +12,7 @@ type Task = { key: string; kind: string; title: string; meta: string; at: string
 const KIND_ORDER = ['Duyệt', 'Cảnh báo mới', 'Đang xử lý']
 
 export function Home() {
-  const { alerts, crossAlerts, killSwitches, refreshAll } = useConsoleData()
+  const { alerts, cases, crossAlerts, killSwitches, refreshAll } = useConsoleData()
   const me = useStaff()
   const go = useNav()
   const p = persona(me.roles)
@@ -21,8 +21,11 @@ export function Home() {
   const lead = hasRole(me, ['risk_lead'])
   const risk = hasRole(me, ['risk_analyst', 'risk_lead'])
 
-  const anyLoading = (risk && alerts.loading && alerts.data === null) || (killSwitches.loading && killSwitches.data === null)
-  const firstError = alerts.error || crossAlerts.error || killSwitches.error
+  const anyLoading =
+    (risk && alerts.loading && alerts.data === null) ||
+    (risk && cases.loading && cases.data === null) ||
+    (killSwitches.loading && killSwitches.data === null)
+  const firstError = alerts.error || cases.error || crossAlerts.error || killSwitches.error
 
   const tasks: Task[] = []
   let waiting = 0
@@ -67,6 +70,19 @@ export function Home() {
         at: a.created_at,
         action: 'Mở',
         to: { page: 'alerts', id: a.alert_id },
+      })
+    }
+  }
+  if (risk && cases.data) {
+    for (const c of cases.data.filter((x) => x.status === 'open' && (x.pending_action_count ?? 0) > 0)) {
+      tasks.push({
+        key: c.case_id,
+        kind: lead ? 'Duyệt' : 'Đang xử lý',
+        title: `Hồ sơ: ${c.summary}`,
+        meta: `${c.pending_action_count} đề xuất chờ duyệt`,
+        at: c.created_at,
+        action: lead ? 'Xem duyệt' : 'Mở',
+        to: { page: 'cases', id: c.case_id },
       })
     }
   }
@@ -183,8 +199,8 @@ function Pulse() {
       alarm: (engaged ?? 0) > 0,
     },
     {
-      label: 'Tự chi toàn mạng',
-      value: globalOff === null ? (killSwitches.error ? 'Lỗi' : '…') : globalOff ? 'Đang tắt' : 'Đang bật',
+      label: 'Chế độ tự chi toàn mạng',
+      value: globalOff === null ? (killSwitches.error ? 'Lỗi' : '…') : globalOff ? 'Đang tạm dừng' : 'Bình thường',
       alarm: globalOff === true,
     },
   ]

@@ -112,6 +112,24 @@ class _FakeConn:
         if "FROM risk.alerts" in q and "ORDER BY" in q:
             return _FakeResult(list(self.state["alerts"].values()))
 
+        if "INSERT INTO risk.access_log" in q:
+            self.state.setdefault("access_log", []).append(
+                {
+                    "log_id": p[0],
+                    "ticket_id": p[1],
+                    "staff_id": p[2],
+                    "resource_type": p[3],
+                    "resource_id": p[4],
+                    "outcome": p[5],
+                    "accessed_at": p[6],
+                }
+            )
+            return _FakeResult()
+
+        if "SELECT indicator_id, kind, value_hash FROM risk.indicators WHERE indicator_id = ANY(%s)" in q:
+            ids = set(p[0] or [])
+            return _FakeResult([i for iid, i in self.state.get("indicators", {}).items() if iid in ids])
+
         return _FakeResult([])
 
 
@@ -412,3 +430,203 @@ def test_console_migration_016_grants_and_demo_reset_contract() -> None:
     ):
         assert tbl in reset_block
         assert tbl in seeder
+
+
+def test_console_c3_fixed_template_doc_and_migration_017_contract() -> None:
+    from core.entrypoints.console_api import _render_masked_document_from_fields
+
+    rendered = _render_masked_document_from_fields(
+        {
+            "document_id": "doc_01",
+            "format": "xml",
+            "sha256": "abc123",
+            "seller_name": "Công ty Cà Phê Mẫu",
+            "seller_tax_id": "0999010001",
+            "symbol": "1C26TEV",
+            "invoice_number": "0000501",
+            "issued_on": "2026-11-25",
+            "total_vnd": 15000000,
+            "status": "paid",
+            "severity": "green",
+            "reason_codes": ["OK"],
+            "seller_phone_masked": "***3456",
+        },
+        ticket_id="CS-20261126-0001",
+    )
+    assert "0999010001" in rendered
+    assert "Tài khoản nhận" not in rendered  # one grant serves several chains: no approval-specific payee
+    assert "***3456" in rendered
+    assert "<HDon>" not in rendered  # fixed template, never raw XML
+
+    sql = (MIGRATIONS / "017_console_c3.sql").read_text(encoding="utf-8")
+    assert "SECURITY DEFINER" in sql
+    assert "risk.lookup_evidence_chain" in sql
+    assert "risk.lookup_evidence_document" in sql
+    assert "CREATE OR REPLACE FUNCTION risk._mask_pii_text" not in sql
+    assert "DROP FUNCTION IF EXISTS risk._mask_pii_text(TEXT)" in sql
+    assert "GRANT EXECUTE ON FUNCTION risk.lookup_evidence_chain(TEXT, TEXT, TEXT, TEXT, TEXT) TO console_api, migrator" in sql
+    assert "GRANT EXECUTE ON FUNCTION risk.lookup_evidence_document(TEXT, TEXT, TEXT) TO console_api, migrator" in sql
+    assert "REVOKE ALL ON FUNCTION risk.lookup_evidence_chain(TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, staff" in sql
+    assert "REVOKE ALL ON FUNCTION risk.lookup_evidence_document(TEXT, TEXT, TEXT) FROM PUBLIC, staff" in sql
+    assert "raw_bytes" not in sql.split("CREATE OR REPLACE FUNCTION risk.lookup_evidence_document", 1)[-1].split("LANGUAGE plpgsql", 1)[0]
+    assert "'withdrawn'" in sql
+    assert "('ok', 'refused', 'not_found', 'ambiguous', 'error')" in sql
+    assert "REVOKE INSERT, UPDATE ON core.payment_intent_links FROM merchant" in sql
+    assert "GRANT SELECT ON core.invoices TO staff" not in sql
+    reset_block = sql.split("CREATE OR REPLACE FUNCTION core.truncate_for_demo_reset()", 1)[-1]
+    seeder = (MIGRATIONS.parent / "src/core/persistence/seeder.py").read_text(encoding="utf-8")
+    assert "risk.evidence_document_grants" in reset_block
+    assert "risk.evidence_document_grants" in seeder
+
+
+def test_console_c3_http_clients_compose_default_urls_with_mock_transport() -> None:
+    import httpx
+    from core.entrypoints.console_api import HttpConsoleGateClient, HttpSimoChecker
+
+    seen: list[tuple[str, str, str | None]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("X-Service-Key", ""), request.headers.get("X-Ticket-Id")))
+        if "/simo/indicators:check" in str(request.url):
+            return httpx.Response(200, json={"listed": True, "list_ref": "SIMO-2026-1"})
+        return httpx.Response(200, json={"payment_intent_id": "pi_01", "status": "settled"})
+
+    transport = httpx.MockTransport(_handler)
+    simo = HttpSimoChecker("http://sim-world:8200/sim", "sim-key-1", transport=transport)
+    gate = HttpConsoleGateClient("http://gate:8100/gate", "gate-key-1", transport=transport)
+
+    res_simo = simo.check_indicator(kind="account_hash", value_hash="a" * 64)
+    assert res_simo["listed"] is True
+    res_gate = gate.get_intent(payment_intent_id="pi_01", ticket_id="CS-20261126-0001")
+    assert res_gate is not None and res_gate["status"] == "settled"
+
+    assert seen[0] == (
+        f"http://sim-world:8200/sim/simo/indicators:check?kind=account_hash&value_hash={'a' * 64}",
+        "sim-key-1",
+        None,
+    )
+    assert seen[1] == (
+        "http://gate:8100/gate/intents/pi_01",
+        "gate-key-1",
+        "CS-20261126-0001",
+    )
+
+
+def test_console_c3_evidence_ticket_guard_and_hard_block_simo_check_http() -> None:
+    now = datetime(2026, 11, 26, 10, 0, tzinfo=VN_TZ)
+    state: dict[str, Any] = {
+        "idempotency": {},
+        "staff_users": {
+            "stf_op": {"staff_id": "stf_op", "name": "Vận hành"},
+            "stf_rl": {"staff_id": "stf_rl", "name": "Kiểm soát"},
+        },
+        "staff_roles": {
+            "stf_op": ["risk_analyst", "support_agent", "platform_admin"],
+            "stf_rl": ["risk_lead"],
+        },
+        "alerts": {},
+        "kill_switches": {},
+        "release_requests": {},
+        "indicators": {
+            "ind_unlisted": {
+                "indicator_id": "ind_unlisted",
+                "kind": "account_hash",
+                "value_hash": "a" * 64,
+            }
+        },
+        "access_log": [],
+    }
+    priv = Ed25519PrivateKey.generate()
+    raw_pub = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    x_b64 = base64.urlsafe_b64encode(raw_pub).rstrip(b"=").decode("ascii")
+    verifier = StaticJwksVerifier({"keys": [{"kty": "OKP", "crv": "Ed25519", "kid": "k1", "x": x_b64}]})
+
+    class _FakeSimo:
+        def check_indicator(self, *, kind: str, value_hash: str) -> dict[str, Any]:
+            return {"listed": False, "kind": kind, "value_hash": value_hash}
+
+    app = create_console_app(
+        CoreSettings(database_url="postgresql://unused"),
+        db=_FakeDb(state),  # type: ignore[arg-type]
+        jwks_verifier=verifier,
+        session_keys=Ed25519KeyManager(),
+        clock=FixedClock(now),
+        simo_checker=_FakeSimo(),
+    )
+    client = TestClient(app)
+
+    def _headers(staff_id: str) -> dict[str, str]:
+        ts = int(time.time())
+        sso = jwt.encode(
+            {"iss": "sim-world", "aud": "paymatch-console", "sub": staff_id, "token_use": "sso_token", "iat": ts, "exp": ts + 300},
+            priv,
+            algorithm="EdDSA",
+            headers={"kid": "k1"},
+        )
+        r = client.post("/console/auth/session", json={"sso_token": sso})
+        assert r.status_code == 200
+        return {"Authorization": f"Bearer {r.json()['staff_jwt']}"}
+
+    op_h = _headers("stf_op")
+
+    # Missing X-Ticket-Id -> 403 TICKET_REQUIRED & access_log written with outcome='refused'
+    r_no_ticket = client.get("/console/evidence?payment_intent_id=pi_123", headers=op_h)
+    assert r_no_ticket.status_code == 403
+    assert r_no_ticket.json()["code"] == "TICKET_REQUIRED"
+    assert len(state["access_log"]) == 1
+    assert state["access_log"][0]["outcome"] == "refused"
+    assert state["access_log"][0]["ticket_id"] == "[MISSING_TICKET]"
+
+    # Invalid ticket format -> 403 TICKET_REQUIRED & no raw free text stored in access_log
+    r_bad_ticket = client.get(
+        "/console/evidence?payment_intent_id=pi_123%20DROP",
+        headers={**op_h, "X-Ticket-Id": "FREE TEXT TICKET-99"},
+    )
+    assert r_bad_ticket.status_code == 403
+    assert r_bad_ticket.json()["code"] == "TICKET_REQUIRED"
+    assert len(state["access_log"]) == 2
+    assert state["access_log"][1]["outcome"] == "refused"
+    assert state["access_log"][1]["ticket_id"] == "[INVALID_TICKET]"
+    assert state["access_log"][1]["resource_id"] == "invalid_ref"
+
+    # Zero or two lookup keys -> 400 VALIDATION_FAILED & access_log written with outcome='refused'
+    r_two_keys = client.get(
+        "/console/evidence?payment_intent_id=pi_123&rail_txn_id=MOMO1",
+        headers={**op_h, "X-Ticket-Id": "CS-20261127-0001"},
+    )
+    assert r_two_keys.status_code == 400
+    assert r_two_keys.json()["code"] == "VALIDATION_FAILED"
+    assert state["access_log"][-1]["outcome"] == "refused"
+
+    # Pasted digit string (phone/CCCD) in lookup key -> refused & NOT stored in access_log
+    r_digits = client.get(
+        "/console/evidence?rail_txn_id=0909888777",
+        headers={**op_h, "X-Ticket-Id": "CS-20261127-0001"},
+    )
+    assert r_digits.status_code == 400
+    assert state["access_log"][-1]["outcome"] == "refused"
+    assert state["access_log"][-1]["resource_id"] == "invalid_ref"
+
+    # propose_hard_block for indicator not on official SIMO list -> 422 NOT_ON_OFFICIAL_LIST
+    r_hb = client.post(
+        "/console/cases/cas_1/actions",
+        headers={**op_h, "Idempotency-Key": "hb-unlisted"},
+        json={
+            "type": "propose_hard_block",
+            "payload": {"indicator_ids": ["ind_unlisted"], "list_ref": "SIMO-2026-01"},
+        },
+    )
+    assert r_hb.status_code == 422
+    body = r_hb.json()
+    assert body["code"] == "VALIDATION_FAILED"
+    assert any(e["code"] == "NOT_ON_OFFICIAL_LIST" for e in body.get("errors", []))
+
+    # Non-RL (operator) cannot approve case action -> 403 FORBIDDEN
+    r_app = client.post(
+        "/console/case-actions/cac_1:approve",
+        headers={**op_h, "Idempotency-Key": "app-forbid"},
+    )
+    assert r_app.status_code == 403

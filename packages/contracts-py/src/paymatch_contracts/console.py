@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -267,6 +268,258 @@ class KillSwitchTargetsResponse(BaseModel):
     tools: list[KillSwitchTargetOption]
 
 
+class CaseStatus(StrEnum):
+    open = 'open'
+    closed = 'closed'
+
+
+class CaseActionType(StrEnum):
+    note = 'note'
+    propose_hard_block = 'propose_hard_block'
+    propose_cross_alert_withdrawal = 'propose_cross_alert_withdrawal'
+
+
+class CaseActionStatus(StrEnum):
+    proposed = 'proposed'
+    approved = 'approved'
+    rejected = 'rejected'
+    applied = 'applied'
+    withdrawn = 'withdrawn'
+
+
+type AlertId = Annotated[str, Field(min_length=1)]
+
+
+class CreateCaseRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    alert_ids: list[AlertId]
+    summary: Annotated[str, Field(min_length=1)]
+
+
+class Case(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    case_id: Annotated[str, Field(min_length=1)]
+    alert_ids: list[str]
+    status: CaseStatus
+    summary: str
+    created_by: str
+    created_by_name: str | None = None
+    close_note: str | None = None
+    closed_by: str | None = None
+    closed_by_name: str | None = None
+    closed_at: Timestamp | None = None
+    created_at: Timestamp
+    pending_action_count: Annotated[int | None, Field(ge=0)] = None
+    pending_checker_count: Annotated[int | None, Field(ge=0)] = None
+
+
+class CaseAction(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    action_id: Annotated[str, Field(min_length=1)]
+    case_id: Annotated[str, Field(min_length=1)]
+    type: CaseActionType
+    payload: dict[str, Any]
+    maker: str
+    maker_name: str | None = None
+    checker: str | None
+    checker_name: str | None = None
+    decision_note: str | None = None
+    status: CaseActionStatus
+    created_at: Timestamp
+    decided_at: Timestamp | None
+
+
+class CasePage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[Case]
+    next_cursor: str | None
+
+
+class CreateCaseActionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    type: CaseActionType
+    payload: dict[str, Any]
+
+
+class RejectCaseActionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    note: Annotated[str, Field(min_length=1)]
+
+
+class WithdrawCaseActionRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    note: str | None = None
+
+
+class CloseCaseRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    note: Annotated[str, Field(min_length=1)]
+
+
+type MoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
+        ge=0,
+        le=9007199254740991,
+        title='MoneyVnd',
+    ),
+]
+
+
+class DocumentFormat(StrEnum):
+    xml = 'xml'
+    pdf = 'pdf'
+    image = 'image'
+
+
+type LocalDate = Annotated[
+    date,
+    Field(
+        description='Ngày theo giờ Việt Nam, định dạng YYYY-MM-DD.', title='LocalDate'
+    ),
+]
+
+
+type SignedMoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND có dấu (integer trong khoảng safe integer [-9007199254740991, 9007199254740991], đơn vị đồng; có thể âm trên hóa đơn điều chỉnh TCHDon 2/4).',
+        ge=-9007199254740991,
+        le=9007199254740991,
+        title='SignedMoneyVnd',
+    ),
+]
+
+
+class Severity(StrEnum):
+    green = 'green'
+    yellow = 'yellow'
+    red = 'red'
+
+
+class EvidenceContractItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    item_id: str
+    sku: str
+    name: str
+    base_unit: str | None = None
+    pack_spec: str | None = None
+    unit_price: str
+
+
+class Provenance(StrEnum):
+    trusted = 'trusted'
+    untrusted = 'untrusted'
+
+
+class EvidenceToolCall(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tool_call_id: str
+    tool_id: str
+    bot_id: str
+    provenance: Provenance
+    at: Timestamp
+
+
+class EvidenceApproval(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    approval_id: str
+    status: str
+    method: str
+    channel: str
+    amount_vnd: MoneyVnd
+    payee_account_masked: str | None = None
+    approver_role: str | None = None
+    verification_result: str | None = None
+    created_at: Timestamp
+
+
+class Format(StrEnum):
+    xml = 'xml'
+    pdf = 'pdf'
+    image = 'image'
+
+
+class MaskedEvidenceDocument(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    document_id: str
+    ticket_id: str
+    format: Format
+    content_type: str
+    sha256: str
+    masked_text: str
+    received_at: Timestamp
+
+
+class AccessLogOutcome(StrEnum):
+    ok = 'ok'
+    refused = 'refused'
+    not_found = 'not_found'
+    ambiguous = 'ambiguous'
+    error = 'error'
+
+
+class AccessLogEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    log_id: str
+    ticket_id: str
+    staff_id: str
+    staff_name: str | None = None
+    resource_type: str
+    resource_id: str
+    outcome: AccessLogOutcome
+    accessed_at: Timestamp
+
+
+class AccessLogPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[AccessLogEntry]
+    next_cursor: str | None
+
+
 class StaffSessionResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -360,3 +613,93 @@ class EngageKillSwitchRequest(BaseModel):
     scope: KillSwitchScope
     target_id: str | None
     reason: Annotated[str, Field(min_length=1)]
+
+
+class CaseDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    case_id: Annotated[str, Field(min_length=1)]
+    alert_ids: list[str]
+    status: CaseStatus
+    summary: str
+    created_by: str
+    created_by_name: str | None = None
+    close_note: str | None = None
+    closed_by: str | None = None
+    closed_by_name: str | None = None
+    closed_at: Timestamp | None = None
+    created_at: Timestamp
+    pending_action_count: Annotated[int | None, Field(ge=0)] = None
+    pending_checker_count: Annotated[int | None, Field(ge=0)] = None
+    actions: list[CaseAction]
+    indicators: list[Indicator]
+
+
+class EvidencePaymentIntent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    payment_intent_id: str
+    status: str
+    channel: str
+    amount_vnd: MoneyVnd
+    payee_account_masked: str | None = None
+    rail_txn_id: str | None = None
+    failure_code: str | None = None
+    transfer_memo: str | None = None
+    settled_at: Timestamp | None = None
+    created_at: Timestamp | None = None
+
+
+class EvidenceInvoice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    document_id: str
+    document_format: DocumentFormat
+    document_sha256: str
+    seller_name: str | None = None
+    seller_tax_id: str
+    symbol: str
+    number: str
+    issued_on: LocalDate | None = None
+    total_vnd: SignedMoneyVnd | None = None
+    status: str
+    severity: Severity | None = None
+    reason_codes: list[ReasonCode]
+    payee_account_masked: str | None = None
+    seller_phone_masked: str | None = None
+
+
+class EvidenceFinding(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    finding_id: str
+    bot_id: str
+    severity: Severity
+    reason_codes: list[ReasonCode]
+    provenance: Provenance
+    created_at: Timestamp
+
+
+class EvidenceChain(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    ticket_id: str
+    tenant_ref: str
+    payment_intent: EvidencePaymentIntent | None
+    invoice: EvidenceInvoice
+    contract_items_matched: list[EvidenceContractItem]
+    findings: list[EvidenceFinding]
+    tool_calls: list[EvidenceToolCall]
+    trace_id: str | None
+    approval: EvidenceApproval | None

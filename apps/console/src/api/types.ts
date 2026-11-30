@@ -132,6 +132,150 @@ export interface Page<T> {
   next_cursor: string | null
 }
 
+export type CaseStatus = 'open' | 'closed'
+export type CaseActionType = 'note' | 'propose_hard_block' | 'propose_cross_alert_withdrawal'
+export type CaseActionStatus = 'proposed' | 'approved' | 'rejected' | 'applied' | 'withdrawn'
+
+export interface Case {
+  case_id: string
+  alert_ids: string[]
+  status: CaseStatus
+  summary: string
+  created_by: string
+  created_by_name?: string | null
+  close_note?: string | null
+  closed_by?: string | null
+  closed_by_name?: string | null
+  closed_at?: string | null
+  created_at: string
+  pending_action_count?: number
+  pending_checker_count?: number
+}
+
+export interface CaseAction {
+  action_id: string
+  case_id: string
+  type: CaseActionType
+  payload: Record<string, unknown>
+  maker: string
+  maker_name?: string | null
+  checker: string | null
+  checker_name?: string | null
+  decision_note?: string | null
+  status: CaseActionStatus
+  created_at: string
+  decided_at: string | null
+}
+
+export interface CaseDetail extends Case {
+  actions: CaseAction[]
+  indicators: Indicator[]
+}
+
+export interface EvidencePaymentIntent {
+  payment_intent_id: string
+  status: string
+  channel: string
+  amount_vnd: number
+  payee_account_masked?: string | null
+  rail_txn_id?: string | null
+  failure_code?: string | null
+  transfer_memo?: string | null
+  settled_at?: string | null
+  created_at?: string | null
+}
+
+export interface EvidenceInvoice {
+  invoice_id: string
+  document_id: string
+  document_format: 'xml' | 'pdf' | 'image'
+  document_sha256: string
+  seller_name?: string | null
+  seller_tax_id: string
+  symbol: string
+  number: string
+  issued_on?: string | null
+  total_vnd?: number | null
+  status: string
+  severity?: 'green' | 'yellow' | 'red' | null
+  reason_codes: string[]
+  payee_account_masked?: string | null
+  seller_phone_masked?: string | null
+}
+
+export interface EvidenceContractItem {
+  item_id: string
+  sku: string
+  name: string
+  base_unit?: string | null
+  pack_spec?: string | null
+  unit_price: string
+}
+
+export interface EvidenceFinding {
+  finding_id: string
+  bot_id: string
+  severity: 'green' | 'yellow' | 'red'
+  reason_codes: string[]
+  provenance: 'trusted' | 'untrusted'
+  created_at: string
+}
+
+export interface EvidenceToolCall {
+  tool_call_id: string
+  tool_id: string
+  bot_id: string
+  provenance: 'trusted' | 'untrusted'
+  at: string
+}
+
+export interface EvidenceApproval {
+  approval_id: string
+  status: string
+  method: string
+  channel: string
+  amount_vnd: number
+  payee_account_masked?: string | null
+  approver_role?: string | null
+  verification_result?: string | null
+  created_at: string
+}
+
+export interface EvidenceChain {
+  ticket_id: string
+  tenant_ref: string
+  payment_intent: EvidencePaymentIntent | null
+  invoice: EvidenceInvoice
+  contract_items_matched: EvidenceContractItem[]
+  findings: EvidenceFinding[]
+  tool_calls: EvidenceToolCall[]
+  trace_id: string | null
+  approval: EvidenceApproval | null
+}
+
+export interface MaskedEvidenceDocument {
+  document_id: string
+  ticket_id: string
+  format: 'xml' | 'pdf' | 'image'
+  content_type: string
+  sha256: string
+  masked_text: string
+  received_at: string
+}
+
+export type AccessLogOutcome = 'ok' | 'refused' | 'not_found' | 'ambiguous' | 'error'
+
+export interface AccessLogEntry {
+  log_id: string
+  ticket_id: string
+  staff_id: string
+  staff_name?: string | null
+  resource_type: string
+  resource_id: string
+  outcome: AccessLogOutcome
+  accessed_at: string
+}
+
 export function hasRole(staff: Pick<StaffProfile, 'roles'>, allowed: StaffRole[]): boolean {
   return allowed.some((r) => staff.roles.includes(r))
 }

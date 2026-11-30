@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
+import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
+import httpx
 import psycopg
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
@@ -31,6 +35,10 @@ VALID_STAFF_ROLES: frozenset[str] = frozenset(
 )
 RISK_ROLES: frozenset[str] = frozenset({"risk_analyst", "risk_lead"})
 CHECKER_ROLES: frozenset[str] = frozenset({"risk_lead"})
+EVIDENCE_ROLES: frozenset[str] = frozenset({"support_agent", "risk_lead"})
+ACCESS_LOG_ROLES: frozenset[str] = frozenset({"risk_lead", "platform_admin"})
+SIMO_SUPPORTED_KINDS: frozenset[str] = frozenset({"account_hash", "phone", "tax_id"})
+TICKET_ID_RE = re.compile(r"^CS-\d{8}-\d{4}$")
 VALID_KS_SCOPES: frozenset[str] = frozenset(
     {"indicator", "tenant", "bot", "tool", "auto_pay_global"}
 )
@@ -87,6 +95,235 @@ class CreateReleaseRequestBody(BaseModel):
 
 class RejectReleaseRequestBody(BaseModel):
     note: str = Field(..., min_length=1)
+
+
+class CreateCaseBody(BaseModel):
+    alert_ids: list[str] = Field(default_factory=list)
+    summary: str = Field(..., min_length=1)
+
+
+class CreateCaseActionBody(BaseModel):
+    type: str = Field(..., min_length=1)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class RejectCaseActionBody(BaseModel):
+    note: str = Field(..., min_length=1)
+
+
+class WithdrawCaseActionBody(BaseModel):
+    note: str | None = None
+
+
+class CloseCaseBody(BaseModel):
+    note: str = Field(..., min_length=1)
+
+
+class SimoCheckerPort(Protocol):
+    def check_indicator(self, *, kind: str, value_hash: str) -> dict[str, Any]: ...
+
+
+class HttpSimoChecker:
+    def __init__(
+        self,
+        sim_url: str,
+        service_key: str,
+        *,
+        timeout_s: float = 5.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._base_url = sim_url.rstrip("/")
+        self._service_key = service_key
+        self._timeout_s = timeout_s
+        self._transport = transport
+
+    def check_indicator(self, *, kind: str, value_hash: str) -> dict[str, Any]:
+        url = f"{self._base_url}/simo/indicators:check"
+        try:
+            with httpx.Client(timeout=self._timeout_s, transport=self._transport) as client:
+                resp = client.get(
+                    url,
+                    params={"kind": kind, "value_hash": value_hash},
+                    headers={"X-Service-Key": self._service_key},
+                )
+            if resp.status_code >= 500:
+                raise ProblemError(
+                    503,
+                    "UPSTREAM_UNAVAILABLE",
+                    "SIMO check unavailable",
+                    "Không thể tra cứu danh sách chính thức SIMO lúc này, vui lòng thử lại sau.",
+                )
+            resp.raise_for_status()
+            return dict(resp.json())
+        except ProblemError:
+            raise
+        except Exception as exc:
+            raise ProblemError(
+                503,
+                "UPSTREAM_UNAVAILABLE",
+                "SIMO check unavailable",
+                "Không thể kết nối dịch vụ tra cứu danh sách chính thức SIMO.",
+            ) from exc
+
+
+class ConsoleGatePort(Protocol):
+    def get_intent(self, *, payment_intent_id: str, ticket_id: str) -> dict[str, Any] | None: ...
+
+
+class HttpConsoleGateClient:
+    def __init__(
+        self,
+        gate_url: str,
+        service_key: str,
+        *,
+        timeout_s: float = 5.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._base_url = gate_url.rstrip("/")
+        self._service_key = service_key
+        self._timeout_s = timeout_s
+        self._transport = transport
+
+    def get_intent(self, *, payment_intent_id: str, ticket_id: str) -> dict[str, Any] | None:
+        url = f"{self._base_url}/intents/{payment_intent_id}"
+        try:
+            with httpx.Client(timeout=self._timeout_s, transport=self._transport) as client:
+                resp = client.get(
+                    url,
+                    headers={
+                        "X-Service-Key": self._service_key,
+                        "X-Ticket-Id": ticket_id,
+                    },
+                )
+            if resp.status_code == 404:
+                return None
+            if resp.status_code >= 500:
+                raise ProblemError(
+                    503,
+                    "UPSTREAM_UNAVAILABLE",
+                    "Payment Gate unavailable",
+                    "Không thể tra cứu chi tiết lệnh thanh toán từ Payment Gate.",
+                )
+            resp.raise_for_status()
+            return dict(resp.json())
+        except ProblemError:
+            raise
+        except Exception as exc:
+            raise ProblemError(
+                503,
+                "UPSTREAM_UNAVAILABLE",
+                "Payment Gate unavailable",
+                "Không thể kết nối Payment Gate để lấy chi tiết giao dịch.",
+            ) from exc
+
+
+_SAFE_PI_REF_RE = re.compile(r"^pi_[A-Za-z0-9_-]{2,60}$")
+_SAFE_RAIL_REF_RE = re.compile(r"^(?=.*[A-Za-z])[A-Za-z0-9_-]{3,64}$")
+_SAFE_INVOICE_REF_RE = re.compile(r"^[0-9]{10}(?:-[0-9]{3})?:[1-9][A-Z0-9]{2,10}:[0-9]{1,8}$")
+_SAFE_DOC_ID_RE = re.compile(r"^doc_[A-Za-z0-9_-]{2,60}$")
+
+
+def _ref_fingerprint(kind: str, value: str, secret: str) -> str:
+    """Keyed HMAC of a lookup reference that did not resolve: the audit links repeats without storing typed text."""
+    digest = hmac.new(secret.encode("utf-8"), f"evidence-ref:{kind}:{value}".encode("utf-8"), hashlib.sha256)
+    return f"{kind}:hmac_{digest.hexdigest()[:16]}"
+
+_FORMAT_LABEL: dict[str, str] = {
+    "xml": "Hóa đơn điện tử (XML)",
+    "pdf": "Chứng từ PDF",
+    "image": "Chứng từ hình ảnh",
+}
+_SEV_LABEL: dict[str, str] = {
+    "green": "Xanh",
+    "yellow": "Vàng",
+    "red": "Đỏ",
+}
+
+
+def _render_masked_document_from_fields(row: dict[str, Any], *, ticket_id: str) -> str:
+    """Render masked summary of current record & source strictly from typed allowlisted DB fields (never raw XML/PDF/image)."""
+    fmt = str(row.get("format") or "xml")
+    if fmt != "xml":
+        return (
+            "Bản tóm tắt hồ sơ hóa đơn hiện tại (không hiển thị trực tiếp tệp PDF/ảnh; "
+            "đối chiếu bằng dấu vân tay SHA-256 tệp gốc bên dưới).\n"
+            f"- Mã ticket: {ticket_id}\n"
+            f"- MST người bán: {row.get('seller_tax_id') or '—'}\n"
+            f"- Ký hiệu / Số: {row.get('symbol') or '—'} / {row.get('invoice_number') or '—'}\n"
+            f"- SHA-256 tệp gốc: {row.get('sha256') or '—'}"
+        )
+
+    total = row.get("total_vnd")
+    total_str = f"{int(total):,} đ".replace(",", ".") if total is not None else "Chưa có"
+    sev = _SEV_LABEL.get(str(row.get("severity") or ""), "Chưa đánh giá")
+    issued = row.get("issued_on")
+    issued_str = issued.isoformat() if hasattr(issued, "isoformat") else (str(issued) if issued else "—")
+    lines = [
+        f"Bản tóm tắt hồ sơ hóa đơn hiện tại (đã che thông tin cá nhân — không phải bản gốc; Ticket: {ticket_id})",
+        f"- Nguồn tệp gốc: {_FORMAT_LABEL.get(fmt, fmt)}",
+        f"- Tên nhà cung cấp (danh bạ hiện tại): {row.get('seller_name') or 'Chưa đăng ký trong danh bạ'}",
+        f"- Mã số thuế người bán: {row.get('seller_tax_id') or '—'}",
+        f"- Ký hiệu / Số hóa đơn: {row.get('symbol') or '—'} / {row.get('invoice_number') or '—'}",
+        f"- Ngày phát hành: {issued_str}",
+        f"- Tổng tiền thanh toán: {total_str}",
+        f"- Mức đánh giá hiện tại: {sev}",
+        f"- Số điện thoại (đã che): {row.get('seller_phone_masked') or '—'}",
+        f"- SHA-256 tệp gốc: {row.get('sha256') or '—'}",
+    ]
+    return "\n".join(lines)
+
+
+def _format_case(row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    created_by = row["created_by"]
+    closed_by = row.get("closed_by")
+    return {
+        "case_id": row["case_id"],
+        "alert_ids": list(row.get("alert_ids") or []),
+        "status": row["status"],
+        "summary": row["summary"],
+        "created_by": created_by,
+        "created_by_name": names.get(created_by),
+        "close_note": row.get("close_note"),
+        "closed_by": closed_by,
+        "closed_by_name": names.get(closed_by) if closed_by else None,
+        "closed_at": _iso(row.get("closed_at")),
+        "created_at": _iso(row["created_at"]),
+        "pending_action_count": int(row.get("pending_action_count") or 0),
+        "pending_checker_count": int(row.get("pending_checker_count") or 0),
+    }
+
+
+def _format_case_action(row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    maker = row["maker"]
+    checker = row.get("checker")
+    return {
+        "action_id": row["action_id"],
+        "case_id": row["case_id"],
+        "type": row["type"],
+        "payload": dict(row.get("payload") or {}),
+        "maker": maker,
+        "maker_name": names.get(maker),
+        "checker": checker,
+        "checker_name": names.get(checker) if checker else None,
+        "decision_note": row.get("decision_note"),
+        "status": row["status"],
+        "created_at": _iso(row["created_at"]),
+        "decided_at": _iso(row.get("decided_at")),
+    }
+
+
+def _format_access_log_entry(row: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    staff_id = row["staff_id"]
+    return {
+        "log_id": row["log_id"],
+        "ticket_id": row["ticket_id"],
+        "staff_id": staff_id,
+        "staff_name": names.get(staff_id),
+        "resource_type": row["resource_type"],
+        "resource_id": row["resource_id"],
+        "outcome": row.get("outcome") or "ok",
+        "accessed_at": _iso(row["accessed_at"]),
+    }
 
 
 def _iso(dt: datetime | str | None) -> str | None:
@@ -228,6 +465,53 @@ def _claim_idempotency(
         "Idempotency key contention",
         "Yêu cầu trùng mã chống lặp đang được xử lý song song, vui lòng thử lại.",
     )
+
+
+def _lookup_idempotency(
+    conn: psycopg.Connection,
+    *,
+    staff_id: str,
+    method: str,
+    path: str,
+    key: str | None,
+    request_hash: str,
+    now: datetime,
+) -> tuple[int, dict[str, Any]] | None:
+    """Read-only idempotency check (does not insert a pending claim row)."""
+    if not key or not (1 <= len(key) <= 64):
+        raise ProblemError(
+            400,
+            "VALIDATION_FAILED",
+            "Missing or invalid Idempotency-Key",
+            "Thiếu mã chống trùng thao tác (Idempotency-Key từ 1 đến 64 ký tự).",
+            errors=[{"field": "Idempotency-Key", "code": "required"}],
+        )
+    cutoff = now - timedelta(hours=24)
+    row = conn.execute(
+        """
+        SELECT request_hash, status_code, response_body, created_at
+        FROM control.console_idempotency_keys
+        WHERE staff_id = %s AND method = %s AND path = %s AND idempotency_key = %s
+        """,
+        (staff_id, method, path, key),
+    ).fetchone()
+    if row is None or row["created_at"] < cutoff:
+        return None
+    if row["request_hash"] != request_hash:
+        raise ProblemError(
+            409,
+            "IDEMPOTENCY_KEY_REUSED",
+            "Idempotency key reused with different payload",
+            "Mã chống trùng thao tác đã được dùng cho một yêu cầu khác trong 24 giờ qua.",
+        )
+    if row["status_code"] is None or row["response_body"] is None:
+        raise ProblemError(
+            409,
+            "IDEMPOTENCY_KEY_REUSED",
+            "Idempotency key in progress",
+            "Yêu cầu cùng mã chống trùng đang được xử lý, vui lòng thử lại sau.",
+        )
+    return int(row["status_code"]), dict(row["response_body"])
 
 
 def _finalize_idempotency(
@@ -376,6 +660,8 @@ def create_console_app(
     jwks_verifier: JwksVerifier | None = None,
     session_keys: Ed25519KeyManager | None = None,
     clock: Clock | None = None,
+    simo_checker: SimoCheckerPort | None = None,
+    gate_evidence_client: ConsoleGatePort | None = None,
 ) -> FastAPI:
     cfg = settings or CoreSettings.from_env()
     database = db or Database(cfg.database_url)
@@ -390,6 +676,13 @@ def create_console_app(
         expected_issuer=cfg.identity_jwt_issuer,
         clock=wall_clock,
     )
+    simo: SimoCheckerPort = simo_checker or HttpSimoChecker(
+        cfg.sim_url, cfg.sim_core_service_key
+    )
+    gate_client: ConsoleGatePort = gate_evidence_client or HttpConsoleGateClient(
+        cfg.gate_url, cfg.gate_core_service_key
+    )
+    tenant_ref_salt = os.getenv("TENANT_REF_HMAC_SECRET", "dev-tenant-ref-hmac-secret")
 
     app = FastAPI(title="PayMatch Console API", version="0.1.0")
     install_error_handlers(app)
@@ -1686,6 +1979,1433 @@ def create_console_app(
                     response_body=payload,
                 )
         return JSONResponse(status_code=200, content=payload)
+
+    # ------------------------------------------------------------------
+    # §2 Cases & Case Actions (C3: hard block + cross-alert withdrawal)
+    # ------------------------------------------------------------------
+
+    @app.post("/console/cases", status_code=201)
+    def create_case(
+        body: CreateCaseBody,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "mở hồ sơ xử lý rủi ro")
+        summary = body.summary.strip()
+        if not summary:
+            raise ProblemError(
+                400,
+                "VALIDATION_FAILED",
+                "Summary required",
+                "Vui lòng nhập tóm tắt hồ sơ rủi ro.",
+                errors=[{"field": "summary", "code": "required"}],
+            )
+        alert_ids = list(dict.fromkeys(a.strip() for a in body.alert_ids if a.strip()))
+        req_hash = _hash_payload({"alert_ids": alert_ids, "summary": summary})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+
+                if alert_ids:
+                    found_alerts = conn.execute(
+                        "SELECT alert_id FROM risk.alerts WHERE alert_id = ANY(%s)",
+                        (alert_ids,),
+                    ).fetchall()
+                    found_set = {r["alert_id"] for r in found_alerts}
+                    missing = [a for a in alert_ids if a not in found_set]
+                    if missing:
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Alert not found",
+                            "Một hoặc nhiều cảnh báo gắn vào hồ sơ không tồn tại.",
+                        )
+
+                case_id = new_id("cas")
+                row = conn.execute(
+                    """
+                    INSERT INTO risk.cases (case_id, alert_ids, status, summary, created_by, created_at)
+                    VALUES (%s, %s, 'open', %s, %s, %s)
+                    RETURNING case_id, alert_ids, status, summary, created_by, close_note,
+                              closed_by, closed_at, created_at
+                    """,
+                    (case_id, alert_ids, summary, principal.staff_id, now),
+                ).fetchone()
+
+                if alert_ids:
+                    conn.execute(
+                        """
+                        UPDATE risk.alerts
+                        SET status = 'escalated'
+                        WHERE alert_id = ANY(%s) AND status IN ('open', 'assigned')
+                        """,
+                        (alert_ids,),
+                    )
+
+                names = _staff_names(conn, {principal.staff_id})
+                payload = _format_case({**row, "pending_action_count": 0}, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=201,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=201, content=payload)
+
+    @app.get("/console/cases")
+    def list_cases(
+        status: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "xem danh sách hồ sơ rủi ro")
+
+        where: list[str] = ["TRUE"]
+        params: list[Any] = []
+        if status:
+            if status not in {"open", "closed"}:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid case status",
+                    "Trạng thái lọc hồ sơ không hợp lệ.",
+                    errors=[{"field": "status", "code": "invalid"}],
+                )
+            where.append("c.status = %s")
+            params.append(status)
+        if cursor:
+            cur_ts, cur_id = _decode_cursor(cursor)
+            where.append("(c.created_at, c.case_id) < (%s, %s)")
+            params.extend([cur_ts, cur_id])
+
+        params.append(limit + 1)
+        with database.connect(role="staff") as conn:
+            rows = conn.execute(
+                f"""
+                SELECT c.case_id, c.alert_ids, c.status, c.summary, c.created_by,
+                       c.close_note, c.closed_by, c.closed_at, c.created_at,
+                       COALESCE(pa.pending_count, 0) AS pending_action_count,
+                       COALESCE(pa.pending_checker_count, 0) AS pending_checker_count
+                FROM risk.cases c
+                LEFT JOIN (
+                    SELECT case_id,
+                           COUNT(*)::int AS pending_count,
+                           COUNT(*) FILTER (WHERE maker <> %s)::int AS pending_checker_count
+                    FROM risk.case_actions
+                    WHERE status = 'proposed'
+                    GROUP BY case_id
+                ) pa ON pa.case_id = c.case_id
+                WHERE {' AND '.join(where)}
+                ORDER BY c.created_at DESC, c.case_id DESC
+                LIMIT %s
+                """,
+                [principal.staff_id, *params],
+            ).fetchall()
+            has_more = len(rows) > limit
+            page_rows = rows[:limit]
+            staff_ids = {
+                s
+                for r in page_rows
+                for s in (r.get("created_by"), r.get("closed_by"))
+                if s
+            }
+            names = _staff_names(conn, staff_ids)
+
+        items = [_format_case(r, names) for r in page_rows]
+        next_cursor = (
+            _encode_cursor(page_rows[-1]["created_at"], page_rows[-1]["case_id"])
+            if has_more and page_rows
+            else None
+        )
+        return {"items": items, "next_cursor": next_cursor}
+
+    @app.get("/console/cases/{case_id}")
+    def get_case(
+        case_id: str,
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "xem chi tiết hồ sơ rủi ro")
+
+        with database.connect(role="staff") as conn:
+            case_row = conn.execute(
+                """
+                SELECT case_id, alert_ids, status, summary, created_by,
+                       close_note, closed_by, closed_at, created_at
+                FROM risk.cases
+                WHERE case_id = %s
+                """,
+                (case_id,),
+            ).fetchone()
+            if case_row is None:
+                raise ProblemError(
+                    404,
+                    "NOT_FOUND",
+                    "Case not found",
+                    "Không tìm thấy hồ sơ rủi ro.",
+                )
+            action_rows = conn.execute(
+                """
+                SELECT action_id, case_id, type, payload, maker, checker,
+                       decision_note, status, created_at, decided_at
+                FROM risk.case_actions
+                WHERE case_id = %s
+                ORDER BY created_at ASC, action_id ASC
+                """,
+                (case_id,),
+            ).fetchall()
+
+            ind_ids: list[str] = []
+            alert_ids = list(case_row.get("alert_ids") or [])
+            if alert_ids:
+                a_rows = conn.execute(
+                    "SELECT indicator_ids FROM risk.alerts WHERE alert_id = ANY(%s)",
+                    (alert_ids,),
+                ).fetchall()
+                for ar in a_rows:
+                    ind_ids.extend(ar.get("indicator_ids") or [])
+            for act in action_rows:
+                p = act.get("payload") or {}
+                if isinstance(p, dict) and isinstance(p.get("indicator_ids"), list):
+                    ind_ids.extend(str(x) for x in p["indicator_ids"])
+            unique_ind_ids = list(dict.fromkeys(ind_ids))
+            ind_rows = (
+                conn.execute(
+                    """
+                    SELECT indicator_id, kind, value_hash, first_seen_at, flags_count
+                    FROM risk.indicators
+                    WHERE indicator_id = ANY(%s)
+                    ORDER BY first_seen_at ASC
+                    """,
+                    (unique_ind_ids,),
+                ).fetchall()
+                if unique_ind_ids
+                else []
+            )
+            staff_ids = {
+                s
+                for s in (case_row.get("created_by"), case_row.get("closed_by"))
+                if s
+            }
+            for act in action_rows:
+                if act.get("maker"):
+                    staff_ids.add(act["maker"])
+                if act.get("checker"):
+                    staff_ids.add(act["checker"])
+            names = _staff_names(conn, staff_ids)
+
+        pending_cnt = sum(1 for a in action_rows if a["status"] == "proposed")
+        pending_checker_cnt = sum(
+            1 for a in action_rows if a["status"] == "proposed" and a["maker"] != principal.staff_id
+        )
+        formatted_case = _format_case(
+            {
+                **case_row,
+                "pending_action_count": pending_cnt,
+                "pending_checker_count": pending_checker_cnt,
+            },
+            names,
+        )
+        return {
+            **formatted_case,
+            "actions": [_format_case_action(a, names) for a in action_rows],
+            "indicators": [_format_indicator(i) for i in ind_rows],
+        }
+
+    @app.post("/console/cases/{case_id}/actions", status_code=201)
+    def create_case_action(
+        case_id: str,
+        body: CreateCaseActionBody,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "thực hiện hành động trong hồ sơ rủi ro")
+
+        action_type = body.type.strip()
+        if action_type not in {"note", "propose_hard_block", "propose_cross_alert_withdrawal"}:
+            raise ProblemError(
+                400,
+                "VALIDATION_FAILED",
+                "Invalid action type",
+                "Loại hành động trong hồ sơ không hợp lệ.",
+                errors=[{"field": "type", "code": "invalid"}],
+            )
+
+        raw_payload = dict(body.payload or {})
+        normalized_payload: dict[str, Any]
+        if action_type == "note":
+            text = str(raw_payload.get("text") or "").strip()
+            if not text:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Note text required",
+                    "Vui lòng nhập nội dung ghi chú.",
+                    errors=[{"field": "payload.text", "code": "required"}],
+                )
+            normalized_payload = {"text": text}
+        elif action_type == "propose_hard_block":
+            raw_inds = raw_payload.get("indicator_ids")
+            list_ref = str(raw_payload.get("list_ref") or "").strip()
+            if not isinstance(raw_inds, list) or not raw_inds:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Indicator IDs required",
+                    "Vui lòng chọn ít nhất một chỉ báo để đề xuất chặn cứng.",
+                    errors=[{"field": "payload.indicator_ids", "code": "required"}],
+                )
+            ind_ids = list(dict.fromkeys(str(i).strip() for i in raw_inds if str(i).strip()))
+            if not ind_ids:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Indicator IDs required",
+                    "Vui lòng chọn ít nhất một chỉ báo hợp lệ để đề xuất chặn cứng.",
+                    errors=[{"field": "payload.indicator_ids", "code": "required"}],
+                )
+            if not list_ref:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Official list reference required",
+                    "Vui lòng nhập mã tham chiếu danh sách chính thức (SIMO).",
+                    errors=[{"field": "payload.list_ref", "code": "required"}],
+                )
+            normalized_payload = {"indicator_ids": ind_ids, "list_ref": list_ref}
+        else:
+            cross_alert_id = str(raw_payload.get("cross_alert_id") or "").strip()
+            if not cross_alert_id:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Cross-alert ID required",
+                    "Vui lòng chọn cảnh báo chéo cần đề xuất gỡ.",
+                    errors=[{"field": "payload.cross_alert_id", "code": "required"}],
+                )
+            normalized_payload = {"cross_alert_id": cross_alert_id}
+
+        req_hash = _hash_payload({"case_id": case_id, "type": action_type, "payload": normalized_payload})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+
+        # K: Read-only idempotency check BEFORE any external SIMO I/O; claim + result stay in ONE transaction below.
+        with database.connect(role="staff") as conn:
+            cached = _lookup_idempotency(
+                conn,
+                staff_id=principal.staff_id,
+                method="POST",
+                path=path,
+                key=idempotency_key,
+                request_hash=req_hash,
+                now=now_wall,
+            )
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+
+        # J: For propose_hard_block, verify indicators exist and are on SIMO list; store exact SIMO list_ref (no fallback).
+        if action_type == "propose_hard_block":
+            with database.connect(role="staff") as conn:
+                ind_rows = conn.execute(
+                    "SELECT indicator_id, kind, value_hash FROM risk.indicators WHERE indicator_id = ANY(%s)",
+                    (normalized_payload["indicator_ids"],),
+                ).fetchall()
+            found_inds = {r["indicator_id"]: r for r in ind_rows}
+            missing_inds = [i for i in normalized_payload["indicator_ids"] if i not in found_inds]
+            if missing_inds:
+                raise ProblemError(
+                    404,
+                    "NOT_FOUND",
+                    "Indicator not found",
+                    "Không tìm thấy chỉ báo rủi ro được chọn.",
+                )
+            per_indicator_refs: dict[str, str] = {}
+            for ind_id in normalized_payload["indicator_ids"]:
+                ind = found_inds[ind_id]
+                if ind["kind"] not in SIMO_SUPPORTED_KINDS:
+                    raise ProblemError(
+                        422,
+                        "VALIDATION_FAILED",
+                        "Indicator not on official list",
+                        "Chỉ báo này không nằm trong danh sách chính thức (SIMO), không thể áp dụng chặn cứng.",
+                        errors=[
+                            {
+                                "field": "payload.indicator_ids",
+                                "code": "NOT_ON_OFFICIAL_LIST",
+                                "detail": "Loại chỉ báo không được hỗ trợ trong danh sách chính thức SIMO.",
+                            }
+                        ],
+                    )
+                simo_res = simo.check_indicator(kind=ind["kind"], value_hash=str(ind["value_hash"]).lower())
+                simo_ref = str(simo_res.get("list_ref") or "").strip()
+                if not simo_res.get("listed") or not simo_ref:
+                    raise ProblemError(
+                        422,
+                        "VALIDATION_FAILED",
+                        "Indicator not on official list",
+                        "Chỉ báo chưa được danh sách chính thức (SIMO) xác nhận, không thể áp dụng chặn cứng.",
+                        errors=[
+                            {
+                                "field": "payload.indicator_ids",
+                                "code": "NOT_ON_OFFICIAL_LIST",
+                                "detail": "Chỉ báo không có mã tham chiếu hợp lệ từ danh sách chính thức SIMO.",
+                            }
+                        ],
+                    )
+                per_indicator_refs[ind_id] = simo_ref
+            normalized_payload["indicator_list_refs"] = per_indicator_refs
+            normalized_payload["list_ref"] = next(iter(per_indicator_refs.values()))
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+                case_row = conn.execute(
+                    "SELECT case_id, status FROM risk.cases WHERE case_id = %s FOR UPDATE",
+                    (case_id,),
+                ).fetchone()
+                if case_row is None:
+                    raise ProblemError(
+                        404,
+                        "NOT_FOUND",
+                        "Case not found",
+                        "Không tìm thấy hồ sơ rủi ro.",
+                    )
+                if case_row["status"] != "open":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case already closed",
+                        "Hồ sơ này đã đóng, không thể thêm hành động mới.",
+                    )
+
+                if action_type == "propose_cross_alert_withdrawal":
+                    ca_id = normalized_payload["cross_alert_id"]
+                    ca_row = conn.execute(
+                        "SELECT cross_alert_id, status FROM risk.cross_alerts WHERE cross_alert_id = %s FOR UPDATE",
+                        (ca_id,),
+                    ).fetchone()
+                    if ca_row is None:
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Cross-alert not found",
+                            "Không tìm thấy cảnh báo chéo cần đề xuất gỡ.",
+                        )
+                    if ca_row["status"] != "published":
+                        raise ProblemError(
+                            409,
+                            "INVALID_STATE",
+                            "Cross-alert already withdrawn",
+                            "Cảnh báo chéo này đã được gỡ trước đó.",
+                        )
+                    existing_prop = conn.execute(
+                        """
+                        SELECT action_id FROM risk.case_actions
+                        WHERE type = 'propose_cross_alert_withdrawal'
+                          AND status = 'proposed'
+                          AND payload->>'cross_alert_id' = %s
+                        LIMIT 1
+                        """,
+                        (ca_id,),
+                    ).fetchone()
+                    if existing_prop is not None:
+                        raise ProblemError(
+                            409,
+                            "INVALID_STATE",
+                            "Withdrawal already proposed",
+                            "Cảnh báo chéo này đã có một đề xuất gỡ đang chờ duyệt.",
+                        )
+
+                act_status = "applied" if action_type == "note" else "proposed"
+                decided_at = now if action_type == "note" else None
+                action_id = new_id("cac")
+                act_row = conn.execute(
+                    """
+                    INSERT INTO risk.case_actions (
+                        action_id, case_id, type, payload, maker, checker, decision_note,
+                        status, created_at, decided_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s)
+                    RETURNING action_id, case_id, type, payload, maker, checker,
+                              decision_note, status, created_at, decided_at
+                    """,
+                    (
+                        action_id,
+                        case_id,
+                        action_type,
+                        Jsonb(normalized_payload),
+                        principal.staff_id,
+                        act_status,
+                        now,
+                        decided_at,
+                    ),
+                ).fetchone()
+                names = _staff_names(conn, {principal.staff_id})
+                payload = _format_case_action(act_row, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=201,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=201, content=payload)
+
+    @app.post("/console/case-actions/{action_id}:approve")
+    def approve_case_action(
+        action_id: str,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, CHECKER_ROLES, "phê duyệt đề xuất xử lý hồ sơ rủi ro (chỉ Trưởng nhóm Rủi ro)")
+        req_hash = _hash_payload({"action": "approve_case_action", "action_id": action_id})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+        trace_id = _extract_trace_id(traceparent)
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+
+                act = conn.execute(
+                    """
+                    SELECT action_id, case_id, type, payload, maker, status
+                    FROM risk.case_actions
+                    WHERE action_id = %s
+                    FOR UPDATE
+                    """,
+                    (action_id,),
+                ).fetchone()
+                if act is None:
+                    raise ProblemError(
+                        404,
+                        "NOT_FOUND",
+                        "Case action not found",
+                        "Không tìm thấy đề xuất trong hồ sơ rủi ro.",
+                    )
+                if act["maker"] == principal.staff_id:
+                    raise ProblemError(
+                        409,
+                        "MAKER_CHECKER_VIOLATION",
+                        "Maker-checker violation",
+                        "Người duyệt phải là Trưởng nhóm Rủi ro khác với người đề xuất.",
+                    )
+                if act["status"] != "proposed":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case action already decided",
+                        "Đề xuất này đã được xử lý trước đó.",
+                    )
+
+                case_row = conn.execute(
+                    "SELECT case_id, status FROM risk.cases WHERE case_id = %s FOR UPDATE",
+                    (act["case_id"],),
+                ).fetchone()
+                if case_row is None or case_row["status"] != "open":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case is closed",
+                        "Hồ sơ đã đóng, không thể phê duyệt đề xuất.",
+                    )
+
+                act_payload = dict(act.get("payload") or {})
+                if act["type"] == "propose_hard_block":
+                    ind_ids = list(act_payload.get("indicator_ids") or [])
+                    list_ref = str(act_payload.get("list_ref") or "")
+                    ind_rows = conn.execute(
+                        "SELECT indicator_id, kind, value_hash FROM risk.indicators WHERE indicator_id = ANY(%s)",
+                        (ind_ids,),
+                    ).fetchall()
+                    if not ind_rows:
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Indicators not found",
+                            "Không tìm thấy chỉ báo của đề xuất chặn cứng.",
+                        )
+                    # Re-check official SIMO list right before applying hard block
+                    refreshed_refs: dict[str, str] = {}
+                    for r in ind_rows:
+                        if r["kind"] not in SIMO_SUPPORTED_KINDS:
+                            raise ProblemError(
+                                422,
+                                "VALIDATION_FAILED",
+                                "Indicator not on official list",
+                                "Chỉ báo không còn hợp lệ trên danh sách chính thức SIMO.",
+                                errors=[{"field": "payload.indicator_ids", "code": "NOT_ON_OFFICIAL_LIST"}],
+                            )
+                        simo_res = simo.check_indicator(
+                            kind=r["kind"],
+                            value_hash=str(r["value_hash"]).lower(),
+                        )
+                        simo_ref = str(simo_res.get("list_ref") or "").strip()
+                        if not simo_res.get("listed") or not simo_ref:
+                            raise ProblemError(
+                                422,
+                                "VALIDATION_FAILED",
+                                "Indicator not on official list",
+                                "Chỉ báo không còn trên danh sách chính thức (SIMO), không thể duyệt chặn cứng.",
+                                errors=[{"field": "payload.indicator_ids", "code": "NOT_ON_OFFICIAL_LIST"}],
+                            )
+                        refreshed_refs[r["indicator_id"]] = simo_ref
+                    distinct_refs = list(dict.fromkeys(refreshed_refs.values()))
+                    effective_list_ref = ", ".join(distinct_refs)
+                    primary = ind_rows[0]
+                    hb_id = new_id("hbk")
+                    conn.execute(
+                        """
+                        INSERT INTO risk.hard_blocks (
+                            hard_block_id, indicator_kind, value_hash, status,
+                            indicator_ids, list_ref, indicator_list_refs, case_action_id, created_at, applied_at
+                        )
+                        VALUES (%s, %s, %s, 'active', %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            hb_id,
+                            primary["kind"],
+                            str(primary["value_hash"]).lower(),
+                            [r["indicator_id"] for r in ind_rows],
+                            effective_list_ref,
+                            Jsonb(refreshed_refs),
+                            action_id,
+                            now,
+                            now,
+                        ),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                        VALUES (%s, 'hard_block.applied', 1, %s, NULL, %s, %s)
+                        """,
+                        (
+                            new_id("evt"),
+                            now,
+                            trace_id,
+                            Jsonb(
+                                {
+                                    "hard_block_id": hb_id,
+                                    "indicators": [
+                                        {"kind": r["kind"], "value_hash": str(r["value_hash"]).lower()}
+                                        for r in ind_rows
+                                    ],
+                                }
+                            ),
+                        ),
+                    )
+                elif act["type"] == "propose_cross_alert_withdrawal":
+                    ca_id = str(act_payload.get("cross_alert_id") or "")
+                    ca_upd = conn.execute(
+                        """
+                        UPDATE risk.cross_alerts
+                        SET status = 'withdrawn', withdrawn_at = %s
+                        WHERE cross_alert_id = %s AND status = 'published'
+                        RETURNING cross_alert_id
+                        """,
+                        (now, ca_id),
+                    ).fetchone()
+                    if ca_upd is None:
+                        raise ProblemError(
+                            409,
+                            "INVALID_STATE",
+                            "Cross-alert already withdrawn",
+                            "Cảnh báo chéo này đã được gỡ trước đó.",
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                        VALUES (%s, 'cross_alert.withdrawn', 1, %s, NULL, %s, %s)
+                        """,
+                        (
+                            new_id("evt"),
+                            now,
+                            trace_id,
+                            Jsonb({"cross_alert_id": ca_id}),
+                        ),
+                    )
+
+                updated_act = conn.execute(
+                    """
+                    UPDATE risk.case_actions
+                    SET status = 'applied', checker = %s, decided_at = %s
+                    WHERE action_id = %s AND status = 'proposed'
+                    RETURNING action_id, case_id, type, payload, maker, checker,
+                              decision_note, status, created_at, decided_at
+                    """,
+                    (principal.staff_id, now, action_id),
+                ).fetchone()
+                if updated_act is None:
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case action already decided",
+                        "Đề xuất này đã được xử lý đồng thời bởi người khác.",
+                    )
+                names = _staff_names(conn, {updated_act["maker"], principal.staff_id})
+                payload = _format_case_action(updated_act, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=200,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=200, content=payload)
+
+    @app.post("/console/case-actions/{action_id}:reject")
+    def reject_case_action(
+        action_id: str,
+        body: RejectCaseActionBody,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, CHECKER_ROLES, "từ chối đề xuất xử lý hồ sơ rủi ro (chỉ Trưởng nhóm Rủi ro)")
+        note = body.note.strip()
+        if not note:
+            raise ProblemError(
+                400,
+                "VALIDATION_FAILED",
+                "Note required",
+                "Vui lòng nhập lý do từ chối đề xuất.",
+                errors=[{"field": "note", "code": "required"}],
+            )
+        req_hash = _hash_payload({"action": "reject_case_action", "action_id": action_id, "note": note})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+
+                act = conn.execute(
+                    """
+                    SELECT action_id, case_id, type, maker, status
+                    FROM risk.case_actions
+                    WHERE action_id = %s
+                    FOR UPDATE
+                    """,
+                    (action_id,),
+                ).fetchone()
+                if act is None:
+                    raise ProblemError(
+                        404,
+                        "NOT_FOUND",
+                        "Case action not found",
+                        "Không tìm thấy đề xuất trong hồ sơ rủi ro.",
+                    )
+                if act["maker"] == principal.staff_id:
+                    raise ProblemError(
+                        409,
+                        "MAKER_CHECKER_VIOLATION",
+                        "Maker-checker violation",
+                        "Người duyệt phải là Trưởng nhóm Rủi ro khác với người đề xuất.",
+                    )
+                if act["status"] != "proposed":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case action already decided",
+                        "Đề xuất này đã được xử lý trước đó.",
+                    )
+
+                updated_act = conn.execute(
+                    """
+                    UPDATE risk.case_actions
+                    SET status = 'rejected', checker = %s, decision_note = %s, decided_at = %s
+                    WHERE action_id = %s AND status = 'proposed'
+                    RETURNING action_id, case_id, type, payload, maker, checker,
+                              decision_note, status, created_at, decided_at
+                    """,
+                    (principal.staff_id, note, now, action_id),
+                ).fetchone()
+                names = _staff_names(conn, {updated_act["maker"], principal.staff_id})
+                payload = _format_case_action(updated_act, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=200,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=200, content=payload)
+
+    @app.post("/console/case-actions/{action_id}:withdraw")
+    def withdraw_case_action(
+        action_id: str,
+        request: Request,
+        body: WithdrawCaseActionBody | None = None,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "rút đề xuất xử lý hồ sơ rủi ro")
+        note = (body.note or "").strip() if body is not None else ""
+        req_hash = _hash_payload({"action": "withdraw", "action_id": action_id, "note": note})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+
+                act = conn.execute(
+                    """
+                    SELECT action_id, case_id, type, payload, maker, status
+                    FROM risk.case_actions
+                    WHERE action_id = %s
+                    FOR UPDATE
+                    """,
+                    (action_id,),
+                ).fetchone()
+                if act is None:
+                    raise ProblemError(
+                        404,
+                        "NOT_FOUND",
+                        "Case action not found",
+                        "Không tìm thấy đề xuất xử lý hồ sơ rủi ro.",
+                    )
+                if act["maker"] != principal.staff_id:
+                    raise ProblemError(
+                        403,
+                        "FORBIDDEN",
+                        "Only maker can withdraw proposal",
+                        "Chỉ người tạo đề xuất mới có quyền tự rút đề xuất này.",
+                    )
+                if act["status"] != "proposed":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case action already decided",
+                        "Đề xuất này đã được xử lý trước đó.",
+                    )
+
+                updated_act = conn.execute(
+                    """
+                    UPDATE risk.case_actions
+                    SET status = 'withdrawn',
+                        decision_note = COALESCE(NULLIF(%s, ''), decision_note),
+                        decided_at = %s
+                    WHERE action_id = %s AND status = 'proposed'
+                    RETURNING action_id, case_id, type, payload, maker, checker,
+                              decision_note, status, created_at, decided_at
+                    """,
+                    (note, now, action_id),
+                ).fetchone()
+                names = _staff_names(conn, {updated_act["maker"]})
+                payload = _format_case_action(updated_act, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=200,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=200, content=payload)
+
+    @app.post("/console/cases/{case_id}:close")
+    def close_case(
+        case_id: str,
+        body: CloseCaseBody,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, RISK_ROLES, "đóng hồ sơ rủi ro")
+        note = body.note.strip()
+        if not note:
+            raise ProblemError(
+                400,
+                "VALIDATION_FAILED",
+                "Close note required",
+                "Vui lòng nhập kết luận khi đóng hồ sơ.",
+                errors=[{"field": "note", "code": "required"}],
+            )
+        req_hash = _hash_payload({"action": "close_case", "case_id": case_id, "note": note})
+        path = request.url.path
+        now = business_clock.now()
+        now_wall = wall_clock.now()
+
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now_wall,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+
+                case_row = conn.execute(
+                    "SELECT case_id, status FROM risk.cases WHERE case_id = %s FOR UPDATE",
+                    (case_id,),
+                ).fetchone()
+                if case_row is None:
+                    raise ProblemError(
+                        404,
+                        "NOT_FOUND",
+                        "Case not found",
+                        "Không tìm thấy hồ sơ rủi ro.",
+                    )
+                if case_row["status"] != "open":
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case already closed",
+                        "Hồ sơ này đã được đóng trước đó.",
+                    )
+
+                pending_cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM risk.case_actions WHERE case_id = %s AND status = 'proposed'",
+                    (case_id,),
+                ).fetchone()
+                if pending_cnt and int(pending_cnt["cnt"]) > 0:
+                    raise ProblemError(
+                        409,
+                        "INVALID_STATE",
+                        "Case has pending proposals",
+                        "Hồ sơ còn đề xuất đang chờ duyệt; vui lòng duyệt hoặc từ chối hết đề xuất trước khi đóng.",
+                    )
+
+                updated_case = conn.execute(
+                    """
+                    UPDATE risk.cases
+                    SET status = 'closed', close_note = %s, closed_by = %s, closed_at = %s
+                    WHERE case_id = %s
+                    RETURNING case_id, alert_ids, status, summary, created_by,
+                              close_note, closed_by, closed_at, created_at
+                    """,
+                    (note, principal.staff_id, now, case_id),
+                ).fetchone()
+                names = _staff_names(conn, {updated_case["created_by"], principal.staff_id})
+                payload = _format_case({**updated_case, "pending_action_count": 0}, names)
+                _finalize_idempotency(
+                    conn,
+                    staff_id=principal.staff_id,
+                    method="POST",
+                    path=path,
+                    key=idempotency_key or "",
+                    status_code=200,
+                    response_body=payload,
+                )
+        return JSONResponse(status_code=200, content=payload)
+
+    # ------------------------------------------------------------------
+    # §5 CSKH Evidence Lookup (F6) & Access Log
+    # ------------------------------------------------------------------
+
+    def _record_access_log(
+        *,
+        ticket_id: str,
+        staff_id: str,
+        resource_type: str,
+        resource_id: str,
+        outcome: str,
+        now: datetime,
+    ) -> None:
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    INSERT INTO risk.access_log (
+                        log_id, ticket_id, staff_id, resource_type, resource_id, outcome, accessed_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (new_id("acl"), ticket_id, staff_id, resource_type, resource_id, outcome, now),
+                )
+
+    @app.get("/console/evidence")
+    def lookup_evidence(
+        payment_intent_id: str | None = Query(default=None),
+        rail_txn_id: str | None = Query(default=None),
+        invoice_ref: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+        x_ticket_id: str | None = Header(default=None, alias="X-Ticket-Id"),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, EVIDENCE_ROLES, "tra cứu bằng chứng CSKH")
+        now = business_clock.now()
+        ticket = (x_ticket_id or "").strip()
+        safe_ticket = (
+            ticket
+            if TICKET_ID_RE.fullmatch(ticket)
+            else ("[MISSING_TICKET]" if not ticket else "[INVALID_TICKET]")
+        )
+
+        keys_provided = [
+            (k, v.strip())
+            for k, v in (
+                ("payment_intent_id", payment_intent_id),
+                ("rail_txn_id", rail_txn_id),
+                ("invoice_ref", invoice_ref),
+            )
+            if v is not None and v.strip()
+        ]
+        safe_resource_id = "invalid_ref"
+        key_format_ok = False
+        if len(keys_provided) == 1:
+            k0, v0 = keys_provided[0]
+            if k0 == "invoice_ref":
+                key_format_ok = bool(_SAFE_INVOICE_REF_RE.fullmatch(v0))
+            elif k0 == "payment_intent_id":
+                key_format_ok = bool(_SAFE_PI_REF_RE.fullmatch(v0))
+            else:
+                key_format_ok = bool(_SAFE_RAIL_REF_RE.fullmatch(v0))
+            if key_format_ok:
+                safe_resource_id = _ref_fingerprint(k0, v0, tenant_ref_salt)
+
+        outcome = "error"
+        try:
+            if safe_ticket != ticket:
+                outcome = "refused"
+                raise ProblemError(
+                    403,
+                    "TICKET_REQUIRED",
+                    "Ticket ID required",
+                    "Cần mã ticket CSKH hợp lệ theo định dạng CS-YYYYMMDD-NNNN để tra bằng chứng.",
+                )
+
+            if len(keys_provided) != 1:
+                outcome = "refused"
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Exactly one lookup key required",
+                    "Vui lòng nhập đúng một mã tra cứu: mã lệnh chi, mã giao dịch hoặc tham chiếu hóa đơn.",
+                    errors=[{"field": "query", "code": "exactly_one_required"}],
+                )
+
+            lookup_type, lookup_value = keys_provided[0]
+            if not key_format_ok:
+                outcome = "refused"
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid lookup reference format",
+                    "Định dạng mã tra cứu không hợp lệ.",
+                    errors=[{"field": lookup_type, "code": "invalid_format"}],
+                )
+
+            with database.connect() as conn:
+                with conn.transaction():
+                    row = conn.execute(
+                        """
+                        SELECT risk.lookup_evidence_chain(%s, %s, %s, %s, %s) AS result
+                        """,
+                        (
+                            principal.staff_id,
+                            ticket,
+                            lookup_type,
+                            lookup_value,
+                            tenant_ref_salt,
+                        ),
+                    ).fetchone()
+
+                    data = (row or {}).get("result") or {"found": False}
+                    if data.get("ambiguous"):
+                        outcome = "ambiguous"
+                        raise ProblemError(
+                            409,
+                            "INVALID_STATE",
+                            "Ambiguous lookup reference",
+                            "Tham chiếu khớp nhiều giao dịch hoặc nhiều cửa hàng; vui lòng dùng mã lệnh chi hoặc mã giao dịch cụ thể hơn.",
+                        )
+                    if data.get("invalid"):
+                        outcome = "refused"
+                        raise ProblemError(
+                            400,
+                            "VALIDATION_FAILED",
+                            "Invalid invoice_ref format",
+                            "Tham chiếu hóa đơn phải có dạng <MST bán>:<ký hiệu>:<số>.",
+                            errors=[{"field": "invoice_ref", "code": "invalid_format"}],
+                        )
+                    if not data.get("found"):
+                        outcome = "not_found"
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Evidence not found",
+                            "Không tìm thấy chuỗi bằng chứng khớp mã tra cứu.",
+                        )
+
+                    # Log the canonical id the DB resolved, never the typed reference (it may hold a phone number)
+                    safe_resource_id = f"invoice_id:{data['invoice']['invoice_id']}"
+                    inv = data["invoice"]
+                    pi_id = data.get("payment_intent_id")
+                    payment_intent_out: dict[str, Any] | None = None
+                    if pi_id:
+                        gate_pi = gate_client.get_intent(payment_intent_id=str(pi_id), ticket_id=ticket)
+                        if gate_pi is not None:
+                            rail_info = gate_pi.get("rail") if isinstance(gate_pi.get("rail"), dict) else {}
+                            payment_intent_out = {
+                                "payment_intent_id": str(gate_pi.get("payment_intent_id") or pi_id),
+                                "status": str(gate_pi.get("status") or ""),
+                                "channel": str(gate_pi.get("channel") or ""),
+                                "amount_vnd": int(gate_pi.get("amount_vnd") or 0),
+                                "payee_account_masked": inv.get("payee_account_masked"),
+                                "rail_txn_id": rail_info.get("rail_txn_id") or data.get("rail_txn_id"),
+                                "failure_code": rail_info.get("failure_code"),
+                                "transfer_memo": f"{inv['seller_tax_id']} · {inv['symbol']} · {inv['number']}",
+                                "settled_at": _iso(gate_pi.get("settled_at")),
+                                "created_at": _iso(gate_pi.get("created_at")),
+                            }
+
+                    # Write success audit and document grant in the SAME transaction.
+                    conn.execute("SET LOCAL ROLE staff")
+                    conn.execute("SELECT set_config('app.staff_id', %s, true)", (principal.staff_id,))
+                    conn.execute(
+                        """
+                        INSERT INTO risk.access_log (
+                            log_id, ticket_id, staff_id, resource_type, resource_id, outcome, accessed_at
+                        )
+                        VALUES (%s, %s, %s, 'evidence_chain', %s, 'ok', %s)
+                        """,
+                        (new_id("acl"), ticket, principal.staff_id, safe_resource_id, now),
+                    )
+
+            findings_out = [
+                {
+                    "finding_id": f["finding_id"],
+                    "bot_id": f["bot_id"],
+                    "severity": f["severity"],
+                    "reason_codes": list(f.get("reason_codes") or []),
+                    "provenance": f["provenance"],
+                    "created_at": _iso(f["created_at"]),
+                }
+                for f in (data.get("findings") or [])
+            ]
+            tool_calls_out = [
+                {
+                    "tool_call_id": tc["tool_call_id"],
+                    "tool_id": tc["tool_id"],
+                    "bot_id": tc["bot_id"],
+                    "provenance": tc["provenance"],
+                    "at": _iso(tc["at"]),
+                }
+                for tc in (data.get("tool_calls") or [])
+            ]
+            apv = data.get("approval")
+            approval_out = (
+                {
+                    "approval_id": apv["approval_id"],
+                    "status": apv["status"],
+                    "method": apv["method"],
+                    "channel": apv["channel"],
+                    "amount_vnd": int(apv["amount_vnd"]),
+                    "payee_account_masked": apv.get("payee_account_masked"),
+                    "approver_role": apv.get("approver_role"),
+                    "verification_result": apv.get("verification_result"),
+                    "created_at": _iso(apv["created_at"]),
+                }
+                if apv
+                else None
+            )
+            invoice_out = {
+                "invoice_id": inv["invoice_id"],
+                "document_id": inv["document_id"],
+                "document_format": inv["document_format"],
+                "document_sha256": inv["document_sha256"],
+                "seller_name": inv.get("seller_name"),
+                "seller_tax_id": inv["seller_tax_id"],
+                "symbol": inv["symbol"],
+                "number": inv["number"],
+                "issued_on": inv.get("issued_on"),
+                "total_vnd": int(inv["total_vnd"]) if inv.get("total_vnd") is not None else None,
+                "status": inv["status"],
+                "severity": inv.get("severity"),
+                "reason_codes": list(inv.get("reason_codes") or []),
+                "payee_account_masked": inv.get("payee_account_masked"),
+                "seller_phone_masked": inv.get("seller_phone_masked"),
+            }
+            outcome = "ok"
+            return {
+                "ticket_id": ticket,
+                "tenant_ref": data["tenant_ref"],
+                "payment_intent": payment_intent_out,
+                "invoice": invoice_out,
+                "contract_items_matched": list(data.get("contract_items_matched") or []),
+                "findings": findings_out,
+                "tool_calls": tool_calls_out,
+                "trace_id": data.get("trace_id"),
+                "approval": approval_out,
+            }
+        except Exception:
+            _record_access_log(
+                ticket_id=safe_ticket,
+                staff_id=principal.staff_id,
+                resource_type="evidence_chain",
+                resource_id=safe_resource_id,
+                outcome=outcome,
+                now=now,
+            )
+            raise
+
+    @app.get("/console/evidence/documents/{document_id}")
+    def get_evidence_document(
+        document_id: str,
+        authorization: str | None = Header(default=None),
+        x_ticket_id: str | None = Header(default=None, alias="X-Ticket-Id"),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, EVIDENCE_ROLES, "xem chứng từ bằng chứng CSKH")
+        now = business_clock.now()
+        ticket = (x_ticket_id or "").strip()
+        safe_ticket = (
+            ticket
+            if TICKET_ID_RE.fullmatch(ticket)
+            else ("[MISSING_TICKET]" if not ticket else "[INVALID_TICKET]")
+        )
+        safe_doc_id = (
+            _ref_fingerprint("document_id", document_id, tenant_ref_salt)
+            if _SAFE_DOC_ID_RE.fullmatch(document_id)
+            else "invalid_ref"
+        )
+        outcome = "error"
+
+        try:
+            if safe_ticket != ticket:
+                outcome = "refused"
+                raise ProblemError(
+                    403,
+                    "TICKET_REQUIRED",
+                    "Ticket ID required",
+                    "Cần mã ticket CSKH hợp lệ theo định dạng CS-YYYYMMDD-NNNN để xem chứng từ.",
+                )
+            if safe_doc_id == "invalid_ref":
+                outcome = "refused"
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid document ID",
+                    "Mã chứng từ không hợp lệ.",
+                    errors=[{"field": "document_id", "code": "invalid_format"}],
+                )
+
+            with database.connect() as conn:
+                with conn.transaction():
+                    row = conn.execute(
+                        """
+                        SELECT allowed, found, document_id, format, content_type, sha256, received_at,
+                               seller_name, seller_tax_id, symbol, invoice_number, issued_on,
+                               total_vnd, status, severity, reason_codes, seller_phone_masked
+                        FROM risk.lookup_evidence_document(%s, %s, %s)
+                        """,
+                        (principal.staff_id, ticket, document_id),
+                    ).fetchone()
+
+                    if row is None or not row["allowed"]:
+                        outcome = "refused"
+                        raise ProblemError(
+                            403,
+                            "FORBIDDEN",
+                            "Document not authorized for ticket",
+                            "Chứng từ chỉ được xem khi đã nằm trong kết quả tra bằng chứng của cùng mã ticket trong vòng 1 giờ.",
+                        )
+                    if not row["found"]:
+                        outcome = "not_found"
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Document not found",
+                            "Không tìm thấy chứng từ.",
+                        )
+
+                    safe_doc_id = str(row["document_id"])  # canonical id returned by the DB
+                    fmt = str(row["format"])
+                    masked_text = _render_masked_document_from_fields(dict(row), ticket_id=ticket)
+                    conn.execute("SET LOCAL ROLE staff")
+                    conn.execute("SELECT set_config('app.staff_id', %s, true)", (principal.staff_id,))
+                    conn.execute(
+                        """
+                        INSERT INTO risk.access_log (
+                            log_id, ticket_id, staff_id, resource_type, resource_id, outcome, accessed_at
+                        )
+                        VALUES (%s, %s, %s, 'evidence_document', %s, 'ok', %s)
+                        """,
+                        (new_id("acl"), ticket, principal.staff_id, safe_doc_id, now),
+                    )
+            outcome = "ok"
+            return {
+                "document_id": row["document_id"],
+                "ticket_id": ticket,
+                "format": fmt,
+                "content_type": row["content_type"],
+                "sha256": row["sha256"],
+                "masked_text": masked_text,
+                "received_at": _iso(row["received_at"]),
+            }
+        except Exception:
+            _record_access_log(
+                ticket_id=safe_ticket,
+                staff_id=principal.staff_id,
+                resource_type="evidence_document",
+                resource_id=safe_doc_id,
+                outcome=outcome,
+                now=now,
+            )
+            raise
+
+    @app.get("/console/access-log")
+    def list_access_log(
+        staff_id: str | None = Query(default=None),
+        ticket_id: str | None = Query(default=None),
+        from_ts: str | None = Query(default=None, alias="from"),
+        to_ts: str | None = Query(default=None, alias="to"),
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, ACCESS_LOG_ROLES, "xem nhật ký truy cập bằng chứng")
+
+        where: list[str] = ["TRUE"]
+        params: list[Any] = []
+        if staff_id:
+            where.append("staff_id = %s")
+            params.append(staff_id.strip())
+        if ticket_id:
+            where.append("ticket_id = %s")
+            params.append(ticket_id.strip())
+        if from_ts:
+            try:
+                from_dt = datetime.fromisoformat(from_ts)
+            except ValueError as exc:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid from timestamp",
+                    "Mốc thời gian bắt đầu không hợp lệ.",
+                    errors=[{"field": "from", "code": "invalid"}],
+                ) from exc
+            where.append("accessed_at >= %s")
+            params.append(from_dt)
+        if to_ts:
+            try:
+                to_dt = datetime.fromisoformat(to_ts)
+            except ValueError as exc:
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid to timestamp",
+                    "Mốc thời gian kết thúc không hợp lệ.",
+                    errors=[{"field": "to", "code": "invalid"}],
+                ) from exc
+            where.append("accessed_at <= %s")
+            params.append(to_dt)
+        if cursor:
+            cur_ts, cur_id = _decode_cursor(cursor)
+            where.append("(accessed_at, log_id) < (%s, %s)")
+            params.extend([cur_ts, cur_id])
+
+        params.append(limit + 1)
+        with database.connect(role="staff") as conn:
+            rows = conn.execute(
+                f"""
+                SELECT log_id, ticket_id, staff_id, resource_type, resource_id, outcome, accessed_at
+                FROM risk.access_log
+                WHERE {' AND '.join(where)}
+                ORDER BY accessed_at DESC, log_id DESC
+                LIMIT %s
+                """,
+                params,
+            ).fetchall()
+            has_more = len(rows) > limit
+            page_rows = rows[:limit]
+            names = _staff_names(conn, {r["staff_id"] for r in page_rows if r.get("staff_id")})
+
+        items = [_format_access_log_entry(r, names) for r in page_rows]
+        next_cursor = (
+            _encode_cursor(page_rows[-1]["accessed_at"], page_rows[-1]["log_id"])
+            if has_more and page_rows
+            else None
+        )
+        return {"items": items, "next_cursor": next_cursor}
 
     return app
 
