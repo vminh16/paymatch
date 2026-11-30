@@ -572,7 +572,9 @@ def create_merchant_app(
         if (cfg.demo_mode and cfg.demo_reset_database_url)
         else None
     )
-    sim_adapter = sim_world or HttpSimWorldAdapter(cfg.sim_url, cfg.sim_core_service_key)
+    sim_adapter = sim_world or HttpSimWorldAdapter(
+        cfg.sim_url, cfg.sim_core_service_key, max_pages=cfg.sim_source_max_pages
+    )
     gate_adapter = gate_client or HttpGateAdapter(cfg.gate_url, cfg.gate_core_service_key)
     # I2: wall clock for JWT auth & preview expiry; business clock for business dates/demo data
     sec_clk = security_clock or SystemClock()

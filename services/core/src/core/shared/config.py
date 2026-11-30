@@ -57,6 +57,9 @@ class CoreSettings:
     # F7: a delivery invoice links to the vendor's single escrow-held PO when totals differ by at most this much.
     escrow_link_tolerance_vnd: int = 1000
     approval_preview_ttl_seconds: int = 300
+    gate_eval_budget_seconds: float = 3.5
+    gate_eval_max_concurrency: int = 8
+    sim_source_max_pages: int = 100
 
     @classmethod
     def from_env(cls) -> CoreSettings:
@@ -111,4 +114,7 @@ class CoreSettings:
             default_due_days=int(os.getenv("DEFAULT_DUE_DAYS", "7")),
             escrow_link_tolerance_vnd=int(os.getenv("ESCROW_LINK_TOLERANCE_VND", "1000")),
             approval_preview_ttl_seconds=int(os.getenv("APPROVAL_PREVIEW_TTL_SECONDS", "300")),
+            gate_eval_budget_seconds=float(os.getenv("GATE_EVAL_BUDGET_SECONDS", "3.5")),
+            gate_eval_max_concurrency=max(1, int(os.getenv("GATE_EVAL_MAX_CONCURRENCY", "8"))),
+            sim_source_max_pages=max(1, int(os.getenv("SIM_SOURCE_MAX_PAGES", "100"))),
         )

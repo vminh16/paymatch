@@ -41,6 +41,7 @@ export const TOOL_LABEL: Record<string, string> = {
   queue_status: 'xem hàng chờ duyệt',
   utility_summary: 'xem tổng hợp tiền điện nước',
   payment_history: 'xem lịch sử thanh toán',
+  daily_digest: 'tổng hợp tình hình trong ngày',
   bot_memory: 'xem ghi nhớ của bot',
   ...Object.fromEntries(BOT_IDS.filter((id) => id !== 'chief-accountant').map((id) => [`ask_${id}`, `hỏi ${BOTS[id].name}`])),
 }

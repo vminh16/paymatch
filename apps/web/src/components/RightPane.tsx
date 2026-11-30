@@ -30,18 +30,20 @@ import { DocumentView } from './DocumentView'
 import { EvidenceList } from './Evidence'
 import { BulkEntry, OperationError, BulkView, HistoryView, MandateView, SummaryView } from './Operations'
 import { ExpensesView, StatsView, CashFlowView } from './Reports'
+import { TodayDigestPane } from './TodayDigest'
 import { Button } from './ui/button'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
 export type Pane =
   | { kind: 'invoice'; invoiceId: string; reinvestigate?: boolean }
   | { kind: 'vendor'; vendorId: string; accountChange?: boolean }
-  | { kind: 'queue' }
-  | { kind: 'bulk' }
+  | { kind: 'queue'; filter?: 'blocked' }
+  | { kind: 'bulk'; invoiceIds?: string[] }
   | { kind: 'cashflow' }
   | { kind: 'purchase_order'; purchaseOrderId: string }
   | { kind: 'history' }
   | { kind: 'summary' }
+  | { kind: 'today' }
   | { kind: 'mandate' }
   | { kind: 'stats' }
   | { kind: 'expenses' }
@@ -55,6 +57,7 @@ const TITLE: Record<Pane['kind'], string> = {
   purchase_order: 'Đơn nhập hàng',
   history: 'Lịch sử chi tiền',
   summary: 'Tóm tắt trong ngày',
+  today: 'Hôm nay có gì?',
   mandate: 'Quy tắc chi tiền',
   stats: 'Thống kê chi tiêu',
   expenses: 'Chi ngoài hóa đơn',
@@ -100,12 +103,13 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
       <div className="flex-1 overflow-y-auto">
         {pane.kind === 'vendor' && <VendorView vendorId={pane.vendorId} accountChange={pane.accountChange} onPane={onPane} />}
         {pane.kind === 'invoice' && <>{pane.reinvestigate && <Reinvestigate key={pane.invoiceId} invoiceId={pane.invoiceId} />}<InvoiceView key={pane.invoiceId} invoiceId={pane.invoiceId} onChat={onChat} /></>}
-        {pane.kind === 'queue' && <QueueView onPane={onPane} />}
-        {pane.kind === 'bulk' && <BulkView onPane={onPane} />}
+        {pane.kind === 'queue' && <QueueView onPane={onPane} filter={pane.filter} />}
+        {pane.kind === 'bulk' && <BulkView key={pane.invoiceIds ? [...new Set(pane.invoiceIds)].sort().join(',') : 'queue'} onPane={onPane} invoiceIds={pane.invoiceIds} />}
         {pane.kind === 'cashflow' && <CashflowView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'purchase_order' && <PurchaseOrderView key={pane.purchaseOrderId} purchaseOrderId={pane.purchaseOrderId} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'history' && <HistoryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'summary' && <SummaryView onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'today' && <TodayDigestPane onPane={onPane} onChat={onChat} />}
         {pane.kind === 'mandate' && <MandateView />}
         {pane.kind === 'stats' && <StatsView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'expenses' && <ExpensesView />}
@@ -290,21 +294,32 @@ function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?:
   )
 }
 
-function QueueView({ onPane }: { onPane: (p: Pane) => void }) {
+function QueueView({ onPane, filter }: { onPane: (p: Pane) => void; filter?: 'blocked' }) {
   const remote = useApprovalQueue()
   const local = useQuery({ queryKey: ['invoices'], queryFn: listInvoices, retry: false })
   const localQueue = readSession()?.user.role === 'store_manager' || !readSession()
   const summaries = useInvoiceSummaries()
-  const queue = localQueue
+  const rawQueue = localQueue
     ? summaries.filter((i) => i.status === 'pending_approval' || i.status === 'blocked')
     : remote.data?.groups.flatMap((g) => g.invoices.map((i) => ({ ...toSummary(i, []), store_name: summaries.find((x) => x.invoice_id === i.invoice_id)?.store_name ?? (local.isPending ? 'Chưa tải xong quán' : local.error ? 'Không tải được quán' : i.store_id ? 'Chưa tải được tên quán' : 'Chưa gắn quán') }))) ?? []
-  const groups: [Severity, string][] = [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
+  const queue = filter === 'blocked' ? rawQueue.filter((i) => i.status === 'blocked' || i.severity === 'red') : rawQueue
+  const groups: [Severity, string][] = filter === 'blocked'
+    ? [['red', 'Bị khóa: cần gỡ nguyên nhân']]
+    : [['red', 'Bị khóa: cần gỡ nguyên nhân'], ['yellow', 'Cần bạn xem'], ['green', 'Sạch, chờ bạn duyệt']]
   if (localQueue ? local.error : remote.error) return <OperationError error={localQueue ? local.error : remote.error} retry={localQueue ? local.refetch : remote.refetch} />
   if ((localQueue ? local.isPending : remote.isPending)) return <p role="status" className="p-5 text-sm text-muted">Đang tải hàng chờ…</p>
   return (
     <>
-      <BulkEntry onOpen={() => onPane({ kind: 'bulk' })} />
-      {queue.length === 0 && <p className="p-5 text-sm text-muted">Không còn hóa đơn nào chờ bạn.</p>}
+      {filter === 'blocked' && (
+        <div className="flex items-center justify-between gap-2 border-b border-line bg-red-soft/40 px-5 py-2.5 text-xs">
+          <span className="font-medium text-red">Đang lọc: Hóa đơn bị chặn</span>
+          <button type="button" className="font-medium text-ink underline" onClick={() => onPane({ kind: 'queue' })}>
+            Xem toàn bộ hàng chờ
+          </button>
+        </div>
+      )}
+      {filter !== 'blocked' && <BulkEntry onOpen={() => onPane({ kind: 'bulk' })} />}
+      {queue.length === 0 && <p className="p-5 text-sm text-muted">{filter === 'blocked' ? 'Không có hóa đơn bị chặn.' : 'Không còn hóa đơn nào chờ bạn.'}</p>}
       {groups.map(([sev, label]) => {
         const list = queue.filter((i) => i.severity === sev)
         if (list.length === 0) return null

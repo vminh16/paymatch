@@ -143,6 +143,7 @@ class V1ToolId(StrEnum):
     queue_status = 'queue_status'
     utility_summary = 'utility_summary'
     payment_history = 'payment_history'
+    daily_digest = 'daily_digest'
 
 
 class TaskType(StrEnum):
@@ -477,6 +478,7 @@ class AnswerTableInput(BaseModel):
 class Kind2(StrEnum):
     open_invoice = 'open_invoice'
     open_approval_queue = 'open_approval_queue'
+    open_blocked_list = 'open_blocked_list'
     preview_bulk_approval = 'preview_bulk_approval'
     open_vendor = 'open_vendor'
     open_account_change = 'open_account_change'
@@ -2115,6 +2117,163 @@ class PaymentHistoryOutput(BaseModel):
         MoneyVnd, Field(description='Tiền thực trả qua PayMatch.')
     ]
     prior_payables_total_vnd: MoneyVnd
+
+
+class DailyDigestInput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate | None = None
+    due_days: Annotated[int | None, Field(ge=1, le=30)] = 7
+
+
+class DigestMoneyCount(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+
+
+class Source2(StrEnum):
+    email = 'email'
+    bill_pay = 'bill_pay'
+    upload = 'upload'
+    scenario = 'scenario'
+
+
+class DigestSourceBucket(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    source: Source2
+    source_label: str
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+
+
+class Severity2(StrEnum):
+    green = 'green'
+    yellow = 'yellow'
+    red = 'red'
+    pending = 'pending'
+
+
+class DigestSeverityBucket(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    severity: Severity2
+    label: str
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+    share_pct: Annotated[float, Field(ge=0.0, le=100.0)]
+
+
+class DigestPayment(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    number: str
+    amount_vnd: MoneyVnd
+    settled_at: Timestamp
+    source_label: str
+
+
+class DigestBlockedInvoice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    symbol: str
+    number: str
+    amount_vnd: SignedMoneyVnd | None
+    received_on: LocalDate
+    due_on: LocalDate | None
+    store_name: str | None
+    reason_labels: list[str]
+
+
+class DigestApprovalInvoice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    symbol: str
+    number: str
+    amount_vnd: SignedMoneyVnd | None
+    severity: Severity | None
+    received_on: LocalDate
+    due_on: LocalDate | None
+    store_name: str | None
+    reason_labels: list[str]
+    bulk_eligible: bool
+
+
+class DigestDueDay(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+    height_pct: Annotated[float, Field(ge=0.0, le=100.0)]
+
+
+class DigestDueVsBalance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    window_days: Annotated[int, Field(ge=1, le=30)]
+    from_: Annotated[LocalDate, Field(alias='from')]
+    to: LocalDate
+    due: DigestMoneyCount
+    undated: DigestMoneyCount
+    wallet_balance_vnd: MoneyVnd | None
+    wallet_as_of: Timestamp | None
+    remaining_vnd: SignedMoneyVnd | None
+    sufficient: bool | None
+    days: list[DigestDueDay]
+
+
+class DailyDigestOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate
+    as_of: Timestamp
+    new_today: DigestMoneyCount
+    new_by_source: list[DigestSourceBucket]
+    by_severity: list[DigestSeverityBucket]
+    auto_paid_today: DigestMoneyCount
+    auto_paid_payments: list[DigestPayment]
+    blocked: DigestMoneyCount
+    blocked_invoices: list[DigestBlockedInvoice]
+    awaiting_approval: DigestMoneyCount
+    awaiting_approval_invoices: list[DigestApprovalInvoice]
+    bulk_eligible: DigestMoneyCount
+    bulk_eligible_invoice_ids: list[str]
+    approval_guidance: str
+    can_approve: bool
+    can_bulk_approve: bool
+    due_vs_balance: DigestDueVsBalance
+    summary_lines: list[str]
+    scope_note: str
+    suggested_actions: list[ProposedAction]
 
 
 class FindingForSupervisor(BaseModel):

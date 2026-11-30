@@ -1439,6 +1439,7 @@ class MessageTable(BaseModel):
 class Kind5(StrEnum):
     open_invoice = 'open_invoice'
     open_approval_queue = 'open_approval_queue'
+    open_blocked_list = 'open_blocked_list'
     preview_bulk_approval = 'preview_bulk_approval'
     open_vendor = 'open_vendor'
     open_account_change = 'open_account_change'
@@ -1833,6 +1834,7 @@ class V1ToolId(StrEnum):
     queue_status = 'queue_status'
     utility_summary = 'utility_summary'
     payment_history = 'payment_history'
+    daily_digest = 'daily_digest'
 
 
 class ClaimJobRequest(BaseModel):
@@ -3543,6 +3545,163 @@ class PaymentHistoryOutput(BaseModel):
     prior_payables_total_vnd: MoneyVnd
 
 
+class DailyDigestInput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate | None = None
+    due_days: Annotated[int | None, Field(ge=1, le=30)] = 7
+
+
+class DigestMoneyCount(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+
+
+class Source3(StrEnum):
+    email = 'email'
+    bill_pay = 'bill_pay'
+    upload = 'upload'
+    scenario = 'scenario'
+
+
+class DigestSourceBucket(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    source: Source3
+    source_label: str
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+
+
+class Severity3(StrEnum):
+    green = 'green'
+    yellow = 'yellow'
+    red = 'red'
+    pending = 'pending'
+
+
+class DigestSeverityBucket(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    severity: Severity3
+    label: str
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+    share_pct: Annotated[float, Field(ge=0.0, le=100.0)]
+
+
+class DigestPayment(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    number: str
+    amount_vnd: MoneyVnd
+    settled_at: Timestamp
+    source_label: str
+
+
+class DigestBlockedInvoice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    symbol: str
+    number: str
+    amount_vnd: SignedMoneyVnd | None
+    received_on: LocalDate
+    due_on: LocalDate | None
+    store_name: str | None
+    reason_labels: list[str]
+
+
+class DigestApprovalInvoice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    symbol: str
+    number: str
+    amount_vnd: SignedMoneyVnd | None
+    severity: Severity | None
+    received_on: LocalDate
+    due_on: LocalDate | None
+    store_name: str | None
+    reason_labels: list[str]
+    bulk_eligible: bool
+
+
+class DigestDueDay(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate
+    count: Annotated[int, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+    height_pct: Annotated[float, Field(ge=0.0, le=100.0)]
+
+
+class DigestDueVsBalance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    window_days: Annotated[int, Field(ge=1, le=30)]
+    from_: Annotated[LocalDate, Field(alias='from')]
+    to: LocalDate
+    due: DigestMoneyCount
+    undated: DigestMoneyCount
+    wallet_balance_vnd: MoneyVnd | None
+    wallet_as_of: Timestamp | None
+    remaining_vnd: SignedMoneyVnd | None
+    sufficient: bool | None
+    days: list[DigestDueDay]
+
+
+class DailyDigestOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    date: LocalDate
+    as_of: Timestamp
+    new_today: DigestMoneyCount
+    new_by_source: list[DigestSourceBucket]
+    by_severity: list[DigestSeverityBucket]
+    auto_paid_today: DigestMoneyCount
+    auto_paid_payments: list[DigestPayment]
+    blocked: DigestMoneyCount
+    blocked_invoices: list[DigestBlockedInvoice]
+    awaiting_approval: DigestMoneyCount
+    awaiting_approval_invoices: list[DigestApprovalInvoice]
+    bulk_eligible: DigestMoneyCount
+    bulk_eligible_invoice_ids: list[str]
+    approval_guidance: str
+    can_approve: bool
+    can_bulk_approve: bool
+    due_vs_balance: DigestDueVsBalance
+    summary_lines: list[str]
+    scope_note: str
+    suggested_actions: list[ProposedAction]
+
+
 class FindingForSupervisor(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3553,6 +3712,64 @@ class FindingForSupervisor(BaseModel):
     severity: Severity
     reason_codes: Annotated[list[ReasonCode], Field(min_length=1)]
     evidence: list[EvidenceRef]
+
+
+class SourceCounts(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    all: Annotated[int, Field(ge=0)]
+    email: Annotated[int, Field(ge=0)]
+    utility_bill: Annotated[int, Field(ge=0)]
+    chat: Annotated[int, Field(ge=0)]
+    upload: Annotated[int, Field(ge=0)]
+
+
+class SourceType(StrEnum):
+    email = 'email'
+    utility_bill = 'utility_bill'
+    chat = 'chat'
+    upload = 'upload'
+
+
+class SourceItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    source_id: str
+    source_type: SourceType
+    source_label: str
+    received_at: Timestamp | None
+    period_label: str | None = None
+    sender: UntrustedText | None
+    title: UntrustedText
+    content: UntrustedText | None
+    untrusted_notice: str
+    invoice_id: str | None
+    invoice_number: str | None
+    invoice_symbol: str | None
+    invoice_status: InvoiceStatus | None
+    invoice_severity: Severity | None
+    store_id: str | None
+    store_name: str | None
+    vendor_name: str | None
+
+
+class MerchantSourcesResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[SourceItem]
+    next_cursor: str | None
+    counts: SourceCounts
+    truncated: bool | None = False
+    truncation_notice: str | None = None
+
+
+type DailyDigestResponse = DailyDigestOutput
 
 
 type StoreName = Annotated[str, Field(min_length=1)]

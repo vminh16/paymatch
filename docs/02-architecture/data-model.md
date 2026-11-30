@@ -17,7 +17,7 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 
 | Nhóm | Bảng | Ghi chú |
 |---|---|---|
-| Tổ chức | `tenants`, `stores`, `users` | `stores` = chi nhánh/quán; `users.role`: `owner \| accountant \| store_manager` (chỉ `owner` duyệt, D4) |
+| Tổ chức | `tenants`, `stores`, `users` | `stores` = chi nhánh/quán; `users.role`: `owner \| accountant \| store_manager` (chỉ `owner` duyệt, D4); `tenants` có chỉ mục duy nhất theo `lower(mailbox)` và `wallet_id` (migration `018_unique_tenant_sources.sql`) để mỗi nguồn đầu vào ngoài chỉ thuộc một tenant |
 | Nhà cung cấp | `vendors`, `vendor_accounts`, `vendor_verifications` | `vendor_accounts.status`: `verified \| escrow_only \| retired` (D7); TK + SĐT lưu sẵn; mọi thay đổi TK qua `vendor_verifications` (ai đề xuất, ai duyệt, đã gọi lại số nào) |
 | Hợp đồng | `vendor_contracts`, `contract_items` | sku, đơn vị cơ sở, quy cách, đơn giá/đơn vị; `status: draft \| active \| ended`, chỉ chủ chuỗi kích hoạt |
 | Hóa đơn | `invoice_documents`, `invoices`, `invoice_lines`, `invoice_messages` | `invoice_documents`: file gốc + sha256 + định dạng; `invoice_messages`: thân email/ghi chú đi kèm (untrusted); khóa chống trùng `(seller_tax_id, symbol, number)`; `invoices.rejection_reason_code` nullable lưu lý do `:reject` để GET thư áp dụng đúng F39 (hóa đơn rejected cũ null trả 404, không fallback mã điều tra) |

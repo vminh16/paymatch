@@ -39,5 +39,7 @@ export const previewOperation = (action: 'sign_mandate' | 'lift_auto_pay_suspens
 export const signMandate = (payload: MandatePayload, auth_proof: string) => http<Mandate>('/m/mandates', { body: { ...payload, auth_proof }, headers: headers() })
 export const liftSuspension = (vendorId: string, auth_proof: string) => http<Suspension>(`/m/auto-pay-suspensions/${vendorId}:lift`, { body: { auth_proof }, headers: headers() })
 export const getApprovalQueue = () => http<ApprovalQueue>('/m/approval-queue')
-export const previewBatch = (invoice_ids: string[]) => http<BatchPreview>('/m/approval-batches:preview', { body: { invoice_ids }, headers: headers() })
-export const createBatch = (preview_id: string, auth_proof: string) => http<Batch>('/m/approval-batches', { body: { preview_id, auth_proof }, headers: headers() })
+export const previewBatch = (invoice_ids: string[], idempotencyKey?: string) =>
+  http<BatchPreview>('/m/approval-batches:preview', { body: { invoice_ids }, headers: { 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() } })
+export const createBatch = (preview_id: string, auth_proof: string, idempotencyKey?: string) =>
+  http<Batch>('/m/approval-batches', { body: { preview_id, auth_proof }, headers: { 'Idempotency-Key': idempotencyKey ?? crypto.randomUUID() } })

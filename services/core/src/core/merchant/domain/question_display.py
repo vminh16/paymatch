@@ -118,6 +118,7 @@ TOOL_LABELS = {
     "queue_status": "Tra cứu hàng chờ duyệt",
     "utility_summary": "Tổng hợp chi phí điện nước",
     "payment_history": "Tra cứu lịch sử thanh toán",
+    "daily_digest": "Tổng hợp tình hình trong ngày",
 }
 
 

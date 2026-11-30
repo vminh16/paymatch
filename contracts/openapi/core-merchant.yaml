@@ -4082,6 +4082,79 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /m/sources:
+    get:
+      operationId: listSources
+      summary: Danh sách nguồn đầu vào thô không tin cậy (O A S)
+      description: Email, hóa đơn điện nước, tin nhắn Zalo và tệp tải lên; gắn hóa đơn sinh ra nếu có; S chỉ thấy nguồn gắn hóa đơn thuộc quán được giao.
+      tags: [Invoices]
+      parameters:
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [email, utility_bill, chat, upload]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Trang nguồn đầu vào thô (chưa tin cậy) kèm số lượng theo loại.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantSourcesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /m/digest:
+    get:
+      operationId: getDailyDigest
+      summary: Tóm tắt tình hình trong ngày "Hôm nay có gì?" do code tính (O A S)
+      description: Hóa đơn mới theo nguồn, màu/số tiền, tự chi hôm nay từ Gate, bị chặn kèm nhãn tiếng Việt, chờ duyệt theo P1/P2 và hạn trả N ngày tới so với số dư ví (P4).
+      tags: [Operations]
+      parameters:
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: due_days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        '200':
+          description: Số liệu tổng hợp ngày do code tính.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyDigestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /m/statistics:
     get:
       operationId: getStatistics
@@ -6521,3 +6594,141 @@ components:
         auto_pay_remaining_vnd: *id001
     MerchantPriceTrends:
       $ref: ./core-internal.yaml#/components/schemas/PriceTrendOutput
+    SourceCounts:
+      type: object
+      additionalProperties: false
+      required:
+      - all
+      - email
+      - utility_bill
+      - chat
+      - upload
+      properties:
+        all:
+          type: integer
+          minimum: 0
+        email:
+          type: integer
+          minimum: 0
+        utility_bill:
+          type: integer
+          minimum: 0
+        chat:
+          type: integer
+          minimum: 0
+        upload:
+          type: integer
+          minimum: 0
+    SourceItem:
+      type: object
+      additionalProperties: false
+      required:
+      - source_id
+      - source_type
+      - source_label
+      - received_at
+      - sender
+      - title
+      - content
+      - untrusted_notice
+      - invoice_id
+      - invoice_number
+      - invoice_symbol
+      - invoice_status
+      - invoice_severity
+      - store_id
+      - store_name
+      - vendor_name
+      properties:
+        source_id:
+          type: string
+        source_type:
+          type: string
+          enum:
+          - email
+          - utility_bill
+          - chat
+          - upload
+        source_label:
+          type: string
+        received_at:
+          anyOf:
+          - $ref: ../schemas/timestamp.schema.json
+          - type: 'null'
+        period_label:
+          type:
+          - string
+          - 'null'
+          default: null
+        sender:
+          anyOf:
+          - $ref: ../schemas/untrusted-text.schema.json
+          - type: 'null'
+        title:
+          $ref: ../schemas/untrusted-text.schema.json
+        content:
+          anyOf:
+          - $ref: ../schemas/untrusted-text.schema.json
+          - type: 'null'
+        untrusted_notice:
+          type: string
+        invoice_id:
+          type:
+          - string
+          - 'null'
+        invoice_number:
+          type:
+          - string
+          - 'null'
+        invoice_symbol:
+          type:
+          - string
+          - 'null'
+        invoice_status:
+          anyOf:
+          - $ref: ../schemas/invoice-status.schema.json
+          - type: 'null'
+        invoice_severity:
+          anyOf:
+          - $ref: ../schemas/severity.schema.json
+          - type: 'null'
+        store_id:
+          type:
+          - string
+          - 'null'
+        store_name:
+          type:
+          - string
+          - 'null'
+        vendor_name:
+          type:
+          - string
+          - 'null'
+    MerchantSourcesResponse:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      - counts
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceItem'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+        counts:
+          $ref: '#/components/schemas/SourceCounts'
+        truncated:
+          type: boolean
+          default: false
+        truncation_notice:
+          type:
+          - string
+          - 'null'
+          default: null
+    DailyDigestResponse:
+      $ref: ./core-internal.yaml#/components/schemas/DailyDigestOutput

@@ -96,6 +96,8 @@ export function useJobProgress(jobId: string | undefined, conversationId?: strin
         readJobs.current.add(jobId)
         const invoiceId = payload?.invoice_id
         qc.invalidateQueries({ queryKey: ['invoices'] })
+        qc.invalidateQueries({ queryKey: ['digest'] })
+        qc.invalidateQueries({ queryKey: ['sources'] })
         qc.invalidateQueries({ queryKey: invoiceId ? ['invoice', invoiceId] : ['invoice'] })
         qc.invalidateQueries({ queryKey: invoiceId ? ['findings', invoiceId] : ['findings'] })
         ctl.abort()
@@ -117,6 +119,8 @@ export function useTenantEvents() {
       qc.invalidateQueries({ queryKey: ['invoices'] })
       qc.invalidateQueries({ queryKey: ['approval-queue'] })
       qc.invalidateQueries({ queryKey: ['notifications'] })
+      qc.invalidateQueries({ queryKey: ['digest'] })
+      qc.invalidateQueries({ queryKey: ['sources'] })
       // No invoice_id (e.g. `resync`): refresh every open invoice.
       qc.invalidateQueries({ queryKey: id ? ['invoice', id] : ['invoice'] })
       qc.invalidateQueries({ queryKey: id ? ['findings', id] : ['findings'] })

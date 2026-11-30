@@ -46,6 +46,9 @@ class FakeSimWorld:
     def get_inbox_messages(self, *, mailbox: str, from_address: str | None = None, since: str | None = None):
         return []
 
+    def get_bills(self, *, wallet_id: str):
+        return []
+
     def get_chat_threads(self, *, tenant_ref: str, counterparty_phone: str | None = None):
         return []
 

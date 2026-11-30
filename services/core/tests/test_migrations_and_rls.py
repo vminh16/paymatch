@@ -38,7 +38,7 @@ def test_migrations_are_idempotent_and_seed_loads_demo_counts(pg_dsn: str) -> No
     assert counts["tenants"] == 2
     assert counts["stores"] == 19
     assert counts["vendors"] == len(_SEED_VENDORS["vendors"])
-    assert counts["tools"] == 30
+    assert counts["tools"] == 31
     assert counts["bots"] == 6
     assert counts["utility_accounts"] == 32
     assert counts["utility_readings"] == 384

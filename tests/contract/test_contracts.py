@@ -39,6 +39,8 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/cash-flow",
     "/m/auto-pay-budget",
     "/m/price-trends",
+    "/m/sources",
+    "/m/digest",
     "/m/wallet",
     "/m/expense-records",
     "/m/summaries/daily",
@@ -548,7 +550,7 @@ def test_every_v1_tool_in_internal_api_doc_has_input_output_schemas():
     from paymatch_contracts import internal
 
     doc_tools = _extract_v1_tools_from_internal_api_doc()
-    assert len(doc_tools) == 30
+    assert len(doc_tools) == 31
 
     internal_spec = yaml.safe_load(INTERNAL_SPEC_PATH.read_text(encoding="utf-8"))
     schemas = internal_spec["components"]["schemas"]

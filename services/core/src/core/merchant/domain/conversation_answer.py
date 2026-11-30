@@ -29,6 +29,7 @@ _ACTION_RULES: dict[str, tuple[str | None, int | None, frozenset[str]]] = {
     "reinvestigate_invoice": ("inv", 1, frozenset({"owner", "accountant"})),
     "preview_bulk_approval": ("inv", None, frozenset({"owner"})),
     "open_approval_queue": (None, 0, frozenset({"owner", "accountant"})),
+    "open_blocked_list": (None, 0, frozenset({"owner", "accountant"})),
     "open_vendor": ("ven", 1, frozenset({"owner", "accountant"})),
     "open_account_change": ("ven", 1, frozenset({"owner", "accountant"})),
 }
@@ -37,6 +38,7 @@ _ACTION_LABELS: dict[str, str] = {
     "reinvestigate_invoice": "Điều tra lại hóa đơn",
     "preview_bulk_approval": "Xem trước duyệt hàng loạt",
     "open_approval_queue": "Mở hàng chờ duyệt",
+    "open_blocked_list": "Mở danh sách bị chặn",
     "open_vendor": "Mở nhà cung cấp",
     "open_account_change": "Mở yêu cầu đổi tài khoản",
 }

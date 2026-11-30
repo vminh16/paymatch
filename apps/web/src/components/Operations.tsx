@@ -45,7 +45,7 @@ type BulkSnapshot = BatchPreview & { invoices: ApiInvoiceSummary[]; truncated: b
 type BulkOutcome = { pending: boolean; result: Batch | null; error: unknown; snapshot: BulkSnapshot | null }
 const emptyBulkOutcome: BulkOutcome = { pending: false, result: null, error: null, snapshot: null }
 
-export function BulkView({ onPane }: { onPane: (p: Pane) => void }) {
+export function BulkView({ onPane, invoiceIds }: { onPane: (p: Pane) => void; invoiceIds?: string[] }) {
   const queue = useApprovalQueue(true)
   const owner = readSession()?.user.role === 'owner'
   const vendors = useQuery({ queryKey: ['vendors'], queryFn: getVendors, enabled: owner, retry: false })
@@ -55,24 +55,46 @@ export function BulkView({ onPane }: { onPane: (p: Pane) => void }) {
   const [checkedInvoices, setCheckedInvoices] = useState<ApiInvoiceSummary[] | null>(null)
   const [checkError, setCheckError] = useState<unknown>(null)
   const [checking, setChecking] = useState(false)
-  // An unused preview is renewed on reopen; pending and confirmed outcomes outlive the pane.
+  // An unused preview is renewed on reopen; pending and confirmed outcomes outlive the pane
+  // ONLY for the exact same invoice ID set (never bleeding Batch A's result into Batch B).
   const [scope] = useState(() => crypto.randomUUID())
   const [generation, setGeneration] = useState(0)
   const [signing, setSigning] = useState(false)
-  const outcomeKey = ['bulk-outcome', readSession()?.user.user_id]
+  const [pinnedQueueKey, setPinnedQueueKey] = useState<string | null>(null)
+  const previewIdemKeys = useRef(new Map<string, string>())
+  const batchIdemKeys = useRef(new Map<string, string>())
+  const locked = useRef(false)
+  // P2: when the server gave an exact target_ids list (digest / proposed_action), preview EXACTLY
+  // that list instead of substituting the first 200 pending invoices from the queue.
+  const explicitIds = invoiceIds !== undefined
+  const ids = explicitIds
+    ? [...new Set(invoiceIds)]
+    : [...new Set(queue.data?.groups.flatMap((g) => g.invoices.filter((i) => i.status === 'pending_approval').map((i) => i.invoice_id)) ?? [])]
+  const idSetSignature = [...ids].sort().join(',')
+  const batchKey = explicitIds
+    ? `ids:${idSetSignature}`
+    : (pinnedQueueKey ?? (idSetSignature ? `queue:${idSetSignature}` : 'queue'))
+  const outcomeKey = ['bulk-outcome', readSession()?.user.user_id, batchKey]
   const { data: outcome = emptyBulkOutcome } = useQuery<BulkOutcome>({ queryKey: outcomeKey, queryFn: skipToken, initialData: emptyBulkOutcome, enabled: false, gcTime: Infinity })
   const { result, error } = outcome
-  const updateOutcome = (value: Partial<BulkOutcome>) => qc.setQueryData<BulkOutcome>(outcomeKey, (old) => ({ ...old ?? emptyBulkOutcome, ...value }))
-  const locked = useRef(false)
-  const ids = [...new Set(queue.data?.groups.flatMap((g) => g.invoices.filter((i) => i.status === 'pending_approval').map((i) => i.invoice_id)) ?? [])]
+  const updateOutcome = (value: Partial<BulkOutcome>, key = outcomeKey) =>
+    qc.setQueryData<BulkOutcome>(key, (old) => ({ ...old ?? emptyBulkOutcome, ...value }))
   const preview = useQuery({
-    queryKey: ['batch-preview', scope, generation],
-    queryFn: async () => ({
-      ...await previewBatch(ids.slice(0, 200)),
-      invoices: queue.data!.groups.flatMap((g) => g.invoices),
-      truncated: ids.length > 200,
-    }),
-    enabled: readSession()?.user.role === 'owner' && !!queue.data && !queue.isFetching && !queue.error && ids.length > 0 && !result && !error && !outcome.pending && !refreshing,
+    queryKey: ['batch-preview', scope, generation, batchKey],
+    queryFn: async () => {
+      const idemSlot = `${batchKey}:${generation}`
+      let idemKey = previewIdemKeys.current.get(idemSlot)
+      if (!idemKey) {
+        idemKey = crypto.randomUUID()
+        previewIdemKeys.current.set(idemSlot, idemKey)
+      }
+      return {
+        ...await previewBatch(ids.slice(0, 200), idemKey),
+        invoices: queue.data?.groups.flatMap((g) => g.invoices) ?? [],
+        truncated: ids.length > 200,
+      }
+    },
+    enabled: readSession()?.user.role === 'owner' && (explicitIds || (!!queue.data && !queue.isFetching && !queue.error)) && ids.length > 0 && !result && !error && !outcome.pending && !refreshing,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -83,6 +105,7 @@ export function BulkView({ onPane }: { onPane: (p: Pane) => void }) {
     setRefreshing(true)
     setCheckedInvoices(null)
     setSigning(false)
+    setPinnedQueueKey(null)
     updateOutcome(emptyBulkOutcome)
     await queue.refetch()
     setGeneration((n) => n + 1)
@@ -111,20 +134,30 @@ export function BulkView({ onPane }: { onPane: (p: Pane) => void }) {
       }}>{checking ? 'Đang kiểm tra…' : 'Kiểm tra kết quả'}</Button>}
     {!!checkError && <ActionFeedback message={operationMessage(checkError, 'read')} />}
   </div>
-  if (error || (!result && (queue.error || preview.error))) return <OperationError preview write={!!error} error={error ?? queue.error ?? preview.error} retry={refresh} />
-  if (!result && (refreshing || queue.isPending || (ids.length > 0 && preview.isPending))) return <p role="status" className="p-5 text-sm text-muted">Đang tải bản xem trước…</p>
+  if (error || (!result && ((!explicitIds && queue.error) || preview.error))) return <OperationError preview write={!!error} error={error ?? preview.error ?? queue.error} retry={refresh} />
+  if (!result && (refreshing || (!explicitIds && queue.isPending) || (ids.length > 0 && preview.isPending))) return <p role="status" className="p-5 text-sm text-muted">Đang tải bản xem trước…</p>
   if (!ids.length && !result) return <p className="p-5 text-sm text-muted">Không có hóa đơn chờ duyệt hàng loạt.</p>
-  return <BulkContent preview={snapshot!} result={result} invoices={snapshot!.invoices} vendors={vendors.data ?? []} stores={stores.data ?? []} truncated={snapshot!.truncated} signing={signing} onSigning={setSigning} onPane={onPane} onRefresh={refresh} onProof={async (proof) => {
-    if (locked.current || qc.getQueryData<BulkOutcome>(outcomeKey)?.pending) return
+  const displayInvoices = (snapshot?.invoices.length ? snapshot.invoices : queue.data?.groups.flatMap((g) => g.invoices)) ?? []
+  return <BulkContent preview={snapshot!} result={result} invoices={displayInvoices} vendors={vendors.data ?? []} stores={stores.data ?? []} truncated={snapshot!.truncated} signing={signing} onSigning={setSigning} onPane={onPane} onRefresh={refresh} onProof={async (proof) => {
+    const activeKey = outcomeKey
+    if (locked.current || qc.getQueryData<BulkOutcome>(activeKey)?.pending) return
     locked.current = true
-    updateOutcome({ pending: true, snapshot: preview.data! })
+    if (!explicitIds) setPinnedQueueKey(batchKey)
+    const previewSnapshot = preview.data!
+    const createSlot = `${batchKey}:${previewSnapshot.preview_id}`
+    let createIdemKey = batchIdemKeys.current.get(createSlot)
+    if (!createIdemKey) {
+      createIdemKey = crypto.randomUUID()
+      batchIdemKeys.current.set(createSlot, createIdemKey)
+    }
+    updateOutcome({ pending: true, snapshot: previewSnapshot }, activeKey)
     try {
-      updateOutcome({ result: await createBatch(preview.data!.preview_id, proof), pending: false })
+      updateOutcome({ result: await createBatch(previewSnapshot.preview_id, proof, createIdemKey), pending: false }, activeKey)
     } catch (e) {
-      updateOutcome({ error: e, pending: false })
+      updateOutcome({ error: e, pending: false }, activeKey)
       setSigning(false)
     } finally {
-      await Promise.all(['invoice', 'invoices', 'approval-queue', 'notifications'].map((key) => qc.invalidateQueries({ queryKey: [key] })))
+      await Promise.all(['invoice', 'invoices', 'approval-queue', 'notifications', 'digest', 'sources'].map((key) => qc.invalidateQueries({ queryKey: [key] })))
       locked.current = false
     }
   }} />

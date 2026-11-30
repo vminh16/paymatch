@@ -52,6 +52,8 @@ it('keeps ordinary bot words in prose and maps whole bot fields', () => {
 
 it('labels known diagnostics in streamed sentences without changing ordinary bot words', () => {
   expect(displayText('invoice_account_match: not_in_registry; delta_pct; out_of_range; mức độ green; Payment Gate; tax procurement treasury')).toBe('Đối chiếu tài khoản hóa đơn: không có trong danh bạ; chênh lệch phần trăm; ngoài mức thông thường; mức độ xanh; cổng thanh toán PayMatch; tax procurement treasury')
+  expect(displayText('daily_digest open_blocked_list')).toBe('Tổng hợp tình hình trong ngày Mở danh sách bị chặn')
+  expect(displayText('Công ty Gate Foods · daily@example.com')).toBe('Công ty Gate Foods · daily@example.com')
 })
 
 it('keeps normal quoted evidence readable while hiding document tags and internal codes in chat and invoice evidence', () => {

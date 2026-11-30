@@ -12,6 +12,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from core.merchant.application.digest_queries import compute_daily_digest
 from core.merchant.application.serializers import (
     build_full_invoice,
     fmt_date,
@@ -193,6 +194,8 @@ def invoke_tool(
     lease_guard: Callable[[psycopg.Connection], None] | None = None,
     utility_outlier_ratio: Decimal = Decimal("1.5"),
     requested_invoice_id: str | None = None,
+    gate_eval_budget_seconds: float = 3.5,
+    gate_eval_max_concurrency: int = 8,
 ) -> dict[str, Any]:
     """Validate input, execute read-only tool handler, record tool_calls row, and return ToolResult."""
     spec = V1_TOOL_SPECS.get(tool_id)
@@ -233,6 +236,8 @@ def invoke_tool(
             gate_client=gate_client,
             clock=clk,
             utility_outlier_ratio=utility_outlier_ratio,
+            gate_eval_budget_seconds=gate_eval_budget_seconds,
+            gate_eval_max_concurrency=gate_eval_max_concurrency,
         )
     except UpstreamToolError as exc:
         # B1: preserve confirmed partial hits (e.g. SIMO listed=True before a later indicator errored)
@@ -283,6 +288,8 @@ def _dispatch_tool(
     gate_client: GateClientPort,
     clock: Clock,
     utility_outlier_ratio: Decimal = Decimal("1.5"),
+    gate_eval_budget_seconds: float = 3.5,
+    gate_eval_max_concurrency: int = 8,
 ) -> dict[str, Any]:
     tid = ctx.tenant_id
     inv = _get_invoice(conn, tid, ctx.invoice_id)
@@ -1481,5 +1488,32 @@ def _dispatch_tool(
 
     if tool_id == "payment_history":
         return payment_history(conn, gate=gate_client, tenant_id=tid, store_ids=ctx.store_ids, inp=inp)
+
+    if tool_id == "daily_digest":
+        now = clock.now()
+        target_date = inp.get("date") or clock.today()
+        due_days = int(inp.get("due_days") or 7)
+        role = "store_manager" if ctx.store_ids is not None else "owner"
+        job_row = conn.execute(
+            "SELECT subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
+            (tid, ctx.job_id),
+        ).fetchone()
+        if job_row and isinstance(job_row.get("subject"), dict):
+            user_ctx = job_row["subject"].get("user")
+            if isinstance(user_ctx, dict) and user_ctx.get("role") in ("owner", "accountant", "store_manager"):
+                role = user_ctx["role"]
+        return compute_daily_digest(
+            conn,
+            gate=gate_client,
+            sim=sim_world,
+            tenant_id=tid,
+            target_date=target_date,
+            as_of=now,
+            due_days=due_days,
+            role=role,
+            store_ids=ctx.store_ids,
+            gate_eval_budget_seconds=gate_eval_budget_seconds,
+            gate_eval_max_concurrency=gate_eval_max_concurrency,
+        )
 
     raise ProblemError(404, "NOT_FOUND", "Tool not implemented", f"Tool '{tool_id}' is not implemented.")

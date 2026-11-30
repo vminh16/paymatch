@@ -15,6 +15,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, Request, Response
 from psycopg.types.json import Jsonb
 
+from core.merchant.application.bulk_eligibility import compute_bulk_eligible_invoice_ids
 from core.merchant.application.serializers import fmt_ts, public_job_subject
 from core.merchant.domain.question_display import humanize_question_answer, humanize_question_text
 from core.merchant.domain.conversation_answer import (
@@ -61,7 +62,7 @@ from core.tools.application.executor import (
     invoke_tool,
 )
 from core.tools.domain.registry import V1_TOOL_SPECS
-from core.tools.ports import GateClientPort, SimWorldToolPort
+from core.tools.ports import GateClientPort, SimWorldToolPort, UpstreamToolError
 from paymatch_contracts import FindingSubmission
 from paymatch_contracts import internal as internal_models
 
@@ -888,6 +889,7 @@ def _complete_question_job(
     answer: dict[str, Any],
     now: datetime,
     trace_id: str | None,
+    precomputed_bulk_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Store the verified answer, complete the job and announce it, all in the caller's transaction."""
     tid = job["tenant_id"]
@@ -896,7 +898,13 @@ def _complete_question_job(
         (tid, job["job_id"], job["attempt"]),
     ).fetchall()
     verified = verify_answer(answer, {r["tool_call_id"]: r["output"] for r in rows})
-    actions = _visible_proposed_actions(conn, tenant_id=tid, user=job["subject"]["user"], actions=answer["proposed_actions"])
+    actions = _visible_proposed_actions(
+        conn,
+        tenant_id=tid,
+        user=job["subject"]["user"],
+        actions=answer["proposed_actions"],
+        precomputed_bulk_ids=precomputed_bulk_ids,
+    )
     stored = _finish_question_message(
         conn,
         job=job,
@@ -1049,12 +1057,45 @@ def _visible_proposed_actions(
     tenant_id: str,
     user: dict[str, Any],
     actions: list[dict[str, Any]],
+    precomputed_bulk_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Keep only actions whose every target is in the tenant and, for a store manager, in their stores."""
+    """Keep only actions whose every target is in the tenant and, for a store manager, in their stores.
+
+    P2: for preview_bulk_approval (owner only), core reuses the server-computed eligible list
+    (from daily_digest in the same job or precomputed before acquiring the lease), re-checking
+    pending_approval status purely in SQL with zero Gate HTTP calls under the lease.
+    """
     role, store_ids = user["role"], set(user.get("store_ids") or [])
+    bulk_added = False
     kept = []
     for action in actions:
         kind, targets = action["kind"], list(dict.fromkeys(action["target_ids"]))
+        if kind == "preview_bulk_approval":
+            if role != "owner" or bulk_added:
+                continue
+            candidate_ids = list(dict.fromkeys(precomputed_bulk_ids or []))
+            if candidate_ids:
+                still_pending_rows = conn.execute(
+                    """
+                    SELECT invoice_id FROM core.invoices
+                    WHERE tenant_id = %s AND invoice_id = ANY(%s) AND status = 'pending_approval'
+                    """,
+                    (tenant_id, candidate_ids),
+                ).fetchall()
+                still_pending = {r["invoice_id"] for r in still_pending_rows}
+                server_bulk_ids = [inv_id for inv_id in candidate_ids if inv_id in still_pending]
+            else:
+                server_bulk_ids = []
+            if server_bulk_ids:
+                kept.append(
+                    {
+                        "kind": kind,
+                        "target_ids": server_bulk_ids,
+                        "label": proposed_action_label(kind),
+                    }
+                )
+                bulk_added = True
+            continue
         if not proposed_action_shape_ok(kind, targets, role):
             continue
         target_kind = proposed_action_target_kind(kind)
@@ -1089,7 +1130,9 @@ def create_internal_app(
 ) -> FastAPI:
     cfg = settings or CoreSettings.from_env()
     database = db or Database(cfg.database_url)
-    sim_adapter = sim_world or HttpSimWorldAdapter(cfg.sim_url, cfg.sim_core_service_key)
+    sim_adapter = sim_world or HttpSimWorldAdapter(
+        cfg.sim_url, cfg.sim_core_service_key, max_pages=cfg.sim_source_max_pages
+    )
     gate_adapter = gate_client or HttpGateAdapter(cfg.gate_url, cfg.gate_core_service_key)
     cap_keys = capability_keys or Ed25519KeyManager(cfg.capability_signing_key_pem)
     clk = clock or (
@@ -1800,6 +1843,49 @@ def create_internal_app(
         trace_id = _extract_trace_id(traceparent)
         tid = _resolve_job_tenant(job_id)
         with database.connect(role="merchant", tenant_id=tid) as conn:
+            precomputed_bulk_ids: list[str] | None = None
+            if isinstance(body.result, internal_models.CompleteAnswerResult):
+                has_bulk_action = any(
+                    a.kind == "preview_bulk_approval"
+                    for a in (body.result.answer.proposed_actions or [])
+                )
+                if has_bulk_action:
+                    # Reuse core-computed bulk_eligible_invoice_ids from daily_digest in the same job/attempt;
+                    # only evaluate Gate (outside the lease transaction!) if daily_digest did not run.
+                    digest_tc = conn.execute(
+                        """
+                        SELECT output FROM core.tool_calls
+                        WHERE tenant_id = %s AND job_id = %s AND attempt = %s
+                          AND tool_id = 'daily_digest' AND error IS NULL
+                        ORDER BY created_at DESC
+                        LIMIT 1
+                        """,
+                        (tid, job_id, body.attempt),
+                    ).fetchone()
+                    if (
+                        digest_tc is not None
+                        and isinstance(digest_tc.get("output"), dict)
+                        and isinstance(digest_tc["output"].get("bulk_eligible_invoice_ids"), list)
+                    ):
+                        precomputed_bulk_ids = list(digest_tc["output"]["bulk_eligible_invoice_ids"])
+                    else:
+                        job_meta = conn.execute(
+                            "SELECT task_type, subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
+                            (tid, job_id),
+                        ).fetchone()
+                        subj = job_meta["subject"] if job_meta and isinstance(job_meta.get("subject"), dict) else {}
+                        user_ctx = subj.get("user") if isinstance(subj.get("user"), dict) else {}
+                        if job_meta and job_meta["task_type"] == "question" and user_ctx.get("role") == "owner":
+                            try:
+                                precomputed_bulk_ids = compute_bulk_eligible_invoice_ids(
+                                    conn,
+                                    gate=gate_adapter,
+                                    tenant_id=tid,
+                                    budget_seconds=cfg.gate_eval_budget_seconds,
+                                    max_concurrency=cfg.gate_eval_max_concurrency,
+                                )
+                            except UpstreamToolError:
+                                precomputed_bulk_ids = []
             with conn.transaction():
                 # B6 & I4: lock active job lease at DB clock_timestamp() inside the SAME transaction as completion!
                 job = lock_active_job_lease(
@@ -1831,6 +1917,7 @@ def create_internal_app(
                         answer=body.result.answer.model_dump(mode="json"),
                         now=now,
                         trace_id=trace_id,
+                        precomputed_bulk_ids=precomputed_bulk_ids,
                     )
                 ans = body.result.answer
                 tcs = conn.execute(
@@ -2069,6 +2156,8 @@ def create_internal_app(
                 lease_guard=_fence_lease,
                 utility_outlier_ratio=Decimal(cfg.utility_outlier_ratio),
                 requested_invoice_id=body.invoice_id,
+                gate_eval_budget_seconds=cfg.gate_eval_budget_seconds,
+                gate_eval_max_concurrency=cfg.gate_eval_max_concurrency,
             )
 
     # ---- Rails webhook from sim-world (ServiceKeyAuth, B1 narrow SECURITY DEFINER) ----

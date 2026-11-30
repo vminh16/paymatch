@@ -413,8 +413,8 @@ Message:
   job_id: string | null
   created_at
 ProposedAction:                       # UI hiện thành nút; bấm vẫn đi qua endpoint thường, kể cả step-up
-  kind: open_invoice | open_approval_queue | preview_bulk_approval | open_vendor | open_account_change | reinvestigate_invoice
-  target_ids: [string]                # core kiểm thuộc tenant và quán của người hỏi
+  kind: open_invoice | open_approval_queue | open_blocked_list | preview_bulk_approval | open_vendor | open_account_change | reinvestigate_invoice
+  target_ids: [string]                # core kiểm thuộc tenant và quán của người hỏi; preview_bulk_approval lọc lại theo danh sách đủ điều kiện do code tính (P2)
   label: string                       # code sinh từ kind, không phải LLM
 Report: {report_id, kind, from, to, status: pending | completed | failed, message: Message | null, created_at}
 ```
@@ -452,3 +452,4 @@ T11c2 (quyết định 1A): `MerchantPurchaseOrder` và `PurchaseOrderDetail` (c
 T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (ingest). Khi chưa có số hóa đơn: `upload` giữ nguyên tên file; `bill_pay` hiển thị “Hóa đơn MoMo”, `email` là “Chứng từ qua email”, `scenario` là “Chứng từ mô phỏng”, thiếu nguồn là “Chứng từ tải lên”. Không suy đoán nguồn từ tên file. Không nối phần ký hiệu/số trống. Invoice/internal payload giữ nguyên.
 
 T12b: `MerchantInvoice` thêm `rejection` tùy chọn nullable `{reason_code, at}`: chỉ có khi `status = rejected`; `reason_code` là `core.invoices.rejection_reason_code` (UI hiện nhãn tiếng Việt), `at` là thời điểm sự kiện `invoice.status_changed` sang `rejected` gần nhất. Ghi chú tự do của chủ chuỗi và trạng thái "đã gửi tín hiệu ẩn danh" không trả: core không lưu ghi chú, còn `indicator.flagged` là sự kiện mạng lưới (`tenant_id` NULL) mà vai merchant không đọc được.
+V2a: `MerchantSourcesResponse`, `SourceItem`, `DailyDigestResponse` được định nghĩa trong `core-merchant.yaml`; `DailyDigestInput` và `DailyDigestOutput` được định nghĩa trong `core-internal.yaml` (`V1ToolId` bổ sung `daily_digest`). `SourceItem` giữ toàn bộ chữ thô (`sender`, `title`, `content`) dưới dạng `UntrustedText` (`provenance = untrusted`) và không trộn số tiền tin cậy. `ProposedAction.kind` bổ sung `open_blocked_list`.
