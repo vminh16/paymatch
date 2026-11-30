@@ -1,14 +1,6 @@
 {
   "entries": {
-    "48a9c05d912272b0b11f3cd9c0045b17b16e5a14e8973f1a165f8e8508758914": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Thuế hợp lệ.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
-    "4967c811200cc364aa8bdd1b9eacfb161caf53fb0d06cf09b2e633fc6977c095": {
+    "0ab028e50b50edbcfe462774320cffb652899fd872223cf1ae351dd542e000c8": {
       "response": {
         "content": null,
         "model": "demo-replay-v1",
@@ -20,6 +12,14 @@
             "name": "chat_messages"
           }
         ]
+      }
+    },
+    "48a9c05d912272b0b11f3cd9c0045b17b16e5a14e8973f1a165f8e8508758914": {
+      "response": {
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Thuế hợp lệ.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
       }
     },
     "6209e670184b0b856a72a9ce6c1e9f2011afc3f9c335208149197f13a5b6db43": {
@@ -98,6 +98,14 @@
         ]
       }
     },
+    "cf079874d07f7b2be0f47c7ad6ed462de473616ea3f16fe70e0ad1e3e8c1513a": {
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PAYEE_CHANGE_REQUEST\", \"PERSONAL_ACCOUNT\", \"URGENCY_PRESSURE\"], \"reason\": \"Zalo giả sale đòi đổi sang TK cá nhân 998812345601 và hối chuyển trong 15 phút.\", \"evidence\": [{\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6TARZQN7EV41ZZSJZ3ZWG6N54S\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
     "d4c1af38919eb907778ecfe727658019852a124a5ab851d559e65589170be25b": {
       "response": {
         "content": null,
@@ -147,14 +155,6 @@
             "name": "ask_treasury"
           }
         ]
-      }
-    },
-    "ec9ca5a4cff0c227e8904343342669ddc2ea55f0ca8e489ae2e11f108bea4438": {
-      "response": {
-        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PAYEE_CHANGE_REQUEST\", \"PERSONAL_ACCOUNT\", \"URGENCY_PRESSURE\"], \"reason\": \"Zalo giả sale đòi đổi sang TK cá nhân 998812345601 và hối chuyển trong 15 phút.\", \"evidence\": [{\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6TARZQN7EV41ZZSJZ3ZWG6N54S\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
       }
     }
   },

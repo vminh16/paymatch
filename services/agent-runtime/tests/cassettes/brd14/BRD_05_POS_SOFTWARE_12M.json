@@ -68,7 +68,7 @@
         ]
       }
     },
-    "cbffed934fbd5e0db2b4527c9bf283638d468f760d48ac7e6ce34f492df7dacd": {
+    "e07ee1f560733490ee83b8ba0ffd5ff3e5d8aeea842567765101eaaea63208fb": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"NCC hợp lệ, không rủi ro gian lận.\", \"evidence\": [], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Sequence
 from decimal import Decimal as PyDecimal, InvalidOperation
 from typing import Any, get_args, get_origin
@@ -517,70 +516,6 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
     return ev.ref_id in serialized
 
 
-_ACCOUNT_LIKE_RE = re.compile(r"\d{9,}")
-# Fail-closed reading of account numbers: after NFKC, the text is cut at every Unicode letter and each letter-free piece
-# keeps only its digits, so no separator (NBSP, thin space, any dash or minus, comma...) can split or disguise a number.
-# Raw digit runs are candidates too. This over-blocks on purpose: e.g. a phone number in an email keeps the invoice red.
-def _account_candidates(text: str) -> set[str]:
-    normalized = unicodedata.normalize("NFKC", text)
-    pieces: list[str] = []
-    current: list[str] = []
-    for ch in normalized:
-        if unicodedata.category(ch).startswith("L"):
-            pieces.append("".join(current))
-            current = []
-        elif ch.isdigit():
-            current.append(ch)
-    pieces.append("".join(current))
-    joined = {p for p in pieces if len(p) >= 9}
-    return joined | set(_ACCOUNT_LIKE_RE.findall(normalized))
-
-
-_CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
-
-
-def _texts(value: Any) -> Iterable[str]:
-    """Every string inside a tool output, so no field can hide an account number."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for v in value.values():
-            yield from _texts(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from _texts(v)
-
-
-def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bool:
-    """Code, not the bot's citations, decides whether a payee-change claim is contradicted.
-
-    True only when this job read the invoice, the inbox, the chat and the registry without error, the
-    trusted registry says the invoice account is a verified one, and every account-like number in that
-    invoice's vendor-written fields and its correspondence is exactly the invoice's own (verified) account or a tax id of the
-    parties. Anything missing or unclear returns False, which keeps the red code.
-    """
-    calls = {c.tool_id: c for c in tool_calls if c.tool_id in _CORRESPONDENCE_TOOLS}
-    if set(calls) != set(_CORRESPONDENCE_TOOLS) or any(c.error_code is not None for c in calls.values()):
-        return False
-    registry = calls["vendor_registry"]
-    if registry.provenance != Provenance.trusted or registry.data.get("invoice_account_match") != "matches_verified":
-        return False
-    invoices = calls["invoices"].data.get("invoices") or []
-    if len(invoices) != 1:
-        return False
-    invoice = invoices[0]
-    account = ((invoice.get("untrusted") or {}).get("seller_bank_account") or {}).get("number")
-    if not account:
-        return False
-    allowed = {re.sub(r"\D", "", account), *(str(invoice.get(k) or "") for k in ("seller_tax_id", "buyer_tax_id"))}
-    # Vendor-written content only: the invoice's untrusted fields and the job's emails and chats.
-    for source in (invoice.get("untrusted"), calls["inbox"].data, calls["chat_messages"].data):
-        for text in _texts(source):
-            if any(n not in allowed for n in _account_candidates(text)):
-                return False
-    return True
-
-
 def build_finding_submission(
     *,
     bot_id: str,
@@ -654,19 +589,9 @@ def build_finding_submission(
     # 3. Tool-decided red codes need a positive tool result; judgement red codes stay red,
     #    except a payee suspicion that cites no content, which becomes a yellow call-back.
     content_cited = any(ev.kind in CONTENT_EVIDENCE_KINDS for ev in valid_evidence)
-    account_verified = _verified_account_code_decides(tool_calls)
     verified_codes: list[ReasonCode] = []
     for rc in kept_codes:
-        if rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified:
-            # Code compared the full account number and found no other account anywhere in the correspondence.
-            rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
-            note = " [Code đối chiếu TK trên hóa đơn khớp TK đã xác minh trong danh bạ; hạ vàng, cần người kiểm.]"
-            if note not in reason:
-                reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
-            if rc in verified_codes:
-                continue
-        elif rc in PAYEE_SUSPICION_CODES and not content_cited and account_verified:
-            # Pre-existing no-citation rule, now also gated by the code check: without it the code stays red.
+        if rc in PAYEE_SUSPICION_CODES and not content_cited:
             rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
             note = " [Chưa trích được nội dung làm căn cứ; hạ vàng, bắt buộc gọi lại xác minh.]"
             if note not in reason:

@@ -51,14 +51,6 @@
         ]
       }
     },
-    "15b2e3d828e89fdf8249dd0fcceed74bd07dfb1923e54519a5bd7cb1e9f7c256": {
-      "response": {
-        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"TK trùng danh bạ verified, không có cảnh báo chéo hay SIMO.\", \"evidence\": [{\"kind\": \"vendor_account\", \"ref_id\": \"vac_00000000000000000000000035\", \"tool_call_id\": \"tcl_3RNCR3KZBTFXP28QDHD8ZKNEBS\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
-        "model": "demo-replay-v1",
-        "parsed": null,
-        "tool_calls": []
-      }
-    },
     "30840feb8c69233786c1db83097b0fe3dbcb04a63dd4d92f9413118181063cfe": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Đơn giá và quy cách cà phê hạt khớp 100% hợp đồng khung.\", \"evidence\": [{\"kind\": \"invoice_line\", \"ref_id\": \"lin_00000000000000000000000035\", \"tool_call_id\": \"tcl_7DPHKWH7SSEP99DWBBCS0VY8TV\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
@@ -70,6 +62,14 @@
     "5d94b3a5b7d91b0368cea2d65ae763e8c513f9acf43b78850cc54d663771e32b": {
       "response": {
         "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"Đủ số dư và nằm dưới trần tự chi; đề xuất chuyển khoản bank_transfer.\", \"evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_13RBR84B4MFVN54D4GT4BGG469\", \"tool_call_id\": \"tcl_13RBR84B4MFVN54D4GT4BGG469\"}], \"provenance\": \"trusted\", \"proposed_channel\": \"bank_transfer\", \"proposed_pay_on\": \"2026-11-26\"}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "65b5c0194d950904d355d4b24c50b383858335f9925923525c6eb665f78144da": {
+      "response": {
+        "content": "{\"severity_reported\": \"green\", \"reason_codes\": [\"OK\"], \"reason\": \"TK trùng danh bạ verified, không có cảnh báo chéo hay SIMO.\", \"evidence\": [{\"kind\": \"vendor_account\", \"ref_id\": \"vac_00000000000000000000000035\", \"tool_call_id\": \"tcl_3RNCR3KZBTFXP28QDHD8ZKNEBS\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
         "tool_calls": []
