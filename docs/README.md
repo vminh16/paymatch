@@ -22,5 +22,6 @@ Phòng kế toán ảo gồm nhiều AI agent chuyên môn hóa theo nghề, h�
 | [research/references.md](research/references.md) | Paper và hệ thống tham khảo, ý dùng cho sản phẩm |
 | [research/domain-notes.md](research/domain-notes.md) | Nghiệp vụ kế toán phải trả, thuế VN |
 | [glossary.md](glossary.md) | Thuật ngữ |
+| [handoff/README.md](handoff/README.md) | Bàn giao phần nối web ↔ backend: trạng thái, kế hoạch, luật làm việc, cách kiểm |
 
 Quy ước: quyết định mới hoặc thay đổi quyết định cũ → cập nhật mục "Quyết định đã chốt" trong architecture.md, ghi ngày.
