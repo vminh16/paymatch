@@ -187,6 +187,27 @@ def test_post_investigation_status_table(
     assert status == expected
 
 
+def test_escrow_linked_green_invoice_never_auto_pays() -> None:
+    """D-ESCROW-AUTO: a green delivery invoice of an escrow-backed order always waits for the owner."""
+    mandate = {"mode": "auto_pay", "limits": {"per_invoice_vnd": 30_000_000}, "auto_pay_vendor_ids": ["ven_1"],
+               "auto_pay_window": {"start": "07:00", "end": "22:00"}}
+    common = dict(final_severity="green", vendor_id="ven_1", total_vnd=8_800_000, mandate=mandate,
+                  platform_per_invoice_vnd=30_000_000, is_vendor_suspended=False,
+                  now_vn=datetime(2026, 11, 26, 10, 0, tzinfo=VN_TZ))
+    assert determine_post_investigation_status(**common) == "auto_pay_eligible"
+    assert determine_post_investigation_status(**common, escrow_linked=True) == "pending_approval"
+
+
+def test_escrow_linked_approved_invoice_offers_no_schedule_or_pay_now() -> None:
+    from core.merchant.application.serializers import compute_allowed_actions
+
+    normal = compute_allowed_actions(status="approved", role="owner", reason_codes=[], mandate_mode="auto_pay")
+    escrow = compute_allowed_actions(status="approved", role="owner", reason_codes=[], mandate_mode="auto_pay", escrow_linked=True)
+    assert {"pay_now", "schedule"} <= set(normal)
+    assert not {"pay_now", "schedule"} & set(escrow)
+    assert "cancel_payment" in escrow
+
+
 def test_evaluate_tool_call_floors_covers_all_tools_and_dedups() -> None:
     """evaluate_tool_call_floors emits red/yellow system findings with tool_call evidence for uncovered floors."""
     tcs = [

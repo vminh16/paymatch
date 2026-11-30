@@ -2293,7 +2293,7 @@ paths:
       summary: Gắn hóa đơn giao hàng với đơn đặt hàng đang giữ cọc (F7)
       description: |
         Vai được phép — `owner`, bắt buộc `Idempotency-Key`. Dùng khi ingest không tự gắn được (NCC có nhiều hơn một đơn giữ cọc hoặc tổng tiền lệch quá `ESCROW_LINK_TOLERANCE_VND`).
-        Hóa đơn chưa gắn đơn nào và ở `investigating`, `pending_approval` hoặc `blocked`; đơn đặt hàng `open`, cùng NCC với hóa đơn và có cọc `held`. Sai điều kiện đơn → `400 VALIDATION_FAILED` field `purchase_order_id`; sai trạng thái → `409 INVALID_STATE`. Ghi `audit_events` `invoice.purchase_order_linked`. Trả `MerchantInvoice`.
+        Hóa đơn chưa gắn đơn nào và ở `investigating`, `pending_approval` hoặc `blocked`, chưa có approval `active`; đơn đặt hàng `open`, cùng NCC, cùng quán với hóa đơn (nếu hóa đơn đã biết quán) và có đúng một cọc `held` với số tiền bằng đúng tổng hóa đơn (Gate chỉ giải ngân khi hai số bằng nhau). Sai điều kiện đơn → `400 VALIDATION_FAILED` field `purchase_order_id`, `detail` nêu chênh lệch nếu do số tiền; sai trạng thái → `409 INVALID_STATE`. Ghi `audit_events` `invoice.purchase_order_linked`. Trả `MerchantInvoice`.
       tags: [Invoices]
       parameters:
         - $ref: '#/components/parameters/InvoiceId'
@@ -2313,6 +2313,37 @@ paths:
                 $ref: '#/components/schemas/MerchantInvoice'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/invoices/{invoice_id}:unlink-purchase-order:
+    post:
+      operationId: unlinkInvoicePurchaseOrder
+      summary: Gỡ hóa đơn giao hàng khỏi đơn đặt hàng đang giữ cọc (F7), trước khi duyệt
+      description: |
+        Vai được phép — `owner`, bắt buộc `Idempotency-Key`. Chỉ khi hóa đơn đang gắn đơn, ở `investigating`, `pending_approval` hoặc `blocked` và chưa có approval `active`; khác → `409 INVALID_STATE`. Ghi `audit_events` `invoice.purchase_order_unlinked`. Trả `MerchantInvoice`.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyInvoiceActionRequest'
+      responses:
+        '200':
+          description: Đã gỡ đơn đặt hàng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantInvoice'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4902,6 +4933,11 @@ components:
               status:
                 $ref: ../schemas/escrow-status.schema.json
           - type: 'null'
+        brief_outdated:
+          description: Câu tiếng Việt do code viết khi tờ trình đã cũ so với dữ liệu hiện tại (kết luận hệ thống mới sau tờ trình, ví dụ cảnh báo chéo, hoặc phiếu nhập hàng xác nhận sau tờ trình); null khi tờ trình còn khớp.
+          type:
+          - string
+          - 'null'
         rejection:
           description: Lý do và thời điểm chủ chuỗi từ chối; null khi hóa đơn không ở trạng thái rejected. Ghi chú tự do không được lưu nên không trả.
           anyOf:

@@ -757,6 +757,7 @@ def determine_post_investigation_status(
     platform_per_invoice_vnd: int,
     is_vendor_suspended: bool,
     now_vn: datetime,
+    escrow_linked: bool = False,
 ) -> Literal["auto_pay_eligible", "pending_approval", "blocked", "no_payment_due"]:
     """Compute invoice status after investigation per docs/05-api/merchant-api.md §2 table."""
     if final_severity == "red":
@@ -766,7 +767,9 @@ def determine_post_investigation_status(
     if final_severity == "yellow":
         return "pending_approval"
 
-    # Green invoice: check auto_pay eligibility
+    # Green invoice: check auto_pay eligibility. D-ESCROW-AUTO: an escrow release always needs the owner's approval.
+    if escrow_linked:
+        return "pending_approval"
     if mandate is None or mandate.get("mode") != "auto_pay":
         return "pending_approval"
     if not vendor_id or is_vendor_suspended:

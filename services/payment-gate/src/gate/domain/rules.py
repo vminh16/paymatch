@@ -1353,6 +1353,15 @@ def validate_escrow_release(
                 detail="Phiếu nhập hàng (goods_receipt) không thuộc đơn đặt hàng (PO) của khoản cọc.",
             )
         )
+    elif po is None or goods_receipt.store_id != po.store_id:
+        # F7: goods must be received at the store the purchase order (and its escrow) is for.
+        deny_reasons.append(
+            GateReasonItem(
+                code=GateReasonCode.ESCROW_MISMATCH,
+                layer=GateReasonLayer.hard_rule,
+                detail="Phiếu nhập hàng không cùng quán với đơn đặt hàng của khoản cọc.",
+            )
+        )
 
     if has_settled_ledger or (release_invoice is not None and release_invoice.status == "paid"):
         deny_reasons.append(

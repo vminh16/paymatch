@@ -3,7 +3,8 @@ import type { ApiInvoice } from '../src/api/invoices'
 import { apiGet, openApprovalPreview, openPendingInvoice, shot, signIn, stepUp, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
-test.describe.configure({ timeout: 120_000 })
+// Each test waits for its scenario's live investigation (up to 10 minutes) before acting.
+test.describe.configure({ timeout: 720_000 })
 
 test('approve a pending invoice with OTP and request payment today', async ({ page }) => {
   const err = watchErrors(page)
@@ -22,7 +23,7 @@ test('approve a pending invoice with OTP and request payment today', async ({ pa
   expect((await paidToday).status()).toBe(202)
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status)
     .toMatch(/^(approved|scheduled|paying|paid)$/)
-  await expect(pane.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')
+  await expect(pane.getByText('Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức')
     .or(pane.getByRole('region', { name: 'Biên nhận chi tiền' }))).toBeVisible()
   err.expectNone()
 })

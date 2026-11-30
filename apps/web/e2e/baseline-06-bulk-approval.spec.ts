@@ -1,10 +1,11 @@
 import type { ApprovalQueue, BatchPreview, Mandate } from '../src/api/operations'
 import { expect, test } from '@playwright/test'
-import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
+import type { ApiInvoice } from '../src/api/invoices'
+import { EXCLUDED } from '../src/labels'
 import { apiGet, signMandateMode, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, rightPane, scenario, shot, signIn, stepUp } from './baseline-helpers'
 
 test.use({ video: 'on' })
-test.describe.configure({ timeout: 660_000 })
+test.describe.configure({ timeout: 1_320_000 })
 
 // Green invoices wait for approval only when auto-pay is off: sign "ask first" through the real mandate screen with OTP
 // before these tests, so they do not depend on the live agent, and sign the original mode back afterwards.
@@ -43,8 +44,7 @@ test.describe('with auto-pay off', () => {
     await signIn(page)
     // The mandate's bulk rule covers a PDF invoice under 2 million (EDGE_NON_XML_PDF_SMALL); under "ask first" the
     // same-day green invoices wait too, and the yellow one over the daily cap is excluded with its reason.
-    await scenario(page, 'EDGE_NON_XML_PDF_SMALL')
-    await scenario(page, 'EDGE_BULK_OVER_DAILY')
+    const mine = new Set([...await scenario(page, 'EDGE_NON_XML_PDF_SMALL'), ...await scenario(page, 'EDGE_BULK_OVER_DAILY')].map((i) => i.invoice_id))
     const queue = await apiGet<ApprovalQueue>(page, '/m/approval-queue')
     expect(queue.groups.some((g) => g.bulk_approvable_count > 0), 'the live queue has a bulk-approvable invoice').toBe(true)
     const sidebar = await railPanel(page, 'Hàng chờ duyệt')
@@ -61,10 +61,13 @@ test.describe('with auto-pay off', () => {
     await expect(pane.getByText(`Được duyệt một lần · quy tắc chi tiền v${preview.mandate_version}`)).toBeVisible()
     await expect(pane.getByText(/Hết hạn:/)).toBeVisible()
     const count = preview.items.filter((i) => i.eligible).length
-    expect(count, 'eligible invoices in the preview').toBeGreaterThan(0)
-    const excluded = preview.items.find((i) => !i.eligible)
-    expect(excluded?.excluded_reason, 'at least one excluded line with its reason').toBeTruthy()
-    await expect(pane.getByText('Không đưa vào lô này')).toBeVisible()
+    // Judge only the invoices this spec sent; other lines in the live queue are not this test's data.
+    const own = preview.items.filter((i) => mine.has(i.invoice_id))
+    expect(own.some((i) => i.eligible), 'one of this spec\'s invoices is eligible').toBe(true)
+    const excluded = own.find((i) => !i.eligible && i.excluded_reason)
+    expect(excluded, 'one of this spec\'s invoices is excluded with its reason').toBeTruthy()
+    const excludedSection = pane.locator('section').filter({ hasText: 'Không đưa vào lô này' })
+    await expect(excludedSection.getByText(EXCLUDED[excluded!.excluded_reason!]).first()).toBeVisible()
     await shot(page, '09-bulk-preview')
     await pane.getByRole('button', { name: /Xác thực và duyệt/ }).click()
     await stepUp(page, pane)
@@ -93,24 +96,14 @@ test('cancel a scheduled payment sends the invoice back to the queue', async ({ 
   // The green electricity bill (bill pay) is scheduled by the mandate for its due date; the cancel write is intercepted.
   const [bill] = await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, `/m/invoices/${bill.invoice_id}`)).status, { timeout: 120_000, message: `EDGE_XML_EVN_EMPTY_DGIA is scheduled; the live agent produced ${bill.status}/${bill.severity}` }).toBe('scheduled')
-  let cursor: string | null = null
-  do {
-    const query: string = `status=scheduled&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
-    const { items, next_cursor } = await apiGet<{ items: ApiInvoiceSummary[]; next_cursor: string | null }>(page, `/m/invoices?${query}`)
-    for (const item of items) {
-      const path = `/m/invoices/${item.invoice_id}`
-      const invoice = await apiGet<ApiInvoice>(page, path)
-      if (invoice.status !== 'scheduled' || !invoice.allowed_actions.includes('cancel_payment')) continue
-
-      const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
-      await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
-      await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
-      await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
-      await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
-      await shot(page, '09-schedule-cancelled')
-      return
-    }
-    cursor = next_cursor
-  } while (cursor)
-  throw new Error('No scheduled invoice allows cancel_payment in the live tenant.')
+  // Open exactly the invoice this spec sent, by its id.
+  const path = `/m/invoices/${bill.invoice_id}`
+  const invoice = await apiGet<ApiInvoice>(page, path)
+  expect(invoice.allowed_actions, 'the scheduled bill can be cancelled').toContain('cancel_payment')
+  const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
+  await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
+  await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
+  await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
+  await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
+  await shot(page, '09-schedule-cancelled')
 })

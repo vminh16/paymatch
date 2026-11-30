@@ -1,3 +1,4 @@
+import type { ExclusionCode } from './api/operations'
 import type { InvoiceStatus } from './api/types'
 
 // Plain-language labels for ReasonCode (docs/03-agents/agent-runtime.md); the enum never reaches the UI as-is.
@@ -48,3 +49,35 @@ export const humanizeCodes = (text: string) => text.replace(CODE_TOKEN, (code) =
 
 // Reason codes that point at fraud: rejecting on them never drafts an adjustment letter to the vendor.
 export const FRAUD_SIGNALS = ['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST']
+
+// Why a bulk-approval line was left out, as the preview and the batch result show it.
+export const EXCLUDED: Record<ExclusionCode, string> = {
+  NOT_BULK_APPROVABLE: 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại',
+  VERIFICATION_REQUIRED: 'Cần gọi xác minh trước',
+  GATE_DENIED: 'Cổng thanh toán PayMatch chặn',
+  INTENT_HASH_MISMATCH: 'Hóa đơn vừa thay đổi',
+  INVALID_STATE: 'Hóa đơn không còn ở trạng thái được duyệt',
+}
+
+// Why Payment Gate refuses a payment, in the owner's words (never the code or any id from its detail).
+export const GATE_REASON: Record<string, string> = {
+  BLOCKED_INVOICE: 'Hóa đơn đang bị khóa hoặc chưa đủ dữ liệu để chi.',
+  PAYEE_NOT_VERIFIED: 'Tài khoản nhận chưa được xác minh trong danh bạ người bán.',
+  ABOVE_PER_INVOICE_LIMIT: 'Số tiền vượt hạn mức cho một hóa đơn.',
+  ABOVE_DAILY_LIMIT: 'Tổng chi trong ngày sẽ vượt hạn mức ngày.',
+  CROSS_ALERT_UNVERIFIED: 'Người nhận khớp cảnh báo chéo của MoMo và chưa được gọi lại xác minh.',
+  OFFICIAL_FRAUD_LIST: 'Người nhận nằm trong danh sách gian lận chính thức.',
+  KILL_SWITCH: 'MoMo đang tạm dừng thanh toán cho chuỗi này (công tắc dừng khẩn cấp). Chờ MoMo gỡ rồi thử lại.',
+  POLICY_UNAVAILABLE: 'Cổng thanh toán chưa đọc được cấu hình an toàn; thử lại sau ít phút.',
+  CHANNEL_NOT_ALLOWED: 'Kênh thanh toán này không được phép cho hóa đơn.',
+  ALREADY_PAID: 'Hóa đơn này đã được chi.',
+  OUTSIDE_TIME_WINDOW: 'Ngoài khung giờ được phép chi.',
+  MANDATE_NOT_AUTO_PAY: 'Quy tắc chi tiền hiện không cho tự chi.',
+  VENDOR_NOT_IN_AUTO_PAY: 'Người bán không nằm trong danh sách tự chi.',
+  VENDOR_SUSPENDED: 'Tự chi cho người bán này đang tạm dừng.',
+  APPROVAL_MISSING: 'Chưa có phê duyệt hợp lệ cho khoản chi này.',
+  APPROVAL_STALE: 'Phê duyệt cũ không còn khớp lần kiểm tra mới nhất; duyệt lại.',
+  ESCROW_MISMATCH: 'Thông tin cọc tạm giữ không khớp hóa đơn, đơn đặt hàng hoặc phiếu nhập.',
+  NON_POSITIVE_AMOUNT: 'Hóa đơn không có số tiền phải trả.',
+}
+export const gateReasonLabel = (code: string) => GATE_REASON[code] ?? 'Cổng thanh toán PayMatch chưa cho chi khoản này.'

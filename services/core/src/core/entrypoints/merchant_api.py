@@ -46,6 +46,7 @@ from core.persistence.contract_items import load_effective_contract_prices
 from core.persistence.db import Database
 from core.persistence.outbox import emit_invoice_status_changed
 from core.persistence.seeder import load_core_seed
+from core.risk.application.escrow_guard import invoice_escrow_linked
 from core.risk.domain.aggregation import REASON_CODE_RULES, SEVERITY_RANK
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
@@ -359,6 +360,17 @@ def _lock_operational_idempotency(
         lock_key = json.dumps([principal.tenant_id, request.url.path, key])
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,))
     return args
+
+
+def _escrow_link_editable(conn: psycopg.Connection, inv: dict[str, Any]) -> bool:
+    """F7: the order link may change only before the owner approves (no active approval on the invoice)."""
+    if inv["status"] not in {"investigating", "pending_approval", "blocked"}:
+        return False
+    active = conn.execute(
+        "SELECT 1 FROM core.approvals WHERE tenant_id = %s AND invoice_id = %s AND status = 'active' LIMIT 1",
+        (inv["tenant_id"], inv["invoice_id"]),
+    ).fetchone()
+    return active is None
 
 
 def _document_scope(principal: SessionPrincipal) -> tuple[list[str], list[Any]]:
@@ -1103,7 +1115,7 @@ def create_merchant_app(
     def batch_job(conn: psycopg.Connection, tenant_id: str, invoice_id: str) -> str | None:
         row = conn.execute(
             "SELECT job_id FROM core.jobs WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed' "
-            "ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC LIMIT 1", (tenant_id, invoice_id),
+            "ORDER BY completed_at DESC NULLS LAST, job_id DESC LIMIT 1", (tenant_id, invoice_id),
         ).fetchone()
         return row["job_id"] if row else None
 
@@ -2100,7 +2112,6 @@ def create_merchant_app(
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
-                escrow_link_tolerance_vnd=cfg.escrow_link_tolerance_vnd,
             )
             status_code = 200 if res.already_existed else 202
             resp_body = {
@@ -2143,33 +2154,39 @@ def create_merchant_app(
                 "SELECT mode FROM core.mandates WHERE tenant_id = %s ORDER BY version DESC LIMIT 1",
                 (principal.tenant_id,),
             ).fetchone()
-            # As in the worker, Gate timestamps take precedence over local cache order.
-            link = conn.execute(
+            # As in the worker, Gate timestamps take precedence over local cache order. A settled intent wins over a
+            # newer denied or failed one, so the receipt names the payment that actually moved money.
+            links = conn.execute(
                 """
                 SELECT payment_intent_id FROM core.payment_intent_links
                 WHERE tenant_id = %s AND invoice_id = %s
                 ORDER BY gate_created_at DESC NULLS LAST, created_at DESC
-                LIMIT 1
+                LIMIT %s
                 """,
-                (principal.tenant_id, invoice_id),
-            ).fetchone()
+                # Only a paid invoice looks past the newest intent; otherwise the newest one is the current payment.
+                (principal.tenant_id, invoice_id, 10 if inv["status"] == "paid" else 1),
+            ).fetchall()
             payment = None
-            if link is not None:
+            for link in links:
                 intent_id = link["payment_intent_id"]
                 try:
                     intent = gate_adapter.get_intent(payment_intent_id=intent_id)
                 except UpstreamToolError as exc:
                     logger.warning("Gate intent %s unavailable for invoice %s: %s", intent_id, invoice_id, exc.code)
-                else:
-                    if intent is None:
-                        logger.warning("Gate intent %s missing for invoice %s", intent_id, invoice_id)
-                    else:
-                        payment = {
-                            "payment_intent_id": intent["payment_intent_id"],
-                            "status": intent["status"],
-                            "channel": intent["channel"],
-                            "settled_at": intent["settled_at"],
-                        }
+                    break
+                if intent is None:
+                    logger.warning("Gate intent %s missing for invoice %s", intent_id, invoice_id)
+                    continue
+                current = {
+                    "payment_intent_id": intent["payment_intent_id"],
+                    "status": intent["status"],
+                    "channel": intent["channel"],
+                    "settled_at": intent["settled_at"],
+                }
+                payment = payment or current
+                if intent["status"] == "settled":
+                    payment = current
+                    break
             full = build_full_invoice(
                 conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None, payment=payment,
                 include_upload_metadata=True
@@ -2233,19 +2250,27 @@ def create_merchant_app(
             ).fetchone()
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
-            if inv.get("purchase_order_id") or inv["status"] not in {"investigating", "pending_approval", "blocked"}:
+            if inv.get("purchase_order_id") or not _escrow_link_editable(conn, inv):
                 raise ProblemError(409, "INVALID_STATE", "Invoice cannot be linked",
-                                   "Hóa đơn đã gắn đơn đặt hàng hoặc không còn ở trạng thái gắn được.", current_status=inv["status"])
-            po = conn.execute(
-                "SELECT p.purchase_order_id FROM core.purchase_orders p WHERE p.tenant_id = %s AND p.purchase_order_id = %s "
-                "AND p.status = 'open' AND p.vendor_id = %s AND EXISTS (SELECT 1 FROM core.escrow_links l "
-                "WHERE l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id AND l.status = 'held')",
+                                   "Hóa đơn đã gắn đơn đặt hàng, đã được duyệt hoặc không còn ở trạng thái gắn được.", current_status=inv["status"])
+            escrows = conn.execute(
+                "SELECT p.store_id, a.amount_vnd FROM core.purchase_orders p "
+                "JOIN core.escrow_links l ON l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id "
+                "JOIN core.approvals a ON a.tenant_id = l.tenant_id AND a.approval_id = l.approval_id "
+                "WHERE p.tenant_id = %s AND p.purchase_order_id = %s AND p.status = 'open' AND p.vendor_id = %s AND l.status = 'held'",
                 (tenant, body.purchase_order_id, inv.get("vendor_id")),
-            ).fetchone()
-            if po is None:
-                raise ProblemError(400, "VALIDATION_FAILED", "Purchase order not eligible",
-                                   "Chỉ gắn được đơn đặt hàng đang mở, cùng người bán và đang giữ cọc.",
-                                   errors=[{"field": "purchase_order_id", "code": "not_eligible"}])
+            ).fetchall()
+            def not_eligible(detail: str) -> ProblemError:
+                return ProblemError(400, "VALIDATION_FAILED", "Purchase order not eligible", detail,
+                                    errors=[{"field": "purchase_order_id", "code": "not_eligible"}])
+            if len(escrows) != 1:
+                raise not_eligible("Chỉ gắn được đơn đặt hàng đang mở, cùng người bán và đang giữ đúng một khoản cọc.")
+            escrow = escrows[0]
+            if inv.get("store_id") and escrow["store_id"] != inv["store_id"]:
+                raise not_eligible("Đơn đặt hàng này thuộc quán khác với hóa đơn.")
+            if inv.get("total_vnd") != escrow["amount_vnd"]:
+                diff = (inv.get("total_vnd") or 0) - escrow["amount_vnd"]
+                raise not_eligible(f"Tổng hóa đơn lệch số tiền đang giữ cọc {diff:+,} đ; cổng thanh toán chỉ giải ngân khi hai số bằng nhau.".replace(",", "."))
             now = clk.now()
             updated = conn.execute(
                 "UPDATE core.invoices SET purchase_order_id = %s, version = version + 1, updated_at = %s "
@@ -2257,6 +2282,44 @@ def create_merchant_app(
                 "(audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at) "
                 "VALUES (%s, %s, 'user', %s, 'invoice.purchase_order_linked', 'invoice', %s, %s, %s)",
                 (new_id("aud"), tenant, principal.user_id, invoice_id, Jsonb({"purchase_order_id": body.purchase_order_id}), now),
+            )
+            full = build_full_invoice(conn, updated, role=principal.role, include_upload_metadata=True)
+            _store_idempotency(conn, **idem, status_code=200, response_body=full, now=now)
+        return JSONResponse(content=full, headers={"ETag": full["etag"]})
+
+    @app.post("/m/invoices/{invoice_id}:unlink-purchase-order")
+    def unlink_invoice_purchase_order(
+        invoice_id: str,
+        body: merchant_models.EmptyInvoiceActionRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        """F7: undo a wrong link before approval so the owner can pick the right order."""
+        tenant = principal.tenant_id
+        with database.connect(role="merchant", tenant_id=tenant) as conn, conn.transaction():
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            if cached := _check_idempotency(conn, **idem):
+                return JSONResponse(content=cached[1], headers={"ETag": cached[1]["etag"]})
+            inv = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE", (tenant, invoice_id),
+            ).fetchone()
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+            if not inv.get("purchase_order_id") or not _escrow_link_editable(conn, inv):
+                raise ProblemError(409, "INVALID_STATE", "Invoice cannot be unlinked",
+                                   "Hóa đơn chưa gắn đơn đặt hàng, đã được duyệt hoặc không còn ở trạng thái gỡ được.", current_status=inv["status"])
+            now = clk.now()
+            updated = conn.execute(
+                "UPDATE core.invoices SET purchase_order_id = NULL, version = version + 1, updated_at = %s "
+                "WHERE tenant_id = %s AND invoice_id = %s RETURNING *",
+                (now, tenant, invoice_id),
+            ).fetchone()
+            conn.execute(
+                "INSERT INTO core.audit_events "
+                "(audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at) "
+                "VALUES (%s, %s, 'user', %s, 'invoice.purchase_order_unlinked', 'invoice', %s, %s, %s)",
+                (new_id("aud"), tenant, principal.user_id, invoice_id, Jsonb({"purchase_order_id": inv["purchase_order_id"]}), now),
             )
             full = build_full_invoice(conn, updated, role=principal.role, include_upload_metadata=True)
             _store_idempotency(conn, **idem, status_code=200, response_body=full, now=now)
@@ -2396,7 +2459,7 @@ def create_merchant_app(
                     """
                     SELECT job_id, attempt FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                    ORDER BY completed_at DESC NULLS LAST, job_id DESC
                     LIMIT 1
                     """,
                     (principal.tenant_id, invoice_id),
@@ -2489,7 +2552,7 @@ def create_merchant_app(
                 """
                 SELECT job_id FROM core.jobs
                 WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                ORDER BY completed_at DESC NULLS LAST, job_id DESC
                 LIMIT 1
                 """,
                 (principal.tenant_id, invoice_id),
@@ -2660,7 +2723,7 @@ def create_merchant_app(
                 """
                 SELECT job_id FROM core.jobs
                 WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                ORDER BY completed_at DESC NULLS LAST, job_id DESC
                 LIMIT 1
                 """,
                 (principal.tenant_id, invoice_id),
@@ -2798,7 +2861,7 @@ def create_merchant_app(
                     """
                     SELECT job_id FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                    ORDER BY completed_at DESC NULLS LAST, job_id DESC
                     LIMIT 1
                     """,
                     (principal.tenant_id, invoice_id),
@@ -3120,6 +3183,10 @@ def create_merchant_app(
             price_check_items=(pc_row["output"].get("items", []) if pc_row else []),
             three_way_match=(tw_row["output"] if tw_row else None),
             note=note,
+            line_names=[{"line_id": r["line_id"], "name": (r["name"] or {}).get("text")} for r in conn.execute(
+                "SELECT line_id, name FROM core.invoice_lines WHERE tenant_id = %s AND invoice_id = %s",
+                (inv.get("tenant_id"), inv.get("invoice_id")),
+            ).fetchall()] if inv.get("invoice_id") else [],
         )
         if persist:
             conn.execute(
@@ -3278,6 +3345,11 @@ def create_merchant_app(
                                    "Nhập số liệu từ ảnh hoặc PDF trước khi duyệt hoặc chi tiền.")
             if target_status == "scheduled":
                 _require_payment_mandate(conn, tenant_id=tenant_id, status=inv["status"])
+            if target_status == "scheduled" and invoice_escrow_linked(conn, tenant_id, inv.get("purchase_order_id")):
+                # D-ESCROW-AUTO: an escrow-backed invoice is paid by releasing the escrow after the goods receipt.
+                raise ProblemError(409, "INVALID_STATE", "Escrow invoice is paid by release",
+                                   "Hóa đơn này được trả bằng giải ngân cọc tạm giữ khi quán xác nhận nhận hàng; "
+                                   "không đặt lịch hay trả ngay được.", current_status=inv["status"])
             if inv["status"] not in allowed_states:
                 raise ProblemError(
                     409, "INVALID_STATE", "Action not allowed in current state",

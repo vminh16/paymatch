@@ -23,6 +23,7 @@ from core.entrypoints.worker_escrow import (
     release_held_escrow,
 )
 from core.persistence.outbox import emit_invoice_status_changed, fetch_unacknowledged_events, record_receipt
+from core.risk.application.escrow_guard import invoice_escrow_linked
 from core.risk.domain.aggregation import (
     FRAUD_INDICATOR_REASON_CODES,
     QT03_REASON_CODES,
@@ -397,7 +398,7 @@ def _handle_job_completed(
             """
             SELECT job_id FROM core.jobs
             WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-            ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+            ORDER BY completed_at DESC NULLS LAST, job_id DESC
             LIMIT 1
             """,
             (tid, invoice_id),
@@ -439,6 +440,7 @@ def _handle_job_completed(
             platform_per_invoice_vnd=platform_per_inv,
             is_vendor_suspended=is_suspended,
             now_vn=now,
+            escrow_linked=invoice_escrow_linked(conn, tid, inv.get("purchase_order_id")),
         )
         if inv.get("verification_required") or rechecked_status != "auto_pay_eligible":
             # Eligibility changed since investigation completed (e.g. QT-03 suspension or policy removed): demote
@@ -612,11 +614,13 @@ def _handle_invoice_status_changed(
 
     invoice_id = data["invoice_id"]
     inv = conn.execute(
-        "SELECT invoice_id, store_id, status, severity, due_on, scheduled_for FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+        "SELECT invoice_id, store_id, status, severity, due_on, scheduled_for, purchase_order_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
         (tid, invoice_id),
     ).fetchone()
     if inv is None or inv["status"] != "approved":
         return
+    if invoice_escrow_linked(conn, tid, inv.get("purchase_order_id")):
+        return  # D-ESCROW-AUTO: paid by the escrow release after the goods receipt, never by a scheduled transfer
 
     sched_date = inv["scheduled_for"]
     if sched_date is None:
@@ -625,7 +629,7 @@ def _handle_invoice_status_changed(
             """
             SELECT job_id, attempt FROM core.jobs
             WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-            ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+            ORDER BY completed_at DESC NULLS LAST, job_id DESC
             LIMIT 1
             """,
             (tid, invoice_id),
@@ -850,7 +854,7 @@ def _handle_cross_alert_published(
                 f"cross-alert:{cross_alert_id}",
                 Jsonb(
                     {
-                        "text": f"Hóa đơn khớp cảnh báo chéo {cross_alert_id} trên mạng lưới MoMo; bắt buộc xác minh gọi lại.",
+                        "text": "Hóa đơn khớp cảnh báo chéo trên mạng lưới MoMo (chuỗi khác đã báo cùng dấu hiệu); bắt buộc gọi lại số lưu sẵn để xác minh trước khi duyệt.",
                         "provenance": "untrusted",
                         "source": "bot_reason",
                     }
@@ -1937,7 +1941,7 @@ def process_ledger_outbox_once(
                                     """
                                     SELECT job_id FROM core.jobs
                                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                                    ORDER BY completed_at DESC NULLS LAST, job_id DESC
                                     LIMIT 1
                                     """,
                                     (tid, inv_id),
@@ -2089,7 +2093,6 @@ def run_worker_tick(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
-    escrow_link_tolerance_vnd: int = 1000,
 ) -> dict[str, int]:
     """Run one complete tick of core-worker (poller, core.outbox, ledger.outbox, scheduled payments, preview prune)."""
     clk = clock or SystemClock()
@@ -2108,7 +2111,6 @@ def run_worker_tick(
                     max_invoice_bytes=max_invoice_bytes,
                     max_xml_elements=max_xml_elements,
                     default_due_days=default_due_days,
-                    escrow_link_tolerance_vnd=escrow_link_tolerance_vnd,
                 )
                 ingested_count = sum(1 for r in ingested if not r.already_existed)
             except Exception:
@@ -2160,7 +2162,6 @@ def main() -> None:
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
-                escrow_link_tolerance_vnd=cfg.escrow_link_tolerance_vnd,
             )
             if any(stats.values()):
                 logger.info("core-worker tick: %s", stats)

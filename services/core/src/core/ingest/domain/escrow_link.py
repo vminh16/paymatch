@@ -4,9 +4,10 @@ from collections.abc import Sequence
 from typing import Any
 
 
-def escrow_purchase_order(candidates: Sequence[dict[str, Any]], invoice_total_vnd: int | None, tolerance_vnd: int) -> str | None:
-    """The vendor's only open PO with a held escrow, if the invoice total matches it; otherwise the owner picks."""
+def escrow_purchase_order(candidates: Sequence[dict[str, Any]], invoice_total_vnd: int | None) -> str | None:
+    """The only held escrow of the vendor at the invoice's own store, if the invoice total equals the escrow amount
+    exactly: Gate releases only an exact match, so there is no tolerance. Otherwise the owner picks."""
     if invoice_total_vnd is None or len(candidates) != 1:
         return None
-    po = candidates[0]
-    return po["purchase_order_id"] if abs(po["total_vnd"] - invoice_total_vnd) <= tolerance_vnd else None
+    escrow = candidates[0]
+    return escrow["purchase_order_id"] if escrow["escrow_vnd"] == invoice_total_vnd else None

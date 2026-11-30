@@ -365,6 +365,8 @@ async def test_bulk_events_enter_existing_worker_path(batch_http, channel):
             elif 'SELECT i.purchase_order_id FROM core.approvals' in sql:
                 if channel == 'escrow':
                     rows = [{'purchase_order_id': h.db.invoices[invoice]['purchase_order_id']}]
+            elif sql.startswith('SELECT 1 FROM core.escrow_links'):
+                pass  # D-ESCROW-AUTO lookup: this purchase order has no escrow
             elif 'SELECT l.escrow_id, a.approval_id' in sql:
                 rows = [{'escrow_id': 'held-escrow', 'approval_id': approval_id, 'goods_receipt_id': 'receipt'}]
             elif 'FROM core.findings' in sql:

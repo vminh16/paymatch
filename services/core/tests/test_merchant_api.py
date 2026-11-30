@@ -481,7 +481,10 @@ def test_merchant_full_demo_slice_upload_preview_approve_reject_queue_sse_and_re
     assert rej.status_code == 200
     assert rej.json()["invoice"]["status"] == "rejected"
     assert rej.json()["adjustment_request"] is not None
-    assert "CUP-PP500-1000" in rej.json()["adjustment_request"]["body"]
+    letter = rej.json()["adjustment_request"]["body"]
+    # The letter names the goods as the invoice does (no SKU) with plain Vietnamese numbers.
+    assert "CUP-PP500-1000" not in letter and "SKU" not in letter
+    assert 'Mặt hàng "' in letter and ".000000" not in letter
 
     adj_get = client.get(f"/m/invoices/{inv_id}/adjustment-request", headers=acc_hdr)
     assert adj_get.status_code == 200
@@ -2027,7 +2030,7 @@ def test_step_up_preview_validates_action_role_and_tenant(vendor_actions, seeded
         assert response.json()["code"] == code
 
 
-def _insert_vendor_test_invoice(conn, vendor_id, reason, *, status="blocked", account_number=None):
+def _insert_vendor_test_invoice(conn, vendor_id, reason, *, status="blocked", account_number=None, total_vnd=10000, store_id=None):
     from psycopg.types.json import Jsonb
 
     document_id, invoice_id = new_id("doc"), new_id("inv")
@@ -2039,11 +2042,11 @@ def _insert_vendor_test_invoice(conn, vendor_id, reason, *, status="blocked", ac
     conn.execute(
         """
         INSERT INTO core.invoices (invoice_id, tenant_id, document_id, vendor_id, invoice_type, source,
-                                   status, severity, reason_codes, untrusted, total_vnd)
-        VALUES (%s, %s, %s, %s, 'goods', 'upload', %s, 'red', %s, %s, 10000)
+                                   status, severity, reason_codes, untrusted, total_vnd, store_id)
+        VALUES (%s, %s, %s, %s, 'goods', 'upload', %s, 'red', %s, %s, %s, %s)
         """,
         (invoice_id, TENANT_A, document_id, vendor_id, status, [reason],
-         Jsonb({"bank_accounts": [{"number": account_number}]} if account_number else {})),
+         Jsonb({"bank_accounts": [{"number": account_number}]} if account_number else {}), total_vnd, store_id),
     )
     return invoice_id
 
@@ -2968,38 +2971,63 @@ def test_f7_delivery_invoice_links_to_the_escrow_held_purchase_order(vendor_acti
 
     _, _, vendor_id, _ = vendor_actions
     po = escrow_case["po"]
+    store, escrow_vnd = po["store_id"], po["total_vnd"]
     with seeded_db.connect() as conn:
-        assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id) == []
+        assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, store) == []
     assert _create_escrow(vendor_actions, escrow_case).status_code == 201
     with seeded_db.connect() as conn:
-        candidates = _escrow_held_purchase_orders(conn, TENANT_A, vendor_id)
-        delivery = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval")
-        other = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval")
-    # Ingest's rule over the real candidates: the only held PO, total within tolerance.
-    assert escrow_purchase_order(candidates, po["total_vnd"] + 1, 1000) == po["purchase_order_id"]
+        candidates = _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, store)
+        other_store = conn.execute("SELECT store_id FROM core.stores WHERE tenant_id = %s AND store_id <> %s LIMIT 1", (TENANT_A, store)).fetchone()["store_id"]
+        assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, other_store) == []
+        assert _escrow_held_purchase_orders(conn, TENANT_A, vendor_id, None) == []
+        # An invoice that names no store is only filed under the default kitchen; that guess never feeds auto-link.
+        from core.ingest.application.ingest_invoice import _default_store_id, _match_store_id
+        assert _match_store_id(conn, tenant_id=TENANT_A, store_id_hint=None, parsed=None) is None
+        assert _default_store_id(conn, TENANT_A) is not None
+        delivery = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd, store_id=store)
+        off_by_one = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd + 1, store_id=store)
+        elsewhere = _insert_vendor_test_invoice(conn, vendor_id, "OK", status="pending_approval", total_vnd=escrow_vnd, store_id=other_store)
+    # Ingest's rule over the real candidates: compared with the held escrow amount Gate would release.
+    assert candidates == [{"purchase_order_id": po["purchase_order_id"], "escrow_vnd": escrow_vnd}]
+    assert escrow_purchase_order(candidates, escrow_vnd) == po["purchase_order_id"]
+    assert escrow_purchase_order(candidates, escrow_vnd + 1) is None
 
-    path = f"/m/invoices/{delivery}:link-purchase-order"
     body = {"purchase_order_id": po["purchase_order_id"]}
-    assert _vendor_post(vendor_actions, path, body, role="accountant").status_code == 403
-    linked = _vendor_post(vendor_actions, path, body, key="link")
+    link = lambda inv, key=None: _vendor_post(vendor_actions, f"/m/invoices/{inv}:link-purchase-order", body, key=key)  # noqa: E731
+    assert _vendor_post(vendor_actions, f"/m/invoices/{delivery}:link-purchase-order", body, role="accountant").status_code == 403
+    for inv, fragment in ((off_by_one, "lệch số tiền đang giữ cọc +1 đ"), (elsewhere, "quán khác")):
+        refused = link(inv)
+        assert (refused.status_code, refused.json()["code"]) == (400, "VALIDATION_FAILED")
+        assert fragment in refused.json()["detail"]
+    linked = link(delivery, "link")
     assert linked.status_code == 200, linked.text
     assert linked.json()["purchase_order_id"] == po["purchase_order_id"]
-    assert _vendor_post(vendor_actions, path, body, key="link").json() == linked.json()
-    again = _vendor_post(vendor_actions, path, body)
+    assert link(delivery, "link").json() == linked.json()
+    again = link(delivery)
     assert (again.status_code, again.json()["code"]) == (409, "INVALID_STATE")
-    wrong = _vendor_post(vendor_actions, f"/m/invoices/{other}:link-purchase-order", {"purchase_order_id": new_id("po")})
-    assert (wrong.status_code, wrong.json()["code"]) == (400, "VALIDATION_FAILED")
+
+    # Unlink before approval (audited), then link again.
+    unlinked = _vendor_post(vendor_actions, f"/m/invoices/{delivery}:unlink-purchase-order", {}, key="unlink")
+    assert unlinked.status_code == 200, unlinked.text
+    assert unlinked.json()["purchase_order_id"] is None
+    assert link(delivery, "relink").status_code == 200
     with seeded_db.connect() as conn:
         audit = conn.execute(
-            "SELECT actor_id, data FROM core.audit_events WHERE action = 'invoice.purchase_order_linked' AND resource_id = %s",
+            "SELECT action, actor_id, data FROM core.audit_events WHERE resource_id = %s AND action LIKE 'invoice.purchase_order_%%' ORDER BY created_at, audit_id",
             (delivery,),
         ).fetchall()
-    assert audit == [{"actor_id": OWNER_A, "data": body}]
+        # After approval the link is fixed.
+        conn.execute("UPDATE core.invoices SET status = 'approved' WHERE invoice_id = %s", (delivery,))
+    assert [a["action"] for a in audit].count("invoice.purchase_order_linked") == 2
+    assert {"action": "invoice.purchase_order_unlinked", "actor_id": OWNER_A, "data": body} in audit
+    frozen = _vendor_post(vendor_actions, f"/m/invoices/{delivery}:unlink-purchase-order", {})
+    assert (frozen.status_code, frozen.json()["code"]) == (409, "INVALID_STATE")
 
 
 @pytest.mark.db
 def test_latest_job_tie_on_business_clock_breaks_by_job_id(invoice_actions, seeded_db):
-    """The demo business clock does not move between jobs; the later ULID is the newer investigation (as Gate decides)."""
+    """Same ORDER BY as Gate (completed_at DESC NULLS LAST, job_id DESC): with completed_at tied, the larger job_id wins
+    even when its created_at is earlier, so core and Gate always agree on the latest investigation."""
     from psycopg.types.json import Jsonb
 
     client, invoice_id, headers = invoice_actions
@@ -3011,9 +3039,79 @@ def test_latest_job_tie_on_business_clock_breaks_by_job_id(invoice_actions, seed
         conn.execute(
             "INSERT INTO core.jobs (job_id, tenant_id, task_type, subject, invoice_id, status, created_at, completed_at) "
             "VALUES (%s, %s, 'investigate_invoice', %s, %s, 'completed', %s, %s)",
-            (second, TENANT_A, Jsonb({"invoice_id": invoice_id}), invoice_id, first["created_at"], first["created_at"]),
+            (second, TENANT_A, Jsonb({"invoice_id": invoice_id}), invoice_id, first["created_at"] - timedelta(minutes=5), first["created_at"]),
         )
         conn.execute("UPDATE core.invoices SET status = 'pending_approval', severity = 'yellow' WHERE invoice_id = %s", (invoice_id,))
     preview = client.get(f"/m/invoices/{invoice_id}/approval-preview", headers=headers["owner"])
     assert preview.status_code == 200, preview.text
     assert preview.json()["job_id"] == second
+
+
+@pytest.mark.db
+def test_paid_invoice_receipt_uses_the_settled_intent_not_a_newer_denied_one(invoice_actions, seeded_db, fixed_clock, monkeypatch):
+    client, invoice_id, headers = invoice_actions
+    settled, denied, approval_id = new_id("pi"), new_id("pi"), new_id("apv")
+    now = fixed_clock.now()
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'paid' WHERE invoice_id = %s", (invoice_id,))
+        conn.execute(
+            """
+            INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+                                        channel, intent_hash, method, approver_user_id)
+            SELECT %s, i.tenant_id, i.invoice_id, 'consumed', i.total_vnd, va.vendor_account_id, 'bank_transfer', %s, 'single', %s
+            FROM core.invoices i JOIN core.vendor_accounts va ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+            WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1
+            """,
+            (approval_id, "a" * 64, OWNER_A, invoice_id),
+        )
+        conn.execute(
+            "INSERT INTO core.payment_intent_links (payment_intent_id, tenant_id, invoice_id, approval_id, created_at, gate_created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s), (%s, %s, %s, %s, %s, %s)",
+            (settled, TENANT_A, invoice_id, approval_id, now, now,
+             denied, TENANT_A, invoice_id, approval_id, now + timedelta(minutes=1), now + timedelta(minutes=1)),
+        )
+    statuses = {settled: ("settled", now.isoformat()), denied: ("denied", None)}
+    seen = []
+
+    def get_intent(*, payment_intent_id):
+        seen.append(payment_intent_id)
+        status, settled_at = statuses[payment_intent_id]
+        return {"payment_intent_id": payment_intent_id, "status": status, "channel": "bank_transfer", "settled_at": settled_at}
+
+    monkeypatch.setattr(client.app.state.gate, "get_intent", get_intent)
+    detail = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert seen == [denied, settled]
+    assert detail["payment"]["payment_intent_id"] == settled
+    assert detail["payment"]["status"] == "settled"
+
+
+@pytest.mark.db
+def test_brief_is_marked_outdated_after_a_later_system_finding(invoice_actions, seeded_db, fixed_clock):
+    from psycopg.types.json import Jsonb
+
+    client, invoice_id, headers = invoice_actions
+    now = fixed_clock.now()
+    with seeded_db.connect() as conn:
+        job = conn.execute("SELECT job_id FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()["job_id"]
+        conn.execute(
+            "INSERT INTO core.briefs (brief_id, tenant_id, job_id, invoice_id, lines, model, prompt_hash, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, 'm', 'h', %s)",
+            (new_id("brf"), TENANT_A, job, invoice_id,
+             Jsonb([{"text": "Các kiểm tra đều OK, không ngoại lệ.", "provenance": "untrusted", "source": "bot_reason"}]), now),
+        )
+    fresh = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert fresh["brief_outdated"] is None
+    with seeded_db.connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO core.findings (finding_id, tenant_id, job_id, invoice_id, attempt, bot_id, bot_version, skill_version,
+                                       prompt_hash, severity, severity_reported, reason_codes, reason, evidence, provenance, created_at)
+            VALUES (%s, %s, NULL, %s, 0, 'system', 1, 1, 'cross-alert-reval', 'yellow', 'yellow', ARRAY['CROSS_ALERT_HIT'],
+                    %s, '[]'::jsonb, 'trusted', %s)
+            """,
+            (new_id("fnd"), TENANT_A, invoice_id, Jsonb({"text": "x", "provenance": "untrusted", "source": "bot_reason"}),
+             now + timedelta(minutes=5)),
+        )
+    stale = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert "Tờ trình viết trước kết luận mới" in stale["brief_outdated"]
+    assert "cxa_" not in stale["brief_outdated"]

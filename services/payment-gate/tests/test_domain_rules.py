@@ -535,6 +535,32 @@ def test_invariant_escrow_only_account_denied_for_normal_transfer_and_release_re
     )
     assert rel_wrong_grn.decision == GateDecision.DENY
 
+    # Right PO but received at another store -> DENY (F7: goods must reach the PO's store)
+    other_store_grn = GoodsReceiptSnapshot(
+        goods_receipt_id=GRN_01,
+        tenant_id=TENANT_A,
+        purchase_order_id=PO_01,
+        store_id="sto_01M88OTHERSTORE0000000001",
+    )
+    rel_other_store = validate_escrow_release(
+        escrow=held_escrow,
+        release_approval=rel_apv,
+        release_invoice=inv,
+        goods_receipt=other_store_grn,
+        po=po,
+        vendor=vendor,
+        vendor_account=escrow_acc,
+        latest_completed_job_id=JOB_01,
+        has_settled_ledger=False,
+        mandate=make_default_mandate(),
+        policy=_policy(),
+        risk_signals=RiskSignals(),
+        indicators=(),
+        now=NOW_VN,
+    )
+    assert rel_other_store.decision == GateDecision.DENY
+    assert any("cùng quán" in r.detail for r in rel_other_store.reasons)
+
     # Matching GRN -> ALLOW
     good_grn = GoodsReceiptSnapshot(
         goods_receipt_id=GRN_01,
@@ -1113,8 +1139,8 @@ def test_escrow_release_requires_single_approval(severity, method):
                              vendor_account_id=account.vendor_account_id, amount_vnd=invoice.total_vnd)
     approval = make_approval_for_invoice(invoice, payee_account_id=account.vendor_account_id, channel='escrow', method=method)
     result = validate_escrow_release(escrow=escrow, release_approval=approval, release_invoice=invoice,
-                                    goods_receipt=SimpleNamespace(purchase_order_id=PO_01, tenant_id=TENANT_A),
-                                    po=SimpleNamespace(vendor_id=invoice.vendor_id), vendor=vendor, vendor_account=account,
+                                    goods_receipt=SimpleNamespace(purchase_order_id=PO_01, tenant_id=TENANT_A, store_id=STORE_01),
+                                    po=SimpleNamespace(vendor_id=invoice.vendor_id, store_id=STORE_01), vendor=vendor, vendor_account=account,
                                     latest_completed_job_id=approval.job_id, has_settled_ledger=False,
                                     mandate=replace(make_default_mandate(), bulk_approvable=()), policy=_policy(),
                                     risk_signals=RiskSignals(), indicators=(), now=NOW_VN)

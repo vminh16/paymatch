@@ -276,7 +276,9 @@ describe('RightPane', () => {
         const message = fraudCode
           ? 'Không soạn thư cho người bán vì hóa đơn có dấu hiệu lừa đảo.'
           : 'Lý do này không cần hóa đơn điều chỉnh.'
-        expect(await screen.findByText(message)).toBeVisible()
+        // The notice fades in (motion); wait for the animation to finish rather than its first frame.
+        const notice = await screen.findByText(message)
+        await waitFor(() => expect(notice).toBeVisible())
         expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
         if (fraudCode) expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
       } else {
@@ -492,6 +494,42 @@ describe('RightPane', () => {
     expect(receipt).not.toHaveTextContent(/Tài khoản|Mã giao dịch|Số dư sau/)
   })
 
+  it('a failed payment-history read says so and retries instead of silently dropping receipt details', async () => {
+    const options = { paymentsDown: true, detail: { status: 'paid' as const, payment: { payment_intent_id: 'pi_fixture', status: 'settled' as const, channel: 'bank_transfer' as const, settled_at: '2026-12-03T05:00:00Z' } } }
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', options)
+    expect(await screen.findByText(/Không tải được chi tiết khoản chi/)).toBeInTheDocument()
+    const reads = () => fetch.mock.calls.filter(([url]) => url.startsWith('/m/payments?')).length
+    const before = reads()
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }))
+    await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  })
+
+  it('a call-back requirement without a cross alert uses neutral wording', async () => {
+    await showDecisionInvoice('inv_cups_0412', { verification: true })
+    expect(await screen.findByText('Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi duyệt.')).toBeInTheDocument()
+    expect(screen.queryByText(/cảnh báo chéo/)).toBeNull()
+  })
+
+  it('a Gate refusal says why next to the disabled approve button, without ids', async () => {
+    await showDecisionInvoice('inv_cups_0412', { denyCode: 'KILL_SWITCH' })
+    expect(await screen.findByText(/Chưa duyệt được: MoMo đang tạm dừng thanh toán/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Duyệt/ })).toBeDisabled()
+    expect(screen.queryByText(/ksw_|KILL_SWITCH/)).toBeNull()
+  })
+
+  it('an invoice paid by an escrow release shows amount and time from the released escrow', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid', payment: { payment_intent_id: 'pi_denied', status: 'denied', channel: 'escrow', settled_at: null }, escrow: { escrow_id: 'esc_released', status: 'released' } } })
+    const receipt = screen.getByLabelText('Biên nhận chi tiền')
+    await waitFor(() => expect(receipt).toHaveTextContent(/Đã chi 8\.800\.000/))
+    expect(receipt).toHaveTextContent('Giải ngân từ cọc tạm giữ')
+    expect(receipt).toHaveTextContent(/10:15.*27\/11\/2026/)
+  })
+
+  it('marks the brief as outdated when code says newer facts arrived', async () => {
+    await showDecisionInvoice('inv_cups_0412', { detail: { brief_outdated: 'Tờ trình viết trước kết luận mới của hệ thống (ví dụ cảnh báo chéo); xem kết luận hiện tại của từng bot bên dưới.' } })
+    expect(await screen.findByRole('note')).toHaveTextContent('Tờ trình viết trước kết luận mới của hệ thống')
+  })
+
   it('shows a paid receipt when payment details are null', async () => {
     await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid' } })
     expect(screen.getByLabelText('Biên nhận chi tiền')).toHaveTextContent('Đã chi')
@@ -499,10 +537,26 @@ describe('RightPane', () => {
   })
 
   it('lets the owner link a delivery invoice to the vendor order holding an escrow', async () => {
-    const { posts } = await showDecisionInvoice('inv_cups_0412', { heldEscrow: true, detail: { purchase_order_id: null } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Gắn đơn này' }))
+    const { posts, fetch } = await showDecisionInvoice('inv_cups_0412', { heldEscrow: true, detail: { purchase_order_id: null } })
+    // The picker shows the store, order date and items, and that the totals match.
+    expect(await screen.findByText(/Bếp trung tâm Thủ Đức · đặt/)).toBeInTheDocument()
+    expect(screen.getByText(/Cốc nhựa 500ml × 40/)).toBeInTheDocument()
+    expect(screen.getByText('Tổng hóa đơn bằng số tiền cọc')).toBeInTheDocument()
+    const previews = () => fetch.mock.calls.filter(([url]) => url === `${APPROVAL_API}/approval-preview`).length
+    const before = previews()
+    fireEvent.click(screen.getByRole('button', { name: 'Gắn đơn này' }))
     await waitFor(() => expect(posts()).toContainEqual([`${APPROVAL_API}:link-purchase-order`, { purchase_order_id: 'po_fixture' }]))
-    await waitFor(() => expect(screen.queryByText('Gắn với đơn đặt hàng')).toBeNull())
+    // After linking the approval preview is read again (escrow channel) and the link can be undone before approval.
+    await waitFor(() => expect(previews()).toBeGreaterThan(before))
+    fireEvent.click(await screen.findByRole('button', { name: 'Gỡ đơn này' }))
+    await waitFor(() => expect(posts()).toContainEqual([`${APPROVAL_API}:unlink-purchase-order`, {}]))
+    expect(await screen.findByRole('button', { name: 'Gắn đơn này' })).toBeEnabled()
+  })
+
+  it('does not offer to link an order whose escrow differs from the invoice total', async () => {
+    await showDecisionInvoice('inv_cups_0412', { heldEscrow: 24_000_000, detail: { purchase_order_id: null } })
+    expect(await screen.findByText(/Tổng hóa đơn lệch \+192\.000/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Gắn đơn này' })).toBeDisabled()
   })
 
   it('offers no order link without a held escrow', async () => {
@@ -513,7 +567,7 @@ describe('RightPane', () => {
   it('shows the stored rejection reason and time on a real rejected invoice', async () => {
     await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected', rejection: { reason_code: 'PACK_SIZE_CHANGED', at: '2026-11-30T03:00:00Z' } } })
     const notice = await screen.findByText(/^Đã từ chối lúc/)
-    expect(notice).toHaveTextContent('30/11')
+    expect(notice).toHaveTextContent(/10:00.*30\/11\/2026/)
     expect(notice.textContent!.toLowerCase()).toContain(reasonLabel('PACK_SIZE_CHANGED').toLowerCase())
     expect(notice).not.toHaveTextContent('PACK_SIZE_CHANGED')
   })
@@ -696,10 +750,12 @@ it.each(['owner', 'accountant', 'store_manager'] as const)('shows real invoice t
   vi.stubGlobal('fetch', fetch)
   await showInvoice('inv_cups_0412')
   fireEvent.click(screen.getByRole('button', { name: /^Truy vết/ }))
-  expect(await screen.findByText('Nguyễn Lan')).toBeVisible()
-  expect(screen.getByText('Hóa đơn gốc')).toBeVisible()
+  // The trace and its evidence expand with motion; wait for each animation instead of its first frame.
+  const actor = await screen.findByText('Nguyễn Lan')
+  await waitFor(() => expect(actor).toBeVisible())
+  await waitFor(() => expect(screen.getByText('Hóa đơn gốc')).toBeVisible())
   fireEvent.click(screen.getByText('Xem bằng chứng'))
-  expect(screen.getByText('Hóa đơn tháng mười.pdf')).toBeVisible()
+  await waitFor(() => expect(screen.getByText('Hóa đơn tháng mười.pdf')).toBeVisible())
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('/trace'))).toHaveLength(1)
   // Viewing the trace never writes: every call is a read.
   expect(fetch.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)

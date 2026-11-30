@@ -5,7 +5,7 @@ import { getVendor, getLatestAccountChange } from '../api/vendors'
 import { http } from '../api/http'
 import { operationMessage } from '../api/operation-errors'
 import { ActionFeedback } from './ui/action-feedback'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listInvoices, toSummary } from '../api/invoices'
 import { useApprovalQueue } from '../api/operation-queries'
 import { MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
@@ -121,27 +121,43 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
 // F7: when ingest could not tell which escrow-held order a delivery invoice belongs to, the owner picks it.
 const LINKABLE = new Set(['investigating', 'pending_approval', 'blocked'])
 
-function LinkPurchaseOrder({ invoiceId, vendorId }: { invoiceId: string; vendorId: string }) {
+function LinkPurchaseOrder({ invoiceId, vendorId, linkedId, totalVnd }: { invoiceId: string; vendorId: string; linkedId: string | null; totalVnd: number | null }) {
   const qc = useQueryClient()
   const escrows = useQuery({ queryKey: ['escrows', vendorId], queryFn: () => listEscrows(vendorId), retry: false })
-  const held = [...new Map((escrows.data ?? []).filter((e) => e.status === 'held').map((e) => [e.purchase_order_id, e])).values()]
-  const link = useMutation({
-    mutationFn: (purchase_order_id: string) => http(`/m/invoices/${invoiceId}:link-purchase-order`, { body: { purchase_order_id }, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+  const held = (escrows.data ?? []).filter((e) => e.status === 'held')
+  const orders = useQueries({ queries: held.map((e) => ({ queryKey: ['purchase-order', e.purchase_order_id], queryFn: () => getPurchaseOrder(e.purchase_order_id), retry: false })) })
+  const write = useMutation({
+    mutationFn: (purchase_order_id: string | null) => http(`/m/invoices/${invoiceId}:${purchase_order_id ? 'link' : 'unlink'}-purchase-order`, { body: purchase_order_id ? { purchase_order_id } : {}, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+    // A new link changes the approval channel: drop the old preview so no signing step uses it.
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['invoice', invoiceId] }), qc.invalidateQueries({ queryKey: ['approval-preview', invoiceId] })]),
   })
-  if (!held.length) return null
+  if (!held.length && !linkedId) return null
   return (
     <Section title="Gắn với đơn đặt hàng">
-      <p className="mb-2 text-[13px] text-muted">Người bán có đơn đang giữ cọc. Chọn đơn mà hóa đơn giao hàng này thuộc về để giải ngân đúng cọc.</p>
-      <ul className="space-y-1.5">
-        {held.map((e) => (
-          <li key={e.purchase_order_id} className="flex items-center gap-2 text-sm">
-            <span className="flex-1 tabular-nums">Cọc {vnd(e.amount_vnd)} · hết hạn {dayLabel(e.expires_on)}</span>
-            <Button size="sm" variant="outline" disabled={link.isPending} onClick={() => link.mutate(e.purchase_order_id)}>Gắn đơn này</Button>
-          </li>
-        ))}
+      <p className="mb-2 text-[13px] text-muted">{linkedId ? 'Hóa đơn đang gắn với đơn đặt hàng giữ cọc. Gỡ trước khi duyệt nếu gắn nhầm.' : 'Người bán có đơn đang giữ cọc. Chọn đơn mà hóa đơn giao hàng này thuộc về để giải ngân đúng cọc.'}</p>
+      <ul className="space-y-2">
+        {held.map((e, i) => {
+          const po = orders[i]?.data
+          const diff = totalVnd === null ? null : totalVnd - e.amount_vnd
+          const linked = linkedId === e.purchase_order_id
+          if (linkedId && !linked) return null
+          return (
+            <li key={e.escrow_id} className="flex items-start gap-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="tabular-nums">Cọc {vnd(e.amount_vnd)} · {po ? `${po.store_name} · đặt ${orderDay(po.created_at)}` : orders[i]?.error ? 'Không tải được đơn đặt hàng' : 'Đang tải đơn…'}</p>
+                {po && <p className="text-[12.5px] text-muted">{po.lines.map((l) => `${l.name} × ${quantity(l.quantity)}`).join(', ')}</p>}
+                <p className={cn('text-[12.5px] tabular-nums', diff === 0 ? 'text-muted' : 'text-red')}>
+                  {diff === null ? 'Hóa đơn chưa có tổng tiền' : diff === 0 ? 'Tổng hóa đơn bằng số tiền cọc' : `Tổng hóa đơn lệch ${diff > 0 ? '+' : '−'}${vnd(Math.abs(diff))} so với cọc; cổng thanh toán sẽ không giải ngân`}
+                </p>
+              </div>
+              {linked
+                ? <Button size="sm" variant="outline" disabled={write.isPending} onClick={() => write.mutate(null)}>Gỡ đơn này</Button>
+                : <Button size="sm" variant="outline" disabled={write.isPending || diff !== 0} onClick={() => write.mutate(e.purchase_order_id)}>Gắn đơn này</Button>}
+            </li>
+          )
+        })}
       </ul>
-      {link.error && <p role="alert" className="mt-2 text-[13px] text-red">{operationMessage(link.error)}</p>}
+      {write.error && <p role="alert" className="mt-2 text-[13px] text-red">{operationMessage(write.error)}</p>}
     </Section>
   )
 }
@@ -209,18 +225,20 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(summary.total_vnd)}</p>
       </div>
 
-      {readSession()?.user.role === 'owner' && invoice.vendor_id && !invoice.purchase_order_id && LINKABLE.has(invoice.status) && (
-        <LinkPurchaseOrder invoiceId={invoiceId} vendorId={invoice.vendor_id} />
+      {readSession()?.user.role === 'owner' && invoice.vendor_id && LINKABLE.has(invoice.status) && !invoice.approval?.status?.startsWith('active') && (
+        <LinkPurchaseOrder invoiceId={invoiceId} vendorId={invoice.vendor_id} linkedId={invoice.purchase_order_id} totalVnd={invoice.parsed.total_vnd || null} />
       )}
 
       {DECISION_TITLE[invoice.status] && (readSession()?.user.role !== 'store_manager' || invoice.status === 'escrow_held') && (invoice.status !== 'escrow_held' || invoice.purchase_order_id) && (
         <Section title={DECISION_TITLE[invoice.status]!}>
-          <DecisionArea invoiceId={invoiceId} onAsk={(b) => ask(b)} />
+          {/* Remount on a new order link so an open signing step for the old channel is dropped. */}
+          <DecisionArea key={invoice.purchase_order_id ?? 'no-order'} invoiceId={invoiceId} onAsk={(b) => ask(b)} />
         </Section>
       )}
 
       {invoice.brief.length > 0 && (
         <Section title="Tờ trình">
+          {invoice.brief_outdated && <p role="note" className="mb-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">{invoice.brief_outdated}</p>}
           <ol className="space-y-1.5 text-sm leading-relaxed">
             {invoice.brief.map((line, i) => (
               <li key={i} className="flex gap-2.5">

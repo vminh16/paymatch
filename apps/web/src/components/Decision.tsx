@@ -16,7 +16,7 @@ import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
 import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
-import { FRAUD_SIGNALS, reasonLabel } from '../labels'
+import { FRAUD_SIGNALS, gateReasonLabel, reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
 import { dayLabel, quantity, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
@@ -185,7 +185,7 @@ function RealPendingDecision({ invoice, missingTotal = false }: { invoice: Invoi
 
 function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalLoading = false, renderApprove, renderReject }: {
   invoice: Invoice
-  preview?: Pick<ApprovalPreview, 'gate_decision' | 'verification_required'>
+  preview?: Pick<ApprovalPreview, 'gate_decision' | 'verification_required' | 'gate_reasons'>
   reviewOnly: boolean
   error?: string | null
   approvalLoading?: boolean
@@ -198,7 +198,16 @@ function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalL
   if (mode === 'reject' && renderReject) return renderReject(cancel)
   return (
     <div className="space-y-2">
-      {preview?.verification_required && <Notice tone="amber" icon={<Phone size={15} />}>Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.</Notice>}
+      {preview?.verification_required && <Notice tone="amber" icon={<Phone size={15} />}>{
+        preview.gate_reasons.some((r) => r.code === 'CROSS_ALERT_UNVERIFIED') || invoice.reason_codes.includes('CROSS_ALERT_HIT')
+          ? 'Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.'
+          : 'Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi duyệt.'
+      }</Notice>}
+      {preview?.gate_decision === 'DENY' && (
+        <Notice tone="red" icon={<CircleAlert size={15} />}>
+          <span role="status">Chưa duyệt được: {[...new Set(preview.gate_reasons.map((r) => gateReasonLabel(r.code)))].join(' ') || gateReasonLabel('')}</span>
+        </Notice>
+      )}
       <div className="flex gap-2">
         {renderApprove && <Button variant="primary" className="flex-1" disabled={!preview || approvalLoading || preview.gate_decision === 'DENY' || reviewOnly} onClick={() => setMode('approve')}>
           Duyệt {vnd(invoice.parsed.total_vnd)}
@@ -396,8 +405,9 @@ function Steps({ steps }: { steps: Step[] }) {
 const stepState = (done: boolean, running: boolean): StepState => (done ? 'done' : running ? 'running' : 'todo')
 
 const APPROVAL_LABEL = { single: 'Duyệt từng khoản', bulk: 'Duyệt hàng loạt', mandate: 'Tự duyệt theo quy tắc chi tiền' }
+// Full Vietnam time, whatever the viewer's own time zone.
 const merchantTime = (at: string) => new Date(at).toLocaleString('vi-VN', {
-  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+  timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric',
 })
 
 function RealPaymentProgress({ invoice }: { invoice: MerchantInvoiceView }) {
@@ -444,23 +454,42 @@ function PaymentProgress({ steps, error, busy, onPayNow, onCancel }: {
   )
 }
 
-function RealReceipt({ invoice: { invoice_id, payment, approval } }: { invoice: MerchantInvoiceView }) {
+function RealReceipt({ invoice: { invoice_id, payment, approval, escrow } }: { invoice: MerchantInvoiceView }) {
+  // F7: an invoice paid by an escrow release has no transfer intent; its receipt comes from the released escrow.
+  const released = useQuery({
+    queryKey: ['escrow', escrow?.escrow_id],
+    queryFn: () => getEscrow(escrow!.escrow_id),
+    enabled: escrow?.status === 'released' && payment?.status !== 'settled',
+    retry: false,
+  })
+  const viaEscrow = released.data?.status === 'released' && released.data.release_invoice_id === invoice_id ? released.data : null
+  const settledAt = payment?.status === 'settled' ? payment.settled_at : viaEscrow?.released_at ?? payment?.settled_at ?? null
   // The paid amount, payee and memo come from the payment history of the settlement day.
-  const day = payment?.settled_at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(payment.settled_at)) : null
+  const day = settledAt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(settledAt)) : null
   const history = useQuery({
     queryKey: ['payments', day, day],
     queryFn: () => http<History>(`/m/payments?from=${day}&to=${day}`),
     enabled: !!day,
+    retry: false, // the receipt shows the error with a retry button instead of waiting silently
   })
   const paid = history.data?.payments.find((p) => p.invoice_id === invoice_id)
-  return <Receipt
-    amount={paid?.amount_vnd}
+  return <>
+  <Receipt
+    amount={paid?.amount_vnd ?? viaEscrow?.amount_vnd}
     payee={paid?.vendor_name}
     memo={paid?.transfer_memo ?? undefined}
-    channel={payment ? CHANNEL[payment.channel] : undefined}
-    time={payment?.settled_at ? merchantTime(payment.settled_at) : undefined}
+    channel={viaEscrow ? CHANNEL.escrow : payment ? CHANNEL[payment.channel] : undefined}
+    time={settledAt ? merchantTime(settledAt) : undefined}
     approved={approval && approval.status !== 'superseded' ? `${APPROVAL_LABEL[approval.method]} · ${merchantTime(approval.created_at)}` : undefined}
   />
+  {day && history.isPending && <p className="text-[12.5px] text-muted">Đang tải số tiền, người nhận và nội dung chuyển khoản…</p>}
+  {history.isError && (
+    <div role="alert" className="flex items-center gap-2 text-[12.5px] text-red">
+      <span className="flex-1">Không tải được chi tiết khoản chi (số tiền, người nhận, nội dung).</span>
+      <Button size="sm" variant="outline" onClick={() => history.refetch()}>Thử lại</Button>
+    </div>
+  )}
+  </>
 }
 
 function Receipt({ amount, payee, account, channel, memo, time, balance, approved }: {
@@ -589,7 +618,7 @@ function Rejected({ rejection, flagged, adj, error = null }: {
 }) {
   return (
     <div className="space-y-2.5">
-      <Notice tone="muted">Đã từ chối{rejection ? ` lúc ${shortTime(rejection.at)}: ${rejection.reason_code === 'OTHER' ? 'lý do khác' : reasonLabel(rejection.reason_code).toLowerCase()}` : ''}{rejection?.note ? ` (${rejection.note})` : ''}. Không có khoản chi nào.</Notice>
+      <Notice tone="muted">Đã từ chối{rejection ? ` lúc ${merchantTime(rejection.at)}: ${rejection.reason_code === 'OTHER' ? 'lý do khác' : reasonLabel(rejection.reason_code).toLowerCase()}` : ''}{rejection?.note ? ` (${rejection.note})` : ''}. Không có khoản chi nào.</Notice>
       {flagged && <Notice tone="green">Dấu hiệu lừa đảo đã gửi ẩn danh cho mạng cảnh báo chéo của MoMo để bảo vệ các cửa hàng khác.</Notice>}
       {adj && <AdjustmentPreview subject={adj.subject} body={adj.body} />}
       <ErrorLine error={error} />

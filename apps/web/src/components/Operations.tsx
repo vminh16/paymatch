@@ -6,7 +6,8 @@ import { getMe } from '../api/auth'
 import { ApiError } from '../api/http'
 import { operationMessage, uncertainWrite } from '../api/operation-errors'
 import { useApprovalQueue, useMandateData } from '../api/operation-queries'
-import { getVendors, createBatch, previewBatch, previewOperation, signMandate, liftSuspension, type Batch, type BatchPreview, type ExclusionCode, type Mandate, type MandatePayload, type PlatformLimits, type Vendor, type Suspension } from '../api/operations'
+import { EXCLUDED } from '../labels'
+import { getVendors, createBatch, previewBatch, previewOperation, signMandate, liftSuspension, type Batch, type BatchPreview, type Mandate, type MandatePayload, type PlatformLimits, type Vendor, type Suspension } from '../api/operations'
 import { readSession } from '../lib/session'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { cn } from '../lib/cn'
@@ -21,13 +22,6 @@ const suspensionKey = (s: Suspension) => `${s.vendor_id}:${s.suspended_at}`
 
 const restoreFocus = (id: string) => window.requestAnimationFrame(() => document.getElementById(id)?.focus())
 
-const EXCLUDED: Record<ExclusionCode, string> = {
-  NOT_BULK_APPROVABLE: 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại',
-  VERIFICATION_REQUIRED: 'Cần gọi xác minh trước',
-  GATE_DENIED: 'Cổng thanh toán PayMatch chặn',
-  INTENT_HASH_MISMATCH: 'Hóa đơn vừa thay đổi',
-  INVALID_STATE: 'Hóa đơn không còn ở trạng thái được duyệt',
-}
 
 export function OperationError({ error, retry, preview = false, write = false }: { error: unknown; retry: () => unknown; preview?: boolean; write?: boolean }) {
   const message = operationMessage(error, write ? 'write' : 'read')
@@ -38,7 +32,11 @@ export function BulkEntry({ onOpen }: { onOpen: () => void }) {
   const queue = useApprovalQueue(true)
   if (readSession()?.user.role !== 'owner') return null
   const count = queue.data?.groups.reduce((n, g) => n + g.bulk_approvable_count, 0) ?? 0
-  return <Button variant="outline" className="m-2" disabled={queue.isFetching || !!queue.error || count === 0} onClick={onOpen}>Xem trước duyệt hàng loạt{count > 0 ? ` · ${count} khoản đủ điều kiện` : ''}</Button>
+  const why = queue.error ? 'Chưa tải được hàng chờ duyệt.' : !queue.isFetching && count === 0 ? 'Chưa có khoản nào đủ điều kiện duyệt hàng loạt theo quy tắc chi tiền hiện tại.' : null
+  return <div className="m-2">
+    <Button variant="outline" className="w-full" disabled={queue.isFetching || !!queue.error || count === 0} aria-describedby={why ? 'bulk-why' : undefined} onClick={onOpen}>Xem trước duyệt hàng loạt{count > 0 ? ` · ${count} khoản đủ điều kiện` : ''}</Button>
+    {why && <p id="bulk-why" className="mt-1 text-[12px] text-muted">{why}</p>}
+  </div>
 }
 
 type BulkSnapshot = BatchPreview & { invoices: ApiInvoiceSummary[]; truncated: boolean }

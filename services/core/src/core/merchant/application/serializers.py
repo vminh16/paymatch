@@ -7,6 +7,8 @@ from typing import Any
 
 import psycopg
 
+from core.risk.application.escrow_guard import invoice_escrow_linked
+
 from core.merchant.domain.finding_display import finding_display_text
 from core.merchant.domain.question_display import humanize_question_text
 
@@ -36,6 +38,7 @@ def compute_allowed_actions(
     role: str,
     reason_codes: list[str],
     mandate_mode: str | None,
+    escrow_linked: bool = False,
 ) -> list[str]:
     actions: list[str] = []
     is_owner = role == "owner"
@@ -65,10 +68,11 @@ def compute_allowed_actions(
         if is_owner:
             actions.append("approve")
     elif status in {"approved", "scheduled"}:
-        if is_oa:
+        # D-ESCROW-AUTO: an escrow-backed invoice is paid by the release after the goods receipt, never scheduled.
+        if is_oa and not escrow_linked:
             actions.append("schedule")
         if is_owner:
-            actions.extend(["pay_now", "cancel_payment", "reject"])
+            actions.extend(["cancel_payment", "reject"] if escrow_linked else ["pay_now", "cancel_payment", "reject"])
         if is_oa:
             actions.append("reinvestigate")
     elif status == "payment_failed":
@@ -119,6 +123,26 @@ def _invoice_escrow(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[s
         (inv_row["tenant_id"], inv_row["invoice_id"], inv_row.get("purchase_order_id")),
     ).fetchone()
     return {"escrow_id": row["escrow_id"], "status": row["status"]} if row else None
+
+
+def _brief_outdated(conn: psycopg.Connection, inv_row: dict[str, Any], brief_row: dict[str, Any] | None) -> str | None:
+    """Code-written note when facts arrived after the brief: a system finding (cross alert) or a goods receipt."""
+    if brief_row is None:
+        return None
+    later_finding = conn.execute(
+        "SELECT 1 FROM core.findings WHERE tenant_id = %s AND invoice_id = %s AND job_id IS NULL AND created_at > %s LIMIT 1",
+        (inv_row["tenant_id"], inv_row["invoice_id"], brief_row["created_at"]),
+    ).fetchone()
+    if later_finding:
+        return "Tờ trình viết trước kết luận mới của hệ thống (ví dụ cảnh báo chéo); xem kết luận hiện tại của từng bot bên dưới."
+    if inv_row.get("purchase_order_id"):
+        later_receipt = conn.execute(
+            "SELECT 1 FROM core.goods_receipts WHERE tenant_id = %s AND purchase_order_id = %s AND confirmed_at > %s LIMIT 1",
+            (inv_row["tenant_id"], inv_row["purchase_order_id"], brief_row["created_at"]),
+        ).fetchone()
+        if later_receipt:
+            return "Đã có phiếu nhập hàng sau khi viết tờ trình; nhận định về phiếu nhập ở tờ trình đã cũ."
+    return None
 
 
 def _invoice_rejection(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[str, Any] | None:
@@ -191,7 +215,7 @@ def build_full_invoice(
 
     brief_row = conn.execute(
         """
-        SELECT brief_id, job_id, lines, cited_evidence, model, prompt_hash
+        SELECT brief_id, job_id, lines, cited_evidence, model, prompt_hash, created_at
         FROM core.briefs
         WHERE tenant_id = %s AND invoice_id = %s
         ORDER BY created_at DESC
@@ -204,7 +228,7 @@ def build_full_invoice(
         """
         SELECT job_id, attempt FROM core.jobs
         WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-        ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+        ORDER BY completed_at DESC NULLS LAST, job_id DESC
         LIMIT 1
         """,
         (tenant_id, invoice_id),
@@ -283,6 +307,7 @@ def build_full_invoice(
             received_at=fmt_ts(doc_row["received_at"]),
             # Merchant-only, like the upload metadata: the shared Invoice the agent reads has no rejection block.
             rejection=_invoice_rejection(conn, inv_row),
+            brief_outdated=_brief_outdated(conn, inv_row, brief_row),
         )
     etag = f'"{invoice_id}:v{inv_row.get("version", 1)}"'
 
@@ -362,6 +387,7 @@ def build_full_invoice(
             role=role,
             reason_codes=list(inv_row.get("reason_codes") or []),
             mandate_mode=mandate_mode,
+            escrow_linked=invoice_escrow_linked(conn, inv_row["tenant_id"], inv_row.get("purchase_order_id")),
         ),
         "etag": etag,
     }

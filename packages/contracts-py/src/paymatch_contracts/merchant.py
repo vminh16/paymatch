@@ -4481,6 +4481,12 @@ class MerchantInvoice(BaseModel):
     approval: ApprovalSummary | None
     payment: InvoicePaymentSummary | None
     escrow: InvoiceEscrowSummary | None
+    brief_outdated: Annotated[
+        str | None,
+        Field(
+            description='Câu tiếng Việt do code viết khi tờ trình đã cũ so với dữ liệu hiện tại (kết luận hệ thống mới sau tờ trình, ví dụ cảnh báo chéo, hoặc phiếu nhập hàng xác nhận sau tờ trình); null khi tờ trình còn khớp.'
+        ),
+    ] = None
     rejection: Annotated[
         InvoiceRejection | None,
         Field(

@@ -113,7 +113,7 @@ def _classify_invoice_type(
     return "goods"
 
 
-def _infer_store_id(
+def _match_store_id(
     conn: psycopg.Connection,
     *,
     tenant_id: str,
@@ -158,6 +158,14 @@ def _infer_store_id(
             if st["district"] and st["district"].lower() in hints_text:
                 return st["store_id"]
 
+    return None
+
+
+def _default_store_id(conn: psycopg.Connection, tenant_id: str) -> str | None:
+    """No store named on the invoice: the tenant's central kitchen (or first store) so the invoice still has an owner."""
+    stores = conn.execute("SELECT store_id, kind FROM core.stores WHERE tenant_id = %s", (tenant_id,)).fetchall()
+    if not stores:
+        return None
     # Default to central_kitchen if tenant has one, else first store
     for st in stores:
         if st["kind"] == "central_kitchen":
@@ -281,15 +289,19 @@ def queue_invoice_investigation(
     return job_id
 
 
-def _escrow_held_purchase_orders(conn: psycopg.Connection, tenant_id: str, vendor_id: str) -> list[dict]:
+def _escrow_held_purchase_orders(conn: psycopg.Connection, tenant_id: str, vendor_id: str, store_id: str | None) -> list[dict]:
+    """Held escrows of the vendor's open orders at this store, with the amount Gate would release (one row per escrow)."""
+    if store_id is None:
+        return []  # unknown store: never auto-link, the owner picks and sees the store
     return conn.execute(
         """
-        SELECT DISTINCT p.purchase_order_id, p.total_vnd
+        SELECT p.purchase_order_id, a.amount_vnd AS escrow_vnd
         FROM core.purchase_orders p
         JOIN core.escrow_links l ON l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id
-        WHERE p.tenant_id = %s AND p.vendor_id = %s AND p.status = 'open' AND l.status = 'held'
+        JOIN core.approvals a ON a.tenant_id = l.tenant_id AND a.approval_id = l.approval_id
+        WHERE p.tenant_id = %s AND p.vendor_id = %s AND p.store_id = %s AND p.status = 'open' AND l.status = 'held'
         """,
-        (tenant_id, vendor_id),
+        (tenant_id, vendor_id, store_id),
     ).fetchall()
 
 
@@ -301,7 +313,6 @@ def ingest_invoice(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
-    escrow_link_tolerance_vnd: int = 1000,
 ) -> IngestResult:
     """Ingest raw invoice bytes atomically per einvoice-xml.md §4 and architecture.md §2.
 
@@ -488,12 +499,8 @@ def ingest_invoice(
             source=cmd.source,
             hint=cmd.invoice_type_hint,
         )
-        store_id = _infer_store_id(
-            conn,
-            tenant_id=cmd.tenant_id,
-            store_id_hint=cmd.store_id_hint,
-            parsed=parsed,
-        )
+        matched_store_id = _match_store_id(conn, tenant_id=cmd.tenant_id, store_id_hint=cmd.store_id_hint, parsed=parsed)
+        store_id = matched_store_id or _default_store_id(conn, cmd.tenant_id)
 
         # Arbitrate same-byte SHA race atomically on insert (B5)
         inserted_doc = conn.execute(
@@ -528,9 +535,9 @@ def ingest_invoice(
             )
 
         escrow_po_id = escrow_purchase_order(
-            _escrow_held_purchase_orders(conn, cmd.tenant_id, vendor_row["vendor_id"]) if vendor_row else [],
+            # F7: only a store the invoice itself names; the default-kitchen fallback never auto-links.
+            _escrow_held_purchase_orders(conn, cmd.tenant_id, vendor_row["vendor_id"], matched_store_id) if vendor_row else [],
             parsed.total_vnd if parsed else None,
-            escrow_link_tolerance_vnd,
         )
         conn.execute(
             """
