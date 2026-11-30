@@ -11,10 +11,15 @@ const REASONS: Record<string, string> = {
   PAYEE_VERIFICATION_REQUIRED: 'Nghi vấn TK nhận tiền, cần gọi lại',
   OFFICIAL_FRAUD_LIST: 'Trong danh sách lừa đảo',
   TAX_RISK_LIST: 'Doanh nghiệp rủi ro thuế',
+  MST_INACTIVE: 'Mã số thuế ngừng hoạt động',
+  DUPLICATE_INVOICE: 'Hóa đơn trùng lặp',
+  UNKNOWN_VENDOR: 'Nhà cung cấp chưa đăng ký',
   OVER_LIMIT: 'Vượt hạn mức tự chi',
   PRICE_ABOVE_CONTRACT: 'Giá cao hơn hợp đồng',
+  PACK_SIZE_CHANGED: 'Thay đổi quy cách đóng gói',
+  NON_XML_SOURCE: 'Chứng từ không phải XML gốc',
 }
-export const reasonLabel = (code: string) => REASONS[code] ?? code
+export const reasonLabel = (code: string) => REASONS[code] ?? 'Dấu hiệu rủi ro khác'
 
 export const ROLE: Record<StaffRole, { name: string; short: string; does: string }> = {
   risk_analyst: { name: 'Chuyên viên rủi ro', short: 'Rủi ro', does: 'Xử lý cảnh báo, mở case, phát cảnh báo chéo, bật ngắt khẩn cấp' },
@@ -83,7 +88,7 @@ export const BOT_ERROR: Record<BotErrorKind, string> = { timeout: 'Quá thời g
 
 // The two demo accounts as people read them: who does the work, who is the second pair of eyes.
 export function persona(roles: StaffRole[]): { title: string; does: string } {
-  if (roles.length > 1) return { title: 'Vận hành', does: 'Xử lý cảnh báo và sự cố, tra bằng chứng cho CSKH, quản trị đội bot' }
-  if (roles[0] === 'risk_lead') return { title: 'Kiểm soát', does: 'Người thứ hai duyệt: gỡ ngắt khẩn cấp, chặn cứng, đóng sự cố; xem nhật ký truy cập' }
+  if (roles.length > 1) return { title: 'Vận hành', does: 'Xử lý cảnh báo, phát cảnh báo chéo, bật và đề xuất gỡ ngắt khẩn cấp' }
+  if (roles[0] === 'risk_lead') return { title: 'Kiểm soát', does: 'Người thứ hai duyệt gỡ ngắt khẩn cấp; xử lý cảnh báo và cảnh báo chéo' }
   return { title: ROLE[roles[0]].name, does: ROLE[roles[0]].does }
 }

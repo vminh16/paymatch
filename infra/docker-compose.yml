@@ -87,6 +87,26 @@ services:
       MERCHANT_PORT: "8001"
     ports: ["8001:8001"]
 
+  console-api:
+    build:
+      context: ..
+      dockerfile: services/core/Dockerfile
+    command: ["python", "-m", "core.entrypoints.console_api"]
+    depends_on:
+      core-migrate:
+        condition: service_completed_successfully
+      sim-world:
+        condition: service_started
+    environment:
+      DATABASE_URL: ${CONSOLE_DATABASE_URL:-postgresql://console_api:console_api_dev@postgres:5432/paymatch}
+      SIM_URL: ${SIM_URL:-http://sim-world:8200/sim}
+      GATE_URL: ${GATE_URL:-http://gate:8100/gate}
+      DEMO_MODE: ${DEMO_MODE:-true}
+      SIM_CORE_SERVICE_KEY: ${SIM_CORE_SERVICE_KEY:-dev-core-key}
+      GATE_CORE_SERVICE_KEY: ${GATE_CONSOLE_API_KEY:-dev-gate-console-key}   # Gate nhận diện bên gọi theo khóa: mỗi tiến trình core một khóa
+      CONSOLE_PORT: "8002"
+    ports: ["8002:8002"]
+
   internal-api:
     build:
       context: ..
@@ -126,6 +146,7 @@ services:
       DEMO_MODE: ${DEMO_MODE:-true}
       SIM_CORE_SERVICE_KEY: ${SIM_CORE_SERVICE_KEY:-dev-core-key}
       GATE_CORE_SERVICE_KEY: ${GATE_CORE_WORKER_KEY:-dev-gate-worker-key}   # Gate nhận diện bên gọi theo khóa: mỗi tiến trình core một khóa
+      TENANT_REF_HMAC_SECRET: ${TENANT_REF_HMAC_SECRET:-dev-tenant-ref-hmac-secret}
       WORKER_POLL_INTERVAL_S: ${WORKER_POLL_INTERVAL_S:-2.0}
 
   agent-worker:   # không có DATABASE_URL, không gọi Gate: chỉ nói chuyện với internal-api

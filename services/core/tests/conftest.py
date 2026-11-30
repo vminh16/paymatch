@@ -61,6 +61,11 @@ def merchant_db(seeded_db: Database) -> Database:
 
 
 @pytest.fixture()
+def console_db(seeded_db: Database) -> Database:
+    return Database(dsn_for_role(seeded_db.dsn, "console_api", "console_api_dev"))
+
+
+@pytest.fixture()
 def internal_db(seeded_db: Database) -> Database:
     return Database(dsn_for_role(seeded_db.dsn, "internal_api", "internal_api_dev"))
 

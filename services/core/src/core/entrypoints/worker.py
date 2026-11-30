@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from datetime import date, datetime
 from typing import Any
@@ -31,7 +32,7 @@ from core.risk.domain.aggregation import (
 )
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
-from core.shared.hashing import intent_hash_invoice
+from core.shared.hashing import anonymize_tenant_ref, intent_hash_invoice
 from core.shared.ids import new_id
 from core.tools.adapters.http_gate import HttpGateAdapter
 from core.tools.application.executor import _collect_invoice_indicator_pairs
@@ -529,7 +530,9 @@ def _handle_job_completed(
         pairs = _collect_invoice_indicator_pairs(conn, inv)
         ind_items = [{"kind": k, "value_hash": v} for k, v in pairs]
         if ind_items:
-            opaque = "srf_" + hashlib.sha256(f"{tid}:{invoice_id}".encode("utf-8")).hexdigest()[:16]
+            # Keyed HMAC pseudonym so occurrences cannot be linked back to tenant_id by staff
+            secret = os.getenv("TENANT_REF_HMAC_SECRET", "dev-tenant-ref-hmac-secret")
+            opaque = anonymize_tenant_ref(tid, secret)
             conn.execute(
                 """
                 INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
@@ -694,7 +697,9 @@ def _handle_indicator_flagged(
     ).fetchone()
     src_ref = data.get("source_ref", "")
     rc_new = list(data.get("reason_codes", []))
+    occ_at = event.get("occurred_at") or now
     if existing:
+        alert_id = existing["alert_id"]
         merged_inds = list(dict.fromkeys([*existing["indicator_ids"], *ind_ids]))
         merged_rcs = list(dict.fromkeys([*existing["reason_codes"], *rc_new]))
         refs = list(existing["source_refs"] or [])
@@ -708,9 +713,10 @@ def _handle_indicator_flagged(
             SET indicator_ids = %s, reason_codes = %s, source_refs = %s, source_tenant_count = %s
             WHERE alert_id = %s
             """,
-            (merged_inds, merged_rcs, refs, tenant_cnt, existing["alert_id"]),
+            (merged_inds, merged_rcs, refs, tenant_cnt, alert_id),
         )
     else:
+        alert_id = new_id("alr")
         conn.execute(
             """
             INSERT INTO risk.alerts (
@@ -719,7 +725,7 @@ def _handle_indicator_flagged(
             VALUES (%s, %s, %s, %s, %s, 1, 'open', %s)
             """,
             (
-                new_id("alr"),
+                alert_id,
                 ind_ids,
                 rc_new,
                 data.get("source", "finding"),
@@ -727,6 +733,14 @@ def _handle_indicator_flagged(
                 now,
             ),
         )
+    tenant_ref = src_ref or ("ref_" + hashlib.sha256(f"{alert_id}:{occ_at}".encode("utf-8")).hexdigest()[:12])
+    conn.execute(
+        """
+        INSERT INTO risk.alert_occurrences (occurrence_id, alert_id, tenant_ref, reason_codes, occurred_at)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (new_id("occ"), alert_id, tenant_ref, rc_new, occ_at),
+    )
 
 
 def _handle_cross_alert_published(

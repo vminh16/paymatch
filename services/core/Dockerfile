@@ -17,6 +17,6 @@ RUN uv pip install --system --no-cache --no-sources /app/packages/contracts-py /
 
 ENV CORE_SEED_DIR=/app/services/sim-world/data/demo/core_seed
 
-EXPOSE 8001 8003
+EXPOSE 8001 8002 8003
 
 CMD ["python", "-m", "core.entrypoints.merchant_api"]

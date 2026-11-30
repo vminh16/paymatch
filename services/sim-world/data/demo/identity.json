@@ -315,7 +315,9 @@
       "staff_id": "stf_01M88AJW8RJ1TCEHH0JBCXPD34",
       "name": "Trần Minh Quân",
       "staff_roles": [
-        "risk_analyst"
+        "risk_analyst",
+        "support_agent",
+        "platform_admin"
       ]
     },
     {
@@ -323,20 +325,6 @@
       "name": "Lê Bảo Ngọc",
       "staff_roles": [
         "risk_lead"
-      ]
-    },
-    {
-      "staff_id": "stf_01M88FSAV25A9N1TCGMWHYNJRD",
-      "name": "Phạm Hoàng Anh",
-      "staff_roles": [
-        "support_agent"
-      ]
-    },
-    {
-      "staff_id": "stf_01M88J4GEAPD6BT1Y6YMEBCX58",
-      "name": "Nguyễn Đức Thịnh",
-      "staff_roles": [
-        "platform_admin"
       ]
     }
   ]

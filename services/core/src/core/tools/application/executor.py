@@ -23,6 +23,7 @@ from core.shared.clock import Clock, SystemClock
 from core.shared.errors import ProblemError
 from core.shared.hashing import (
     hash_account_indicator,
+    hash_merchant_id_indicator,
     hash_phone_indicator,
     hash_tax_id_indicator,
 )
@@ -125,8 +126,8 @@ def _collect_invoice_indicator_pairs(
     if inv.get("vendor_id"):
         vendor_accounts = conn.execute(
             """
-            SELECT bank_code, bank_name, account_number FROM core.vendor_accounts
-            WHERE tenant_id = %s AND vendor_id = %s
+            SELECT kind, bank_code, bank_name, account_number, merchant_id FROM core.vendor_accounts
+            WHERE tenant_id = %s AND vendor_id = %s AND status IN ('verified', 'escrow_only')
             """,
             (tid, inv["vendor_id"]),
         ).fetchall()
@@ -174,6 +175,8 @@ def _collect_invoice_indicator_pairs(
     for va in vendor_accounts:
         if va.get("bank_code") and va.get("account_number"):
             pairs.append(("account_hash", hash_account_indicator(va["bank_code"], va["account_number"])))
+        elif va.get("kind") == "card_merchant" and va.get("merchant_id"):
+            pairs.append(("merchant_id", hash_merchant_id_indicator(va["merchant_id"])))
 
     return list(dict.fromkeys(pairs))
 

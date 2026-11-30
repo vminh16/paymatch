@@ -38,14 +38,13 @@
 ┌───────────────────────────────────────────┐   ┌────────────────────────────────────────┐
 │ apps/merchant (:5173 → /m/* :8001)        │   │ apps/console (:5174 → /console/* :8002)│
 ├───────────────────────────────────────────┤   ├────────────────────────────────────────┤
-│ • [M1] Hàng chờ duyệt & Tóm tắt ngày      │   │ • [C1] Luồng Cảnh báo & Case (RA, RL)  │
+│ • [M1] Hàng chờ duyệt & Tóm tắt ngày      │   │ • [C1] Luồng Cảnh báo (RA, RL)         │
 │   ├─ Duyệt hàng loạt [M6] (Sheet/Modal)   │   │   ├─ Phát Cảnh báo chéo 1 chạm (F3)    │
-│   └─ Chi tiết HĐ & Thẻ duyệt 5 dòng [M2]  │   │   └─ Đề xuất Hard Block SIMO (2 người) │
+│   └─ Chi tiết HĐ & Thẻ duyệt 5 dòng [M2]  │   │   └─ Case & Hard Block (lộ trình)    │
 │       ├─ Tab 1: 6 Bot Live SSE [M2.1]     │   │ • [C2] Kill Switch (Bật 1 / Gỡ 2 người)│
-│       ├─ Tab 2: Đối chiếu HĐ↔HĐK/PO/Nước  │   │ • [C3] Tra bằng chứng CSKH (X-Ticket-Id│
-│       ├─ Tab 3: Email/Zalo & Untrusted    │   │        + chuỗi 6 mắt xích, che PII)    │
-│       ├─ Tab 4: XML/PDF gốc & Thuế        │   │ • [C4] Quản trị Bot & Model (PA - gọn) │
-│       ├─ Modal Step-up Duyệt [M3]         │   └────────────────────────────────────────┘
+│       ├─ Tab 2: Đối chiếu HĐ↔HĐK/PO/Nước  │   │ • [C3] Tra bằng chứng CSKH (lộ trình)  │
+│       ├─ Tab 3: Email/Zalo & Untrusted    │   │ • [C4] Quản trị Bot & Model (lộ trình) │
+│       ├─ Tab 4: XML/PDF gốc & Thuế        │   └────────────────────────────────────────┘
 │       ├─ Modal Từ chối + Mẫu điều chỉnh[M4]
 │       └─ Wizard Gỡ khóa Đỏ (F12 / F7) [M5]│
 │ • [M7] Danh sách toàn bộ Hóa đơn & Tải lên│
@@ -83,7 +82,7 @@
 | **M7. Danh sách Hóa đơn & Tải lên** (`InvoicesListPage`) | Tra cứu toàn bộ hóa đơn (kể cả 🟢 đã `paid`), lọc đa chiều và tải file XML/PDF/ảnh thử nghiệm. | `Table`, `Command` / bộ lọc Popover (`status`, `severity`, `invoice_type`, `reason_code`), `Dialog` kéo-thả upload file. | `GET /m/invoices`, `POST /m/invoices:upload`, `PATCH /m/invoices/{id}/manual-fields` *(P)*. | `invoice.status_changed`. |
 | **M8. Mandate & Tạm ngưng QT-03** (`MandatePage`) | Cài đặt 3 chế độ (`review_only` / `ask_first` / `auto_pay`), hạn mức ≤ trần 30tr/50tr và bật lại NCC bị treo tự chi. | `RadioGroup` (3 chế độ), `Slider` / `Input` có vạch khóa trần nền tảng, `MultiSelect` NCC, `Table` `AutoPaySuspension`. | `GET /m/platform-limits` *(P)*, `GET /m/mandate` *(P)*, `POST /m/mandates` *(P, step-up)*, `GET /m/auto-pay-suspensions` *(P)*, `POST /m/auto-pay-suspensions/{vendor_id}:lift` *(P)*. | — |
 | **M10. Ngăn kéo Hỏi đáp Kế toán trưởng** (`AssistantSheet`) | Hỏi đáp chỉ-đọc về chi tiêu, NCC, hóa đơn kèm bảng số liệu trích dẫn `tool_call` và nút hành động gợi ý. | `Sheet` trượt phải, bong bóng chat, `Table` kết quả, `Badge` `[Nguồn: tool_call]`, `Button` cho `ProposedAction`. | `POST /m/conversations` *(P)*, `POST /m/conversations/{id}/messages` *(P)*, `GET /m/conversations/{id}` *(P)*. | `GET /m/jobs/{job_id}/events`: `answer.delta` (streaming nháp) → `job.completed` (tải lại bản đã kiểm số). |
-| **C1–C3. MoMo Console tối thiểu** (`ConsoleApp`) | Giám sát cảnh báo đỏ toàn mạng, phát cảnh báo chéo 1 chạm, bật/gỡ Kill Switch và tra bằng chứng CSKH có ticket. | `Tabs` (`Cảnh báo & Cảnh báo chéo` \| `Kill Switch` \| `Tra bằng chứng CSKH`), `Table`, `Badge`, `Dialog` xác nhận khẩn cấp, `Input` mã `X-Ticket-Id`. | `GET /console/alerts`, `GET /console/alerts/{id}`, `POST /console/cross-alerts`, `POST /console/cases`, `POST /console/kill-switches`, `POST /console/kill-switches/{id}/release-requests`, `GET /console/evidence` *(tất cả chưa có OpenAPI YAML — xem Mục 8)*. | Polling `2000ms` (hoặc đề xuất `GET /console/events` ở Mục 8). |
+| **C1–C2. MoMo Console tối thiểu** (`ConsoleApp`) | Giám sát cảnh báo đỏ toàn mạng, phát cảnh báo chéo 1 chạm và bật/gỡ Kill Switch (Case/Hard Block, CSKH Evidence, Platform và Incidents để lộ trình). | `Tabs` (`Cảnh báo` \| `Cảnh báo chéo` \| `Ngắt khẩn cấp`), `Table`, `Badge`, `Dialog` xác nhận khẩn cấp. | `POST /console/auth/session`, `GET /console/me`, `GET /console/alerts`, `GET /console/alerts/{id}`, `POST /console/alerts/{id}:assign`, `POST /console/alerts/{id}:dismiss`, `POST/GET /console/cross-alerts`, `GET /console/cross-alerts/{id}`, `POST/GET /console/kill-switches`, `POST /console/kill-switches/{id}/release-requests`, `POST /console/kill-switch-release-requests/{id}:approve`, `:reject` (`contracts/openapi/core-console.yaml`). | Polling `2500ms` (không xóa trắng màn hình khi tải lại). |
 
 *(Ký hiệu `*(P)*`: đã có trong đặc tả `docs/05-api/*.md` nhưng chưa khai báo trong `contracts/openapi/core-merchant.yaml` v0.1.0 — xem đầy đủ ở Mục 8).*
 

@@ -1,16 +1,41 @@
-import { getState } from '../sandbox/core'
-
 export const vnd = (n: number) => `${n.toLocaleString('vi-VN')}đ`
 export const pct = (r: number) => `${(r * 100).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`
 
-// "09:10" today, "Hôm qua 09:10", or "22/11 09:10", relative to the sandbox day.
+const VN_TZ = 'Asia/Ho_Chi_Minh'
+
+const TIME_FMT = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: VN_TZ,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+const DATE_TIME_FMT = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: VN_TZ,
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+const DAY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: VN_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+// Formats ISO timestamps in Vietnam time (Asia/Ho_Chi_Minh).
 export function when(iso: string): string {
-  const day = iso.slice(0, 10)
-  const time = iso.slice(11, 16)
-  const today = getState().today
-  if (day === today) return time
-  const yesterday = new Date(`${today}T00:00:00Z`)
-  yesterday.setUTCDate(yesterday.getUTCDate() - 1)
-  if (day === yesterday.toISOString().slice(0, 10)) return `Hôm qua ${time}`
-  return `${day.slice(8, 10)}/${day.slice(5, 7)} ${time}`
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const now = new Date()
+  const dayStr = DAY_FMT.format(date)
+  const todayStr = DAY_FMT.format(now)
+  if (dayStr === todayStr) return TIME_FMT.format(date)
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+  if (dayStr === DAY_FMT.format(yesterday)) return `Hôm qua ${TIME_FMT.format(date)}`
+  return DATE_TIME_FMT.format(date)
 }

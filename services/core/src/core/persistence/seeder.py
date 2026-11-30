@@ -77,6 +77,8 @@ def truncate_all(conn: psycopg.Connection) -> None:
             core.users,
             core.stores,
             core.tenants,
+            control.console_idempotency_keys,
+            control.kill_switch_release_requests,
             control.tool_grants,
             control.bot_versions,
             control.bot_definitions,
@@ -88,10 +90,12 @@ def truncate_all(conn: psycopg.Connection) -> None:
             control.staff_users,
             control.tools,
             risk.access_log,
+            risk.cross_alert_metadata,
             risk.cross_alerts,
             risk.hard_blocks,
             risk.case_actions,
             risk.cases,
+            risk.alert_occurrences,
             risk.alerts,
             risk.indicators
         RESTART IDENTITY CASCADE
@@ -538,6 +542,33 @@ def load_core_seed(
                 )
                 grant_count += 1
 
+        # Staff users and roles from core_seed/platform_config.json (copied into Docker image; loud error if missing)
+        staff_list = platform_data.get("staff_users")
+        if not isinstance(staff_list, list) or not staff_list:
+            raise RuntimeError(
+                "Missing non-empty 'staff_users' in core_seed/platform_config.json; console sign-in requires seeded staff."
+            )
+        staff_count = 0
+        for stf in staff_list:
+            conn.execute(
+                """
+                INSERT INTO control.staff_users (staff_id, name)
+                VALUES (%s, %s)
+                ON CONFLICT (staff_id) DO UPDATE SET name = EXCLUDED.name
+                """,
+                (stf["staff_id"], stf["name"]),
+            )
+            for role in stf.get("staff_roles", []):
+                conn.execute(
+                    """
+                    INSERT INTO control.staff_roles (staff_id, role)
+                    VALUES (%s, %s)
+                    ON CONFLICT (staff_id, role) DO NOTHING
+                    """,
+                    (stf["staff_id"], role),
+                )
+            staff_count += 1
+
     return {
         "tenants": len(tenant_data["tenants"]),
         "stores": len(tenant_data["stores"]),
@@ -553,6 +584,7 @@ def load_core_seed(
         "tools": tool_count,
         "bots": bot_count,
         "tool_grants": grant_count,
+        "staff_users": staff_count,
     }
 
 

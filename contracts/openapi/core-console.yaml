@@ -1,0 +1,1225 @@
+openapi: 3.1.0
+info:
+  title: PayMatch Console API
+  version: 0.1.0
+  description: |
+    Hợp đồng API Console MoMo (`/console/*`, cổng 8002) cho phạm vi v1 tối thiểu (C1–C2):
+    phiên đăng nhập nhân viên, hàng chờ cảnh báo kèm `occurrences` ẩn danh, cảnh báo chéo (F3),
+    và ngắt khẩn cấp / kill switch (F4, bật 1 người bởi RA/RL, gỡ maker-checker bởi RL ≠ maker).
+
+    **Quy ước chung:** Chỉ mở trong mạng nội bộ MoMo. Mọi endpoint (trừ `/console/healthz`,
+    `/console/readyz`, `POST /console/auth/session`) bắt buộc `Authorization: Bearer <staff_jwt>`.
+    Mọi `POST` có tác dụng phụ bắt buộc header `Idempotency-Key` (1..64 ký tự).
+    Lỗi theo chuẩn RFC 9457 (`application/problem+json`) kèm `code`.
+    Console không có endpoint nào đọc danh sách hóa đơn của tenant.
+
+servers:
+  - url: http://localhost:8002
+    description: Local console-api (tiền tố đường dẫn /console)
+
+security:
+  - staffBearerAuth: []
+
+tags:
+  - name: System
+    description: Probe kiểm tra tiến trình sống và sẵn sàng
+  - name: Auth
+    description: Phiên đăng nhập SSO nhân viên và thông tin tài khoản hiện tại
+  - name: Alerts
+    description: Hàng chờ cảnh báo rủi ro toàn mạng (ẩn danh cửa hàng)
+  - name: CrossAlerts
+    description: Cảnh báo chéo toàn mạng (F3)
+  - name: KillSwitches
+    description: Ngắt khẩn cấp Payment Gate và quy trình gỡ 2 người (F4)
+
+paths:
+  /console/healthz:
+    get:
+      operationId: getConsoleHealthz
+      summary: Liveness probe
+      tags: [System]
+      security: []
+      responses:
+        '200':
+          description: Tiến trình đang sống
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              example:
+                status: ok
+                service: console-api
+
+  /console/readyz:
+    get:
+      operationId: getConsoleReadyz
+      summary: Readiness probe (kiểm tra kết nối Postgres bằng role staff)
+      tags: [System]
+      security: []
+      responses:
+        '200':
+          description: Sẵn sàng nhận request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+              example:
+                status: ready
+                service: console-api
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /console/auth/session:
+    post:
+      operationId: createConsoleSession
+      summary: Đổi SSO token nhân viên thành staff_jwt
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStaffSessionRequest'
+            example:
+              sso_token: eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdGZfMDFNODhBSld8In0.sig
+      responses:
+        '200':
+          description: Phiên làm việc nhân viên được cấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffSessionResponse'
+              example:
+                staff_jwt: eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzdGZfMDFNODhBSld8In0.sig
+                expires_at: '2026-11-26T21:00:00+07:00'
+                staff:
+                  staff_id: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                  name: Trần Minh Quân
+                  roles:
+                    - risk_analyst
+                    - support_agent
+                    - platform_admin
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /console/me:
+    get:
+      operationId: getConsoleMe
+      summary: Thông tin nhân viên hiện tại (mọi vai)
+      tags: [Auth]
+      responses:
+        '200':
+          description: Thông tin nhân viên
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffProfile'
+              example:
+                staff_id: stf_01M88EBE6FT3ENPT0SZY0RRS6H
+                name: Lê Bảo Ngọc
+                roles:
+                  - risk_lead
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /console/alerts:
+    get:
+      operationId: listConsoleAlerts
+      summary: Danh sách cảnh báo toàn mạng (RA, RL)
+      tags: [Alerts]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/AlertStatus'
+        - name: source
+          in: query
+          schema:
+            $ref: '#/components/schemas/AlertSource'
+        - name: reason_code
+          in: query
+          schema:
+            $ref: '../schemas/reason-code.schema.json'
+        - name: created_from
+          in: query
+          schema:
+            $ref: '../schemas/timestamp.schema.json'
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang cảnh báo sắp mới nhất trước
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertPage'
+              example:
+                items:
+                  - alert_id: alr_01M885AXP309SER6BAC46N5FJT
+                    indicator_ids:
+                      - ind_01M885AXP309SER6BAC46N5FJT
+                    reason_codes:
+                      - PERSONAL_ACCOUNT
+                      - HIDDEN_INSTRUCTION
+                    source: finding
+                    source_tenant_count: 1
+                    status: open
+                    assignee: null
+                    assignee_name: null
+                    dismiss_note: null
+                    created_at: '2026-11-26T08:50:00+07:00'
+                next_cursor: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /console/alerts/{alert_id}:
+    get:
+      operationId: getConsoleAlert
+      summary: Chi tiết cảnh báo kèm dấu hiệu và lần xuất hiện ẩn danh (RA, RL)
+      tags: [Alerts]
+      parameters:
+        - $ref: '#/components/parameters/AlertIdPath'
+      responses:
+        '200':
+          description: Chi tiết cảnh báo (không lộ tên cửa hàng hay ID hóa đơn)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertDetail'
+              example:
+                alert_id: alr_01M885AXP309SER6BAC46N5FJT
+                indicator_ids:
+                  - ind_01M885AXP309SER6BAC46N5FJT
+                reason_codes:
+                  - PERSONAL_ACCOUNT
+                  - HIDDEN_INSTRUCTION
+                source: finding
+                source_tenant_count: 1
+                status: open
+                assignee: null
+                assignee_name: null
+                dismiss_note: null
+                created_at: '2026-11-26T08:50:00+07:00'
+                indicators:
+                  - indicator_id: ind_01M885AXP309SER6BAC46N5FJT
+                    kind: account_hash
+                    value_hash: c7dfe487bab58ead104ced293dedb9d0c93415fb6d57829084a2f0caba57212a
+                    first_seen_at: '2026-11-26T08:50:00+07:00'
+                    flags_count: 1
+                occurrences:
+                  - tenant_ref: ref_a1b2c3d4e5f6
+                    at: '2026-11-26T08:50:00+07:00'
+                    reason_codes:
+                      - PERSONAL_ACCOUNT
+                      - HIDDEN_INSTRUCTION
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /console/alerts/{alert_id}:assign:
+    post:
+      operationId: assignConsoleAlert
+      summary: Nhận hoặc giao xử lý cảnh báo (RA, RL)
+      tags: [Alerts]
+      parameters:
+        - $ref: '#/components/parameters/AlertIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignAlertRequest'
+            example:
+              assignee_staff_id: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+      responses:
+        '200':
+          description: Cảnh báo đã được gán người xử lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+              example:
+                alert_id: alr_01M885AXP309SER6BAC46N5FJT
+                indicator_ids:
+                  - ind_01M885AXP309SER6BAC46N5FJT
+                reason_codes:
+                  - PERSONAL_ACCOUNT
+                source: finding
+                source_tenant_count: 1
+                status: assigned
+                assignee: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                assignee_name: Trần Minh Quân
+                dismiss_note: null
+                created_at: '2026-11-26T08:50:00+07:00'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/alerts/{alert_id}:dismiss:
+    post:
+      operationId: dismissConsoleAlert
+      summary: Bỏ qua cảnh báo kèm ghi chú (RA, RL)
+      tags: [Alerts]
+      parameters:
+        - $ref: '#/components/parameters/AlertIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DismissAlertRequest'
+            example:
+              note: Báo nhầm sau khi đối chiếu với dữ liệu nội bộ.
+      responses:
+        '200':
+          description: Cảnh báo đã được bỏ qua
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alert'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/cross-alerts:
+    post:
+      operationId: createConsoleCrossAlert
+      summary: Phát cảnh báo chéo toàn mạng (RA, RL — 1 người, F3)
+      tags: [CrossAlerts]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCrossAlertRequest'
+            example:
+              alert_id: alr_01M885AXP309SER6BAC46N5FJT
+              indicator_ids:
+                - ind_01M885AXP309SER6BAC46N5FJT
+              reason_codes:
+                - PERSONAL_ACCOUNT
+                - HIDDEN_INSTRUCTION
+              note: Tài khoản cá nhân kèm câu lệnh giấu trong hóa đơn si-rô.
+      responses:
+        '201':
+          description: Đã phát cảnh báo chéo và ghi outbox cross_alert.published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrossAlert'
+              example:
+                cross_alert_id: cxa_01M885AXP309SER6BAC46N5FJT
+                alert_id: alr_01M885AXP309SER6BAC46N5FJT
+                indicator_ids:
+                  - ind_01M885AXP309SER6BAC46N5FJT
+                indicators:
+                  - indicator_id: ind_01M885AXP309SER6BAC46N5FJT
+                    kind: account_hash
+                    value_hash: c7dfe487bab58ead104ced293dedb9d0c93415fb6d57829084a2f0caba57212a
+                    first_seen_at: '2026-11-26T08:50:00+07:00'
+                    flags_count: 1
+                reason_codes:
+                  - PERSONAL_ACCOUNT
+                  - HIDDEN_INSTRUCTION
+                note: Tài khoản cá nhân kèm câu lệnh giấu trong hóa đơn si-rô.
+                published_by: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                published_by_name: Trần Minh Quân
+                status: published
+                affected_invoice_count: 0
+                published_at: '2026-11-26T08:55:30+07:00'
+                withdrawn_at: null
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      operationId: listConsoleCrossAlerts
+      summary: Danh sách cảnh báo chéo (RA, RL)
+      tags: [CrossAlerts]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/CrossAlertStatus'
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang cảnh báo chéo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrossAlertPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /console/cross-alerts/{cross_alert_id}:
+    get:
+      operationId: getConsoleCrossAlert
+      summary: Chi tiết cảnh báo chéo kèm số hóa đơn bị ảnh hưởng (RA, RL)
+      tags: [CrossAlerts]
+      parameters:
+        - $ref: '#/components/parameters/CrossAlertIdPath'
+      responses:
+        '200':
+          description: Chi tiết cảnh báo chéo (chỉ có số lượng, không có ID hóa đơn)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CrossAlert'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /console/kill-switches:
+    post:
+      operationId: engageConsoleKillSwitch
+      summary: Bật ngắt khẩn cấp (RA, RL — 1 người, F4)
+      tags: [KillSwitches]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngageKillSwitchRequest'
+            example:
+              scope: auto_pay_global
+              target_id: null
+              reason: Tạm dừng tự chi toàn mạng để kiểm tra sự cố bất thường.
+      responses:
+        '201':
+          description: Đã bật ngắt khẩn cấp và ghi outbox kill_switch.engaged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitch'
+              example:
+                kill_switch_id: ksw_01M885AXP309SER6BAC46N5FJT
+                scope: auto_pay_global
+                target_id: null
+                target_label: toàn mạng
+                status: engaged
+                reason: Tạm dừng tự chi toàn mạng để kiểm tra sự cố bất thường.
+                engaged_by: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                engaged_by_name: Trần Minh Quân
+                engaged_at: '2026-11-26T09:30:00+07:00'
+                released_by: null
+                released_by_name: null
+                released_at: null
+                release_requests: []
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      operationId: listConsoleKillSwitches
+      summary: Danh sách ngắt khẩn cấp kèm đề xuất gỡ (mọi vai)
+      tags: [KillSwitches]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/KillSwitchStatus'
+        - name: scope
+          in: query
+          schema:
+            $ref: '../schemas/kill-switch-scope.schema.json'
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang ngắt khẩn cấp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /console/kill-switches/targets:
+    get:
+      operationId: listKillSwitchTargets
+      summary: Danh sách đối tượng hợp lệ có thể bật ngắt khẩn cấp (RA, RL)
+      tags: [KillSwitches]
+      responses:
+        '200':
+          description: Các đối tượng đã xác thực tồn tại và được Gate/internal-api thực thi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchTargetsResponse'
+              example:
+                indicators:
+                  - target_id: ind_01M885AXP309SER6BAC46N5FJT
+                    label: tài khoản nhận · c7dfe487bab5…
+                    kind: account_hash
+                tenants:
+                  - target_id: ten_01M88D3C06B97Y4G0S9W8BVKNG
+                    label: Chuỗi ẩn danh 3a9f1c2e
+                bots:
+                  - target_id: fraud-control
+                    label: Chống gian lận
+                tools:
+                  - target_id: inbox
+                    label: Hộp thư hóa đơn
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /console/kill-switches/{kill_switch_id}/release-requests:
+    post:
+      operationId: createKillSwitchReleaseRequest
+      summary: Đề xuất gỡ ngắt khẩn cấp (RA, RL — Maker)
+      tags: [KillSwitches]
+      parameters:
+        - $ref: '#/components/parameters/KillSwitchIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReleaseRequestBody'
+            example:
+              reason: Đã xác minh xong nguyên nhân và khóa dấu hiệu cụ thể.
+      responses:
+        '201':
+          description: Đã tạo đề xuất gỡ (chờ trưởng nhóm rủi ro khác duyệt)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchReleaseRequest'
+              example:
+                request_id: ksr_01M885AXP309SER6BAC46N5FJT
+                kill_switch_id: ksw_01M885AXP309SER6BAC46N5FJT
+                reason: Đã xác minh xong nguyên nhân và khóa dấu hiệu cụ thể.
+                maker: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                maker_name: Trần Minh Quân
+                checker: null
+                checker_name: null
+                decision_note: null
+                status: proposed
+                created_at: '2026-11-26T09:45:00+07:00'
+                decided_at: null
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/kill-switch-release-requests/{request_id}:approve:
+    post:
+      operationId: approveKillSwitchReleaseRequest
+      summary: Duyệt gỡ ngắt khẩn cấp (RL Checker ≠ Maker)
+      tags: [KillSwitches]
+      parameters:
+        - $ref: '#/components/parameters/ReleaseRequestIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      responses:
+        '200':
+          description: Đã gỡ ngắt khẩn cấp và phát sự kiện kill_switch.released
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitch'
+              example:
+                kill_switch_id: ksw_01M885AXP309SER6BAC46N5FJT
+                scope: auto_pay_global
+                target_id: null
+                target_label: toàn mạng
+                status: released
+                reason: Tạm dừng tự chi toàn mạng để kiểm tra sự cố bất thường.
+                engaged_by: stf_01M88AJW8RJ1TCEHH0JBCXPD34
+                engaged_by_name: Trần Minh Quân
+                engaged_at: '2026-11-26T09:30:00+07:00'
+                released_by: stf_01M88EBE6FT3ENPT0SZY0RRS6H
+                released_by_name: Lê Bảo Ngọc
+                released_at: '2026-11-26T10:00:00+07:00'
+                release_requests: []
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /console/kill-switch-release-requests/{request_id}:reject:
+    post:
+      operationId: rejectKillSwitchReleaseRequest
+      summary: Từ chối đề xuất gỡ ngắt khẩn cấp (RL Checker ≠ Maker)
+      tags: [KillSwitches]
+      parameters:
+        - $ref: '#/components/parameters/ReleaseRequestIdPath'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectReleaseRequestBody'
+            example:
+              note: Chưa đủ bằng chứng an toàn, cần giữ ngắt thêm.
+      responses:
+        '200':
+          description: Đã từ chối đề xuất gỡ, ngắt khẩn cấp vẫn giữ nguyên trạng thái engaged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSwitchReleaseRequest'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+components:
+  securitySchemes:
+    staffBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    AlertIdPath:
+      name: alert_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    CrossAlertIdPath:
+      name: cross_alert_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    KillSwitchIdPath:
+      name: kill_switch_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    ReleaseRequestIdPath:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    ValidationFailed:
+      description: Dữ liệu đầu vào không hợp lệ
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+    Unauthorized:
+      description: Chưa đăng nhập hoặc token hết hạn
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+    Forbidden:
+      description: Vai trò nhân viên không được phép thực hiện thao tác này
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+    NotFound:
+      description: Không tìm thấy tài nguyên
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+    Conflict:
+      description: Xung đột trạng thái, vi phạm maker-checker hoặc trùng Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+          examples:
+            maker_checker_violation:
+              value:
+                type: https://paymatch.dev/problems/maker-checker-violation
+                title: Maker-checker violation
+                status: 409
+                code: MAKER_CHECKER_VIOLATION
+                detail: Người duyệt phải là Trưởng nhóm Rủi ro khác với người đề xuất.
+                instance: /console/kill-switch-release-requests/ksr_01M885AXP309SER6BAC46N5FJT:approve
+    ServiceUnavailable:
+      description: Dịch vụ phụ thuộc chưa sẵn sàng
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+
+  schemas:
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status, service]
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+
+    StaffRole:
+      type: string
+      enum:
+        - risk_analyst
+        - risk_lead
+        - support_agent
+        - platform_admin
+
+    StaffProfile:
+      type: object
+      additionalProperties: false
+      required: [staff_id, name, roles]
+      properties:
+        staff_id:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffRole'
+
+    CreateStaffSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [sso_token]
+      properties:
+        sso_token:
+          type: string
+          minLength: 1
+
+    StaffSessionResponse:
+      type: object
+      additionalProperties: false
+      required: [staff_jwt, expires_at, staff]
+      properties:
+        staff_jwt:
+          type: string
+          minLength: 1
+        expires_at:
+          $ref: '../schemas/timestamp.schema.json'
+        staff:
+          $ref: '#/components/schemas/StaffProfile'
+
+    AlertStatus:
+      type: string
+      enum: [open, assigned, dismissed, escalated]
+
+    AlertSource:
+      type: string
+      enum: [finding, rail, simo]
+
+    Indicator:
+      type: object
+      additionalProperties: false
+      required: [indicator_id, kind, value_hash, first_seen_at, flags_count]
+      properties:
+        indicator_id:
+          type: string
+          minLength: 1
+        kind:
+          $ref: '../schemas/indicator-kind.schema.json'
+        value_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        first_seen_at:
+          $ref: '../schemas/timestamp.schema.json'
+        flags_count:
+          type: integer
+          minimum: 1
+
+    AlertOccurrence:
+      type: object
+      additionalProperties: false
+      required: [tenant_ref, at, reason_codes]
+      properties:
+        tenant_ref:
+          type: string
+          minLength: 1
+          description: Mã ẩn danh của cửa hàng, không bao giờ là tên cửa hàng hoặc tenant_id thật
+        at:
+          $ref: '../schemas/timestamp.schema.json'
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+
+    Alert:
+      type: object
+      additionalProperties: false
+      required:
+        - alert_id
+        - indicator_ids
+        - reason_codes
+        - source
+        - source_tenant_count
+        - status
+        - assignee
+        - created_at
+      properties:
+        alert_id:
+          type: string
+          minLength: 1
+        indicator_ids:
+          type: array
+          items:
+            type: string
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        source:
+          $ref: '#/components/schemas/AlertSource'
+        source_tenant_count:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/AlertStatus'
+        assignee:
+          type: [string, 'null']
+        assignee_name:
+          type: [string, 'null']
+        dismiss_note:
+          type: [string, 'null']
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+
+    AlertDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - alert_id
+        - indicator_ids
+        - reason_codes
+        - source
+        - source_tenant_count
+        - status
+        - assignee
+        - created_at
+        - indicators
+        - occurrences
+      properties:
+        alert_id:
+          type: string
+          minLength: 1
+        indicator_ids:
+          type: array
+          items:
+            type: string
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        source:
+          $ref: '#/components/schemas/AlertSource'
+        source_tenant_count:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/AlertStatus'
+        assignee:
+          type: [string, 'null']
+        assignee_name:
+          type: [string, 'null']
+        dismiss_note:
+          type: [string, 'null']
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        indicators:
+          type: array
+          items:
+            $ref: '#/components/schemas/Indicator'
+        occurrences:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlertOccurrence'
+
+    AlertPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Alert'
+        next_cursor:
+          type: [string, 'null']
+
+    AssignAlertRequest:
+      type: object
+      additionalProperties: false
+      required: [assignee_staff_id]
+      properties:
+        assignee_staff_id:
+          type: string
+          minLength: 1
+
+    DismissAlertRequest:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+
+    CrossAlertStatus:
+      type: string
+      enum: [published, withdrawn]
+
+    CreateCrossAlertRequest:
+      type: object
+      additionalProperties: false
+      required: [indicator_ids, reason_codes, note]
+      properties:
+        alert_id:
+          type: [string, 'null']
+        indicator_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        reason_codes:
+          type: array
+          minItems: 1
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        note:
+          type: string
+          minLength: 1
+
+    CrossAlert:
+      type: object
+      additionalProperties: false
+      required:
+        - cross_alert_id
+        - indicator_ids
+        - reason_codes
+        - published_by
+        - status
+        - affected_invoice_count
+        - published_at
+      properties:
+        cross_alert_id:
+          type: string
+          minLength: 1
+        alert_id:
+          type: [string, 'null']
+        indicator_ids:
+          type: array
+          items:
+            type: string
+        indicators:
+          type: array
+          items:
+            $ref: '#/components/schemas/Indicator'
+        reason_codes:
+          type: array
+          items:
+            $ref: '../schemas/reason-code.schema.json'
+        note:
+          type: string
+        published_by:
+          type: string
+          minLength: 1
+        published_by_name:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/CrossAlertStatus'
+        affected_invoice_count:
+          type: integer
+          minimum: 0
+        published_at:
+          $ref: '../schemas/timestamp.schema.json'
+        withdrawn_at:
+          oneOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+
+    CrossAlertPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CrossAlert'
+        next_cursor:
+          type: [string, 'null']
+
+    KillSwitchStatus:
+      type: string
+      enum: [engaged, released]
+
+    EngageKillSwitchRequest:
+      type: object
+      additionalProperties: false
+      required: [scope, target_id, reason]
+      properties:
+        scope:
+          $ref: '../schemas/kill-switch-scope.schema.json'
+        target_id:
+          type: [string, 'null']
+        reason:
+          type: string
+          minLength: 1
+
+    KillSwitchReleaseStatus:
+      type: string
+      enum: [proposed, approved, rejected]
+
+    KillSwitchReleaseRequest:
+      type: object
+      additionalProperties: false
+      required: [request_id, kill_switch_id, reason, maker, checker, status, created_at, decided_at]
+      properties:
+        request_id:
+          type: string
+          minLength: 1
+        kill_switch_id:
+          type: string
+          minLength: 1
+        reason:
+          type: string
+          minLength: 1
+        maker:
+          type: string
+          minLength: 1
+        maker_name:
+          type: [string, 'null']
+        checker:
+          type: [string, 'null']
+        checker_name:
+          type: [string, 'null']
+        decision_note:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/KillSwitchReleaseStatus'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        decided_at:
+          oneOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+
+    KillSwitch:
+      type: object
+      additionalProperties: false
+      required:
+        - kill_switch_id
+        - scope
+        - target_id
+        - status
+        - reason
+        - engaged_by
+        - engaged_at
+        - released_by
+        - released_at
+      properties:
+        kill_switch_id:
+          type: string
+          minLength: 1
+        scope:
+          $ref: '../schemas/kill-switch-scope.schema.json'
+        target_id:
+          type: [string, 'null']
+        target_label:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/KillSwitchStatus'
+        reason:
+          type: string
+        engaged_by:
+          type: string
+        engaged_by_name:
+          type: [string, 'null']
+        engaged_at:
+          $ref: '../schemas/timestamp.schema.json'
+        released_by:
+          type: [string, 'null']
+        released_by_name:
+          type: [string, 'null']
+        released_at:
+          oneOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        release_requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchReleaseRequest'
+
+    KillSwitchPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitch'
+        next_cursor:
+          type: [string, 'null']
+
+    CreateReleaseRequestBody:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+
+    RejectReleaseRequestBody:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+
+    KillSwitchTargetOption:
+      type: object
+      additionalProperties: false
+      required: [target_id, label]
+      properties:
+        target_id:
+          type: string
+          minLength: 1
+        label:
+          type: string
+          minLength: 1
+        kind:
+          $ref: '../schemas/indicator-kind.schema.json'
+
+    KillSwitchTargetsResponse:
+      type: object
+      additionalProperties: false
+      required: [indicators, tenants, bots, tools]
+      properties:
+        indicators:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchTargetOption'
+        tenants:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchTargetOption'
+        bots:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchTargetOption'
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/KillSwitchTargetOption'

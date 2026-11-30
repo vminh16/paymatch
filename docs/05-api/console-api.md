@@ -1,6 +1,6 @@
 # Console API (`/console/*`, cổng 8002)
 
-Trạng thái: **v0.2 (26/11/2026)**, đã sửa theo review. File OpenAPI: `contracts/openapi/core-console.yaml`. Chỉ mở trong mạng nội bộ MoMo.
+Trạng thái: **v0.3 (30/11/2026)**, cập nhật theo quyết định phạm vi v1 tối thiểu (C1–C2). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C2: §1 Phiên, §2 Cảnh báo, §3 Cảnh báo chéo, §4 Kill switch). Các phần case & chặn cứng (§2), tra bằng chứng CSKH & nhật ký truy cập (§5), Nền tảng (§6) và Sự cố agent (§7) chuyển sang **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
 
 Mọi endpoint cần `Authorization: Bearer <staff_jwt>`. Vai nhân viên (`staff_roles`): **RA** = `risk_analyst`, **RL** = `risk_lead`, **CS** = `support_agent`, **PA** = `platform_admin`. Console **không có endpoint nào đọc danh sách hóa đơn của tenant**; chỉ tra bằng chứng theo ticket (§5).
 
@@ -13,7 +13,7 @@ Maker-checker: hành động có cột "Checker" cần người thứ hai có va
 | POST | `/console/auth/session` | — | `{sso_token}` → `{staff_jwt, expires_at, staff: {staff_id, name, roles}}` (demo: token từ `POST /sim/identity/staff-tokens`) |
 | GET | `/console/me` | mọi vai | thông tin nhân viên |
 
-## 2. Cảnh báo và case
+## 2. Cảnh báo (v1) và case *(case & chặn cứng: lộ trình)*
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
@@ -53,7 +53,7 @@ Gỡ cảnh báo chéo (nới lỏng) đi qua case action `propose_cross_alert_w
 
 `target_id`: `indicator_id` · `tenant_id` · `bot_id` · `tool_id` · `null` khi `auto_pay_global`.
 
-## 5. Tra bằng chứng cho CSKH (F6)
+## 5. Tra bằng chứng cho CSKH (F6) *(lộ trình)*
 
 Mọi endpoint ở đây bắt buộc header `X-Ticket-Id`; thiếu → `403 TICKET_REQUIRED`. v1 không nối hệ thống CSKH: chỉ kiểm định dạng mã ticket và ghi `access_log`. Mỗi lần gọi ghi một dòng `access_log` (ai, ticket, tài nguyên, lúc nào), kể cả khi lỗi.
 
@@ -63,7 +63,7 @@ Mọi endpoint ở đây bắt buộc header `X-Ticket-Id`; thiếu → `403 TIC
 | GET | `/console/evidence/documents/{document_id}` | CS RL | bản **đã che** của file gốc (số TK, SĐT, CCCD, email thay bằng `***`) kèm `sha256` của bản gốc để đối chiếu. Chỉ khi `document_id` nằm trong một `EvidenceChain` đã tra với cùng ticket trong 1 giờ. Xem bản không che: lộ trình (break-glass) |
 | GET | `/console/access-log` | RL PA | lọc `staff_id`, `ticket_id`, `from`, `to` |
 
-## 6. Nền tảng
+## 6. Nền tảng *(lộ trình)*
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
@@ -81,7 +81,7 @@ Mọi endpoint ở đây bắt buộc header `X-Ticket-Id`; thiếu → `403 TIC
 
 Sửa trần nền tảng (`PlatformLimits`) không có trong v1: giá trị nạp từ seed.
 
-## 7. Sự cố agent (đề xuất v0.3, 27/11/2026)
+## 7. Sự cố agent *(lộ trình — đề xuất v0.3, 27/11/2026)*
 
 Trạng thái: **đề xuất**, chưa có trong `contracts/openapi/core-console.yaml`; demo chạy trên bản giả lập trong `apps/console`. Ngắt khẩn cấp (§4) chỉ là bước **khoanh vùng**. Một sự cố gom cả vòng: phát hiện → khoanh vùng → đo phạm vi ảnh hưởng → khắc phục → kiểm tra lại các quyết định bot đã ra trong khung giờ lỗi → đóng bằng postmortem. Cách làm theo NIST SP 800-61 (contain, eradicate, recover) và runbook vận hành agent; lý do ở [architecture.md §9](../02-architecture/architecture.md).
 

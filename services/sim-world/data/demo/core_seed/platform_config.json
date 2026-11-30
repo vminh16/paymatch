@@ -4,6 +4,24 @@
     "auto_pay_per_day_vnd": 50000000,
     "updated_at": "2026-11-26T08:00:00+07:00"
   },
+  "staff_users": [
+    {
+      "staff_id": "stf_01M88AJW8RJ1TCEHH0JBCXPD34",
+      "name": "Trần Minh Quân",
+      "staff_roles": [
+        "risk_analyst",
+        "support_agent",
+        "platform_admin"
+      ]
+    },
+    {
+      "staff_id": "stf_01M88EBE6FT3ENPT0SZY0RRS6H",
+      "name": "Lê Bảo Ngọc",
+      "staff_roles": [
+        "risk_lead"
+      ]
+    }
+  ],
   "tool_grants": [
     {
       "tenant_id": "ten_01M88D3C06B97Y4G0S9W8BVKNG",

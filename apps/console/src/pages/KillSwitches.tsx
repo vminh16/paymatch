@@ -1,162 +1,348 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import {
+  approveReleaseRequest,
+  ConsoleApiError,
+  createReleaseRequest,
+  engageKillSwitch,
+  listKillSwitchTargets,
+  newIdempotencyKey,
+  rejectReleaseRequest,
+} from '../api/client'
+import { useConsoleData } from '../api/store'
+import { hasRole, type KillSwitch, type KillSwitchScope, type KillSwitchTargetsResponse } from '../api/types'
 import { cn } from '../lib/cn'
 import { when } from '../lib/format'
-import { INDICATOR, SCOPE } from '../lib/labels'
-import { Button, Card, Dialog, PageHead, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
-import { approveRelease, can, engageKillSwitch, getState, rejectRelease, requestRelease, staffName } from '../sandbox/core'
-import type { KillSwitch, KillSwitchScope } from '../sandbox/model'
-import { useConsole } from '../sandbox/view'
-import { useStaff } from '../Shell'
+import { SCOPE } from '../lib/labels'
+import { Button, Card, Dialog, LoadError, PageHead, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
+import { useSession, useStaff } from '../Shell'
 
-// Human name for a kill switch target. Analysts see stores only by anonymous code, like the rest of the risk screens.
-export function targetName(scope: KillSwitchScope, id: string | null): string {
-  const s = getState()
-  if (scope === 'auto_pay_global' || !id) return 'toàn mạng'
-  if (scope === 'indicator') {
-    const ind = s.indicators.find((x) => x.indicator_id === id)
-    return ind ? `${INDICATOR[ind.kind].toLowerCase()} ${ind.value_hash}` : id
-  }
-  if (scope === 'bot') return s.bots.find((x) => x.bot_id === id)?.name ?? id
-  if (scope === 'tenant') return s.tenants.find((x) => x.tenant_id === id)?.name ?? id
-  return id
+export function ksTargetLabel(k: Pick<KillSwitch, 'scope' | 'target_id' | 'target_label'>): string {
+  if (k.target_label) return k.target_label
+  if (k.scope === 'auto_pay_global' || !k.target_id) return 'toàn mạng'
+  return k.target_id
 }
 
 export function KillSwitches() {
-  const s = useConsole()
+  const { killSwitches, refreshKillSwitches } = useConsoleData()
   const me = useStaff()
   const [engaging, setEngaging] = useState(false)
-  const risk = can(me, ['risk_analyst', 'risk_lead'])
-  const engaged = s.kill_switches.filter((k) => k.status === 'engaged')
-  const released = s.kill_switches.filter((k) => k.status === 'released')
+  const risk = hasRole(me, ['risk_analyst', 'risk_lead'])
+
+  const list = killSwitches.data ?? []
+  const engaged = list.filter((k) => k.status === 'engaged')
+  const released = list.filter((k) => k.status === 'released')
+
   return (
     <div>
       <PageHead
         title="Ngắt khẩn cấp"
-        sub="Bật: một người, có hiệu lực ngay ở Payment Gate. Gỡ: một người đề xuất, một trưởng nhóm rủi ro khác duyệt."
+        sub="Bật: một người (Chuyên viên/Trưởng nhóm Rủi ro), có hiệu lực ngay ở Payment Gate. Gỡ: một người đề xuất, một Trưởng nhóm Rủi ro khác duyệt."
         right={risk && <Button variant="danger" onClick={() => setEngaging(true)}>Bật ngắt khẩn cấp</Button>}
       />
-      <Section title={`Đang bật (${engaged.length})`}>
-        {engaged.length ? (
-          <Table head={['Phạm vi', 'Đối tượng', 'Lý do', 'Bật bởi', 'Gỡ', '']}>
-            {engaged.map((k) => <EngagedRow key={k.kill_switch_id} k={k} />)}
-          </Table>
-        ) : (
-          <Card className="px-4 py-3 text-[13.5px] text-muted">Không có ngắt nào đang bật. Mọi khoản chi đi theo luật bình thường của Payment Gate.</Card>
-        )}
-      </Section>
-      <Section title="Đã gỡ">
-        <Table head={['Phạm vi', 'Đối tượng', 'Lý do', 'Bật', 'Gỡ']}>
-          {released.map((k) => (
-            <tr key={k.kill_switch_id} className="text-muted">
-              <Td>{SCOPE[k.scope].label}</Td>
-              <Td className="text-ink">{targetName(k.scope, k.target_id)}</Td>
-              <Td>{k.reason}</Td>
-              <Td className="whitespace-nowrap">{when(k.engaged_at)}</Td>
-              <Td className="whitespace-nowrap">{k.released_at && when(k.released_at)}</Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
+
+      {killSwitches.error && (
+        <div className="mb-4">
+          <LoadError message={killSwitches.error} onRetry={() => void refreshKillSwitches()} />
+        </div>
+      )}
+
+      {killSwitches.loading && killSwitches.data === null ? (
+        <Card className="px-4 py-6 text-[13.5px] text-muted">Đang tải danh sách ngắt khẩn cấp…</Card>
+      ) : killSwitches.data !== null ? (
+        <>
+          <Section title={`Đang bật (${engaged.length})`}>
+            {engaged.length ? (
+              <Table head={['Phạm vi', 'Đối tượng', 'Lý do', 'Bật bởi', 'Đề xuất gỡ', '']}>
+                {engaged.map((k) => <EngagedRow key={k.kill_switch_id} k={k} />)}
+              </Table>
+            ) : (
+              <Card className="px-4 py-3 text-[13.5px] text-muted">
+                Không có ngắt nào đang bật. Mọi khoản chi đi theo luật bình thường của Payment Gate.
+              </Card>
+            )}
+          </Section>
+
+          <Section title={`Đã gỡ (${released.length})`}>
+            {released.length ? (
+              <Table head={['Phạm vi', 'Đối tượng', 'Lý do', 'Bật lúc', 'Gỡ lúc']}>
+                {released.map((k) => (
+                  <tr key={k.kill_switch_id} className="text-muted">
+                    <Td>{SCOPE[k.scope].label}</Td>
+                    <Td className="text-ink">{ksTargetLabel(k)}</Td>
+                    <Td>{k.reason}</Td>
+                    <Td className="whitespace-nowrap">{when(k.engaged_at)}</Td>
+                    <Td className="whitespace-nowrap">{k.released_at ? when(k.released_at) : '—'}</Td>
+                  </tr>
+                ))}
+              </Table>
+            ) : (
+              <Card className="px-4 py-3 text-[13.5px] text-muted">Chưa có ngắt khẩn cấp nào đã gỡ.</Card>
+            )}
+          </Section>
+        </>
+      ) : null}
+
       {engaging && <EngageDialog onClose={() => setEngaging(false)} />}
     </div>
   )
 }
 
 function EngagedRow({ k }: { k: KillSwitch }) {
-  const s = useConsole()
-  const me = useStaff()
+  const { refreshKillSwitches } = useConsoleData()
+  const session = useSession()
+  const me = session.staff
   const act = useAct()
   const [dialog, setDialog] = useState<'request' | 'reject' | 'approve' | null>(null)
-  const req = s.release_requests.find((r) => r.kill_switch_id === k.kill_switch_id && r.status === 'proposed')
-  const risk = can(me, ['risk_analyst', 'risk_lead'])
-  const canCheck = req && can(me, ['risk_lead']) && req.maker !== me.staff_id
+  const [approving, setApproving] = useState(false)
+  const [approveErr, setApproveErr] = useState<string | null>(null)
+  const approveIdemRef = useRef<string | null>(null)
+
+  const req = (k.release_requests ?? []).find((r) => r.status === 'proposed')
+  const risk = hasRole(me, ['risk_analyst', 'risk_lead'])
+  const canCheck = !!req && hasRole(me, ['risk_lead']) && req.maker !== me.staff_id
+
+  const handleApprove = async () => {
+    if (!req || approving) return
+    if (!approveIdemRef.current) approveIdemRef.current = newIdempotencyKey()
+    setApproving(true)
+    setApproveErr(null)
+    try {
+      await approveReleaseRequest(session.staff_jwt, req.request_id, approveIdemRef.current)
+      approveIdemRef.current = null
+      await refreshKillSwitches()
+      await act(() => undefined, 'Đã gỡ ngắt khẩn cấp')
+      setDialog(null)
+    } catch (err) {
+      setApproveErr(err instanceof ConsoleApiError ? err.message : 'Không duyệt gỡ được lúc này, vui lòng thử lại.')
+    } finally {
+      setApproving(false)
+    }
+  }
+
   return (
     <tr className={cn(canCheck && 'bg-violet-soft/60')}>
       <Td className="font-medium text-red">{SCOPE[k.scope].label}</Td>
-      <Td className="font-medium">{targetName(k.scope, k.target_id)}<span className="block text-[12px] font-normal text-muted">{SCOPE[k.scope].effect}</span></Td>
+      <Td className="font-medium">
+        {ksTargetLabel(k)}
+        <span className="block text-[12px] font-normal text-muted">{SCOPE[k.scope].effect}</span>
+      </Td>
       <Td>{k.reason}</Td>
-      <Td className="whitespace-nowrap text-muted">{staffName(k.engaged_by)}<span className="block text-[12px]">{when(k.engaged_at)}</span></Td>
+      <Td className="whitespace-nowrap text-muted">
+        {k.engaged_by_name ?? 'Nhân viên rủi ro'}
+        <span className="block text-[12px]">{when(k.engaged_at)}</span>
+      </Td>
       <Td className="text-[13px]">
         {req ? (
           <>
-            <span className="block">{staffName(req.maker)} đề xuất: “{req.reason}”</span>
-            {!canCheck && <span className="block text-muted">{req.maker === me.staff_id ? 'Chờ một trưởng nhóm khác duyệt' : 'Chờ trưởng nhóm rủi ro duyệt'}</span>}
+            <span className="block">{req.maker_name ?? 'Nhân viên rủi ro'} đề xuất: “{req.reason}”</span>
+            {!canCheck && (
+              <span className="block text-muted">
+                {req.maker === me.staff_id ? 'Chờ một trưởng nhóm khác duyệt' : 'Chờ trưởng nhóm rủi ro duyệt'}
+              </span>
+            )}
           </>
-        ) : <span className="text-muted">Chưa có đề xuất</span>}
+        ) : (
+          <span className="text-muted">Chưa có đề xuất</span>
+        )}
       </Td>
       <Td className="text-right whitespace-nowrap">
         {canCheck && (
           <span className="inline-flex gap-1.5">
             <Button variant="ghost" onClick={() => setDialog('reject')}>Từ chối</Button>
-            <Button variant="primary" onClick={() => setDialog('approve')}>Duyệt gỡ</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                approveIdemRef.current = null
+                setApproveErr(null)
+                setDialog('approve')
+              }}
+            >
+              Duyệt gỡ
+            </Button>
           </span>
         )}
         {risk && !req && <Button onClick={() => setDialog('request')}>Đề xuất gỡ</Button>}
+
         {dialog === 'request' && (
-          <ReasonDialog title="Đề xuất gỡ ngắt khẩn cấp" effect="Ngắt vẫn bật cho tới khi một trưởng nhóm rủi ro khác duyệt." confirm="Gửi đề xuất" onClose={() => setDialog(null)} onConfirm={(r) => act(() => requestRelease(me, k.kill_switch_id, r), 'Đã gửi đề xuất gỡ')} />
+          <ReasonDialog
+            title="Đề xuất gỡ ngắt khẩn cấp"
+            effect="Ngắt vẫn bật cho tới khi một Trưởng nhóm Rủi ro khác duyệt."
+            confirm="Gửi đề xuất"
+            onClose={() => setDialog(null)}
+            onConfirm={async (reason, idemKey) => {
+              const res = await act(async () => {
+                await createReleaseRequest(session.staff_jwt, k.kill_switch_id, reason, idemKey)
+                await refreshKillSwitches()
+              }, 'Đã gửi đề xuất gỡ')
+              return res.ok
+            }}
+          />
         )}
+
         {dialog === 'approve' && req && (
           <Dialog title="Duyệt gỡ ngắt khẩn cấp" onClose={() => setDialog(null)}>
-            <div className="mt-3 border-l-2 border-red py-0.5 pl-3 text-[13.5px] text-red">Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {targetName(k.scope, k.target_id)} hoạt động lại ngay ở Payment Gate.</div>
-            <p className="mt-3 text-[13.5px]">{staffName(req.maker)} đề xuất: “{req.reason}”</p>
+            <div className="mt-3 border-l-2 border-red py-0.5 pl-3 text-[13.5px] text-red">
+              Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {ksTargetLabel(k)} hoạt động lại ngay ở Payment Gate.
+            </div>
+            <p className="mt-3 text-[13.5px]">{req.maker_name ?? 'Nhân viên rủi ro'} đề xuất: “{req.reason}”</p>
+            {approveErr && <p role="alert" className="mt-2 text-[13px] text-red">{approveErr}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setDialog(null)}>Hủy</Button>
-              <Button variant="primary" onClick={() => act(() => approveRelease(me, req.request_id), 'Đã gỡ ngắt khẩn cấp') && setDialog(null)}>Xác nhận gỡ</Button>
+              <Button variant="primary" disabled={approving} onClick={() => void handleApprove()}>
+                {approving ? 'Đang duyệt…' : 'Xác nhận gỡ'}
+              </Button>
             </div>
           </Dialog>
         )}
+
         {dialog === 'reject' && req && (
-          <ReasonDialog title="Từ chối gỡ" label="Vì sao giữ ngắt?" confirm="Từ chối" onClose={() => setDialog(null)} onConfirm={(r) => act(() => rejectRelease(me, req.request_id, r), 'Đã từ chối, ngắt vẫn bật')} />
+          <ReasonDialog
+            title="Từ chối gỡ"
+            label="Vì sao giữ ngắt?"
+            confirm="Từ chối"
+            onClose={() => setDialog(null)}
+            onConfirm={async (note, idemKey) => {
+              const res = await act(async () => {
+                await rejectReleaseRequest(session.staff_jwt, req.request_id, note, idemKey)
+                await refreshKillSwitches()
+              }, 'Đã từ chối, ngắt vẫn bật')
+              return res.ok
+            }}
+          />
         )}
       </Td>
     </tr>
   )
 }
 
-const SCOPES: KillSwitchScope[] = ['indicator', 'tenant', 'bot', 'tool', 'auto_pay_global']
+const SCOPES: KillSwitchScope[] = ['auto_pay_global', 'indicator', 'tenant', 'bot', 'tool']
 
-// From an incident the scope is fixed and the targets are the incident's own bots or tools.
-export function EngageDialog({ onClose, preset, incidentId, targets }: { onClose: () => void; preset?: { scope: KillSwitchScope; target_id?: string }; incidentId?: string; targets?: string[] }) {
-  const s = useConsole()
-  const me = useStaff()
+export function EngageDialog({
+  onClose,
+  preset,
+}: {
+  onClose: () => void
+  preset?: { scope: KillSwitchScope; target_id?: string; target_label?: string }
+}) {
+  const { refreshKillSwitches } = useConsoleData()
+  const session = useSession()
   const act = useAct()
-  const [scope, setScope] = useState<KillSwitchScope>(preset?.scope ?? 'indicator')
+  const [scope, setScope] = useState<KillSwitchScope>(preset?.scope ?? 'auto_pay_global')
   const [target, setTarget] = useState(preset?.target_id ?? '')
-  const options: { id: string; label: string }[] =
-    scope === 'indicator' ? s.indicators.map((i) => ({ id: i.indicator_id, label: `${INDICATOR[i.kind]} · ${i.value_hash}` }))
-    : scope === 'tenant' ? s.tenants.map((t) => ({ id: t.tenant_id, label: t.name }))
-    : scope === 'bot' ? s.bots.map((b) => ({ id: b.bot_id, label: b.name }))
-    : scope === 'tool' ? s.tools.map((t) => ({ id: t.tool_id, label: `${t.tool_id} · ${t.description}` }))
-    : []
-  const shown = targets ? options.filter((o) => targets.includes(o.id)) : options
+  const [targets, setTargets] = useState<KillSwitchTargetsResponse | null>(null)
+  const [targetsLoading, setTargetsLoading] = useState(!preset?.target_id)
+  const [targetsError, setTargetsError] = useState<string | null>(null)
+
+  const loadTargets = (signal?: AbortSignal) => {
+    setTargetsLoading(true)
+    setTargetsError(null)
+    void listKillSwitchTargets(session.staff_jwt, signal)
+      .then((res) => {
+        if (!signal?.aborted) {
+          setTargets(res)
+          setTargetsLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (!signal?.aborted) {
+          setTargetsError(err instanceof ConsoleApiError ? err.message : 'Không tải được danh sách đối tượng.')
+          setTargetsLoading(false)
+        }
+      })
+  }
+
+  useEffect(() => {
+    if (preset?.target_id) return
+    const controller = new AbortController()
+    loadTargets(controller.signal)
+    return () => controller.abort()
+  }, [session.staff_jwt, preset?.target_id])
+
+  const options =
+    scope === 'indicator'
+      ? (targets?.indicators ?? [])
+      : scope === 'tenant'
+        ? (targets?.tenants ?? [])
+        : scope === 'bot'
+          ? (targets?.bots ?? [])
+          : scope === 'tool'
+            ? (targets?.tools ?? [])
+            : []
+
   const field = 'mt-1 block h-9 w-full rounded-md border border-line bg-surface px-2.5 text-[14px] outline-none focus:border-ink/40'
+
   return (
     <ReasonDialog
       title="Bật ngắt khẩn cấp"
       danger
-      effect={<>{SCOPE[scope].effect}. Có hiệu lực ngay; muốn gỡ cần hai người.</>}
+      effect={<>{SCOPE[scope].effect}. Có hiệu lực ngay; muốn gỡ cần Trưởng nhóm Rủi ro khác duyệt.</>}
       confirm="Bật ngay"
-      ready={scope === 'auto_pay_global' || !!target}
+      ready={scope === 'auto_pay_global' || !!target.trim()}
+      payloadKey={`${scope}:${target.trim()}`}
       onClose={onClose}
-      onConfirm={(r) => act(() => engageKillSwitch(me, scope, scope === 'auto_pay_global' ? null : target, r, incidentId ?? null), 'Đã bật ngắt khẩn cấp')}
+      onConfirm={async (reason, idemKey) => {
+        const res = await act(async () => {
+          await engageKillSwitch(
+            session.staff_jwt,
+            {
+              scope,
+              target_id: scope === 'auto_pay_global' ? null : target.trim(),
+              reason,
+            },
+            idemKey,
+          )
+          await refreshKillSwitches()
+        }, 'Đã bật ngắt khẩn cấp')
+        return res.ok
+      }}
     >
-      <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="text-[13px] font-medium">
           Phạm vi
-          <select value={scope} disabled={!!preset} onChange={(e) => { setScope(e.target.value as KillSwitchScope); setTarget('') }} className={field}>
-            {SCOPES.map((x) => <option key={x} value={x}>{SCOPE[x].label}</option>)}
+          <select
+            value={scope}
+            disabled={!!preset}
+            onChange={(e) => {
+              setScope(e.target.value as KillSwitchScope)
+              setTarget('')
+            }}
+            className={field}
+          >
+            {SCOPES.map((x) => (
+              <option key={x} value={x}>{SCOPE[x].label}</option>
+            ))}
           </select>
         </label>
         {scope !== 'auto_pay_global' && (
           <label className="text-[13px] font-medium">
             Đối tượng
-            <select value={target} disabled={!!preset?.target_id} onChange={(e) => setTarget(e.target.value)} className={field}>
-              <option value="">Chọn…</option>
-              {shown.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            {preset?.target_label ? (
+              <input value={preset.target_label} disabled className={field} />
+            ) : (
+              <select
+                value={target}
+                disabled={!!preset?.target_id || targetsLoading || options.length === 0}
+                onChange={(e) => setTarget(e.target.value)}
+                className={field}
+              >
+                <option value="">
+                  {targetsLoading ? 'Đang tải…' : options.length ? 'Chọn đối tượng…' : 'Chưa có đối tượng khả dụng'}
+                </option>
+                {options.map((o) => (
+                  <option key={o.target_id} value={o.target_id}>{o.label}</option>
+                ))}
+              </select>
+            )}
           </label>
         )}
       </div>
+      {scope !== 'auto_pay_global' && !preset?.target_id && targetsError && (
+        <div className="mt-2 flex items-center justify-between gap-2 text-[12.5px] text-red">
+          <span>{targetsError}</span>
+          <Button type="button" variant="ghost" onClick={() => loadTargets()}>Thử lại</Button>
+        </div>
+      )}
     </ReasonDialog>
   )
 }

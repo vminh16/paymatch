@@ -35,6 +35,7 @@ contracts:        ## sinh model Python từ contracts/
 	rm -rf packages/contracts-py/src/paymatch_contracts/schemas \
 		packages/contracts-py/src/paymatch_contracts/events \
 		packages/contracts-py/src/paymatch_contracts/merchant.py \
+		packages/contracts-py/src/paymatch_contracts/console.py \
 		packages/contracts-py/src/paymatch_contracts/internal.py \
 		packages/contracts-py/src/paymatch_contracts/gate.py
 	uv run datamodel-codegen \
@@ -74,6 +75,23 @@ contracts:        ## sinh model Python từ contracts/
 		--input contracts/openapi/core-merchant.yaml \
 		--input-file-type openapi \
 		--output packages/contracts-py/src/paymatch_contracts/merchant.py \
+		--output-model-type pydantic_v2.BaseModel \
+		--target-python-version 3.12 \
+		--use-standard-collections \
+		--use-union-operator \
+		--use-title-as-name \
+		--field-constraints \
+		--use-annotated \
+		--use-type-alias \
+		--allow-population-by-field-name \
+		--allow-remote-refs \
+		--formatters builtin \
+		--disable-timestamp \
+		--custom-file-header "# generated — do not edit"
+	uv run datamodel-codegen \
+		--input contracts/openapi/core-console.yaml \
+		--input-file-type openapi \
+		--output packages/contracts-py/src/paymatch_contracts/console.py \
 		--output-model-type pydantic_v2.BaseModel \
 		--target-python-version 3.12 \
 		--use-standard-collections \

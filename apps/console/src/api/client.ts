@@ -1,0 +1,296 @@
+import type {
+  Alert,
+  AlertDetail,
+  CrossAlert,
+  DemoStaffAccount,
+  KillSwitch,
+  KillSwitchReleaseRequest,
+  KillSwitchScope,
+  KillSwitchTargetsResponse,
+  Page,
+  StaffProfile,
+  StaffSession,
+} from './types'
+
+// Two demo staff accounts matching services/sim-world/data/demo/identity.json and core seed.
+export const DEMO_STAFF_ACCOUNTS: DemoStaffAccount[] = [
+  {
+    staff_id: 'stf_01M88AJW8RJ1TCEHH0JBCXPD34',
+    name: 'Trần Minh Quân',
+    roles: ['risk_analyst', 'support_agent', 'platform_admin'],
+  },
+  {
+    staff_id: 'stf_01M88EBE6FT3ENPT0SZY0RRS6H',
+    name: 'Lê Bảo Ngọc',
+    roles: ['risk_lead'],
+  },
+]
+
+export class ConsoleApiError extends Error {
+  status: number
+  code: string
+  unknownOutcome: boolean
+
+  constructor(status: number, code: string, message: string, unknownOutcome = false) {
+    super(message)
+    this.name = 'ConsoleApiError'
+    this.status = status
+    this.code = code
+    this.unknownOutcome = unknownOutcome
+  }
+}
+
+export function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `idem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+const DEFAULT_TIMEOUT_MS = 15_000
+
+const CODE_FALLBACK_VI: Record<string, string> = {
+  UNAUTHENTICATED: 'Phiên làm việc đã hết hạn, vui lòng đăng nhập lại.',
+  TOKEN_EXPIRED: 'Phiên làm việc đã hết hạn, vui lòng đăng nhập lại.',
+  FORBIDDEN: 'Tài khoản hiện tại không có quyền thực hiện thao tác này.',
+  NOT_FOUND: 'Không tìm thấy dữ liệu yêu cầu.',
+  MAKER_CHECKER_VIOLATION: 'Người duyệt phải là Trưởng nhóm Rủi ro khác với người đề xuất.',
+  INVALID_STATE: 'Trạng thái đã thay đổi, vui lòng tải lại và kiểm tra.',
+  IDEMPOTENCY_KEY_REUSED: 'Thao tác trùng mã chống lặp với nội dung khác.',
+  VALIDATION_FAILED: 'Dữ liệu nhập chưa hợp lệ, vui lòng kiểm tra lại.',
+  UPSTREAM_UNAVAILABLE: 'Dịch vụ tạm thời chưa phản hồi, vui lòng thử lại.',
+}
+
+interface ProblemBody {
+  code?: string
+  detail?: string
+}
+
+async function requestJson<T>(
+  url: string,
+  opts: {
+    method?: 'GET' | 'POST'
+    token?: string
+    body?: unknown
+    idempotencyKey?: string
+    signal?: AbortSignal
+  } = {},
+): Promise<T> {
+  const method = opts.method ?? 'GET'
+  const isWrite = method !== 'GET'
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+  const onExternalAbort = () => controller.abort()
+  if (opts.signal) {
+    if (opts.signal.aborted) controller.abort()
+    else opts.signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  let resp: Response
+  try {
+    resp = await fetch(url, {
+      method,
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: controller.signal,
+    })
+  } catch (err) {
+    clearTimeout(timer)
+    if (opts.signal) opts.signal.removeEventListener('abort', onExternalAbort)
+    if (opts.signal?.aborted) throw err
+    throw new ConsoleApiError(
+      0,
+      'NETWORK_ERROR',
+      isWrite
+        ? 'Chưa rõ kết quả thao tác do lỗi kết nối. Bạn có thể bấm thử lại an toàn.'
+        : 'Không tải được dữ liệu từ máy chủ. Vui lòng thử lại.',
+      isWrite,
+    )
+  } finally {
+    clearTimeout(timer)
+    if (opts.signal) opts.signal.removeEventListener('abort', onExternalAbort)
+  }
+
+  let parsed: unknown = null
+  const text = await resp.text()
+  if (text) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = null
+    }
+  }
+
+  if (!resp.ok) {
+    const prob = (parsed && typeof parsed === 'object' ? parsed : {}) as ProblemBody
+    const code = typeof prob.code === 'string' ? prob.code : `HTTP_${resp.status}`
+    const isServerError = resp.status >= 500
+    const detail =
+      typeof prob.detail === 'string' && prob.detail.trim() && !isServerError
+        ? prob.detail.trim()
+        : isServerError && isWrite
+          ? 'Máy chủ gặp lỗi, chưa rõ thao tác đã được ghi nhận hay chưa. Bạn có thể thử lại an toàn.'
+          : CODE_FALLBACK_VI[code] ??
+            (isWrite ? 'Không thực hiện được thao tác, vui lòng thử lại.' : 'Không tải được dữ liệu, vui lòng thử lại.')
+    throw new ConsoleApiError(resp.status, code, detail, isWrite && isServerError)
+  }
+
+  return parsed as T
+}
+
+export async function signInWithDemoStaff(staffId: string): Promise<StaffSession> {
+  const sso = await requestJson<{ sso_token: string }>('/sim/identity/staff-tokens', {
+    method: 'POST',
+    body: { staff_id: staffId },
+  })
+  return requestJson<StaffSession>('/console/auth/session', {
+    method: 'POST',
+    body: { sso_token: sso.sso_token },
+  })
+}
+
+export function getMe(token: string, signal?: AbortSignal): Promise<StaffProfile> {
+  return requestJson<StaffProfile>('/console/me', { token, signal })
+}
+
+async function fetchAllPages<T>(basePath: string, token: string, signal?: AbortSignal): Promise<Page<T>> {
+  const items: T[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < 10; page += 1) {
+    const sep = basePath.includes('?') ? '&' : '?'
+    const url: string = cursor ? `${basePath}${sep}limit=100&cursor=${encodeURIComponent(cursor)}` : `${basePath}${sep}limit=100`
+    const resp: Page<T> = await requestJson<Page<T>>(url, { token, signal })
+    items.push(...resp.items)
+    cursor = resp.next_cursor
+    if (!cursor) break
+  }
+  return { items, next_cursor: cursor }
+}
+
+export function listAlerts(token: string, signal?: AbortSignal): Promise<Page<Alert>> {
+  return fetchAllPages<Alert>('/console/alerts', token, signal)
+}
+
+export function getAlert(token: string, alertId: string, signal?: AbortSignal): Promise<AlertDetail> {
+  return requestJson<AlertDetail>(`/console/alerts/${encodeURIComponent(alertId)}`, { token, signal })
+}
+
+export function assignAlert(
+  token: string,
+  alertId: string,
+  assigneeStaffId: string,
+  idempotencyKey: string,
+): Promise<Alert> {
+  return requestJson<Alert>(`/console/alerts/${encodeURIComponent(alertId)}:assign`, {
+    method: 'POST',
+    token,
+    body: { assignee_staff_id: assigneeStaffId },
+    idempotencyKey,
+  })
+}
+
+export function dismissAlert(
+  token: string,
+  alertId: string,
+  note: string,
+  idempotencyKey: string,
+): Promise<Alert> {
+  return requestJson<Alert>(`/console/alerts/${encodeURIComponent(alertId)}:dismiss`, {
+    method: 'POST',
+    token,
+    body: { note },
+    idempotencyKey,
+  })
+}
+
+export function listCrossAlerts(token: string, signal?: AbortSignal): Promise<Page<CrossAlert>> {
+  return fetchAllPages<CrossAlert>('/console/cross-alerts', token, signal)
+}
+
+export function createCrossAlert(
+  token: string,
+  body: { alert_id: string | null; indicator_ids: string[]; reason_codes: string[]; note: string },
+  idempotencyKey: string,
+): Promise<CrossAlert> {
+  return requestJson<CrossAlert>('/console/cross-alerts', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  })
+}
+
+export function listKillSwitches(token: string, signal?: AbortSignal): Promise<Page<KillSwitch>> {
+  return fetchAllPages<KillSwitch>('/console/kill-switches', token, signal)
+}
+
+export function listKillSwitchTargets(token: string, signal?: AbortSignal): Promise<KillSwitchTargetsResponse> {
+  return requestJson<KillSwitchTargetsResponse>('/console/kill-switches/targets', { token, signal })
+}
+
+export function engageKillSwitch(
+  token: string,
+  body: { scope: KillSwitchScope; target_id: string | null; reason: string },
+  idempotencyKey: string,
+): Promise<KillSwitch> {
+  return requestJson<KillSwitch>('/console/kill-switches', {
+    method: 'POST',
+    token,
+    body,
+    idempotencyKey,
+  })
+}
+
+export function createReleaseRequest(
+  token: string,
+  killSwitchId: string,
+  reason: string,
+  idempotencyKey: string,
+): Promise<KillSwitchReleaseRequest> {
+  return requestJson<KillSwitchReleaseRequest>(
+    `/console/kill-switches/${encodeURIComponent(killSwitchId)}/release-requests`,
+    {
+      method: 'POST',
+      token,
+      body: { reason },
+      idempotencyKey,
+    },
+  )
+}
+
+export function approveReleaseRequest(
+  token: string,
+  requestId: string,
+  idempotencyKey: string,
+): Promise<KillSwitch> {
+  return requestJson<KillSwitch>(
+    `/console/kill-switch-release-requests/${encodeURIComponent(requestId)}:approve`,
+    {
+      method: 'POST',
+      token,
+      idempotencyKey,
+    },
+  )
+}
+
+export function rejectReleaseRequest(
+  token: string,
+  requestId: string,
+  note: string,
+  idempotencyKey: string,
+): Promise<KillSwitchReleaseRequest> {
+  return requestJson<KillSwitchReleaseRequest>(
+    `/console/kill-switch-release-requests/${encodeURIComponent(requestId)}:reject`,
+    {
+      method: 'POST',
+      token,
+      body: { note },
+      idempotencyKey,
+    },
+  )
+}
