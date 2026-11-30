@@ -24,8 +24,15 @@ export function displayText(text: string, invoices: Pick<InvoiceSummary, 'invoic
   const atoms: string[] = []
   const protect = (atom: string) => { atoms.push(atom); return `\uE000${atoms.length - 1}\uE001` }
   const protectedText = text.replace(/https?:\/\/[^\s<>]+|[\w.+-]+@[\w.-]+|[\w+-]+(?:\.[\w-]+)+/gi, (atom) => { atoms.push(atom); return `\uE000${atoms.length - 1}\uE001` })
-  const namesToKeep = [...businessNames, ...invoices.map((i) => i.vendor_name).filter((name): name is string => !!name)].filter(Boolean).sort((a, b) => b.length - a.length)
-  const withNames = namesToKeep.length ? protectedText.replace(new RegExp(`(?<![\\w-])(?:${namesToKeep.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g'), protect) : protectedText
+  const namesToKeep = [...businessNames, ...invoices.map((i) => i.vendor_name).filter((name): name is string => !!name)]
+    .filter((name) => /\p{L}/u.test(name))
+    .sort((a, b) => b.length - a.length)
+  const withNames = namesToKeep.length
+    ? protectedText.replace(
+        new RegExp(`\uE000\\d+\uE001|(?<![\\w-])(?:${namesToKeep.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g'),
+        (match) => (match.startsWith('\uE000') ? match : protect(match)),
+      )
+    : protectedText
   const referenced = withNames.replace(/\b[a-z][a-z0-9]*_[A-Za-z0-9_-]+\b/g, (token) => { const label = known.get(token); if (!label) return token; atoms.push(label); return `\uE000${atoms.length - 1}\uE001` })
   const plain = referenced.replace(/\bPayment Gate\b/g, 'cổng thanh toán PayMatch').replace(/(mức độ\s+)(green|yellow|red)\b/g, (_, prefix: string, severity: string) => prefix + ({green:'xanh',yellow:'vàng',red:'đỏ'}[severity]))
     .replace(/\bIdempotency-Key\b/g, 'mã yêu cầu').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -34,5 +41,8 @@ export function displayText(text: string, invoices: Pick<InvoiceSummary, 'invoic
     .replace(/\b(?:inv|ven|usr|ten|job|pay|pit|apr|exp|sto|wal|cnv|cmg|cmn|tcl|bot|tool|esc|acc|man|vvf|vac|po|grn|doc|msg)_[0-9A-HJKMNP-TV-Z]{26}\b/gi, (id) => known.get(id) ?? 'Chứng từ liên quan')
     .replace(new RegExp(`\\b(${names})\\b`, 'g'), (id) => BOTS[id].name)
     .replace(words, (word) => WORDS[word])
-  return humanizeCodes(plain).replace(/\uE000(\d+)\uE001/g, (_, i: string) => atoms[Number(i)])
+  return humanizeCodes(plain).replace(/\uE000(\d+)\uE001/g, (_, i: string) => {
+    const idx = Number(i)
+    return idx >= 0 && idx < atoms.length ? atoms[idx] : ''
+  })
 }

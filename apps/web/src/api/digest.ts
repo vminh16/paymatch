@@ -122,6 +122,22 @@ export type DigestDueVsBalance = {
   days: DigestDueDay[]
 }
 
+export type DigestMissingAmountCounts = {
+  new_today: number
+  awaiting_approval: number
+  blocked: number
+  due_window: number
+}
+
+export type DigestSummaryRow = {
+  group: string
+  label: string
+  invoice_count: number | null
+  total_vnd: number | null
+  total_vnd_label: string
+  missing_amount_count: number
+}
+
 export type DailyDigest = {
   date: string
   as_of: string
@@ -143,6 +159,8 @@ export type DailyDigest = {
   summary_lines: string[]
   scope_note: string
   suggested_actions: ProposedAction[]
+  missing_amount_counts?: DigestMissingAmountCounts | null
+  summary_table_rows?: DigestSummaryRow[]
 }
 
 export function listSources(params?: { type?: SourceType; limit?: number; cursor?: string }) {

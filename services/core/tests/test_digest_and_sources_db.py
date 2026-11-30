@@ -712,3 +712,67 @@ def test_daily_digest_real_gate_http_supervisor_sanitization_and_p2_on_postgres(
         headers=_auth_header(keys, role="accountant", user_id=ACCOUNTANT_A),
     ).json()["messages"][-1]
     assert all(a["kind"] != "preview_bulk_approval" for a in acc_reply["proposed_actions"])
+
+
+@pytest.mark.db
+def test_queue_status_flags_pending_invoice_without_amount_on_postgres(seeded_db, merchant_db, internal_db, fixed_clock):
+    """Blocking 6: queue_status on real Postgres returns pending_approval_total_vnd=None and flags missing-amount PDFs."""
+    keys = Ed25519KeyManager()
+    inv_1, _ = _ingest_demo(seeded_db, "inbox/attachments/1C26TTN_00001425.xml", fixed_clock)
+    inv_2, _ = _ingest_demo(seeded_db, "inbox/attachments/1C26TTN_00001430.xml", fixed_clock)
+    inv_pdf, _ = _ingest_demo(seeded_db, "inbox/attachments/1C26TDX_00002108.xml", fixed_clock)
+
+    with seeded_db.connect() as conn:
+        with conn.transaction():
+            conn.execute(
+                "UPDATE core.invoices SET status='pending_approval', severity='yellow', total_vnd=20000000 WHERE invoice_id=%s",
+                (inv_1,),
+            )
+            conn.execute(
+                "UPDATE core.invoices SET status='pending_approval', severity='yellow', total_vnd=23550000 WHERE invoice_id=%s",
+                (inv_2,),
+            )
+            conn.execute(
+                "UPDATE core.invoices SET status='pending_approval', severity='yellow', total_vnd=NULL WHERE invoice_id=%s",
+                (inv_pdf,),
+            )
+
+    m_app = create_merchant_app(
+        CoreSettings(), db=merchant_db, gate_client=FakeGate(), sim_world=FakeSimWorld(), clock=fixed_clock, session_keys=keys
+    )
+    m_client = TestClient(m_app)
+    i_app = create_internal_app(
+        CoreSettings(internal_agent_service_key="agent-key"),
+        db=internal_db,
+        sim_world=FakeSimWorld(),
+        gate_client=FakeGate(),
+        capability_keys=Ed25519KeyManager(),
+        clock=fixed_clock,
+    )
+    i_client = TestClient(i_app)
+    svc_h = {"X-Service-Key": "agent-key"}
+
+    conv = m_client.post(
+        "/m/conversations",
+        headers={**_auth_header(keys, role="owner"), "Idempotency-Key": "k-conv-q6"},
+        json={"title": "Số dư"},
+    ).json()
+    asked = m_client.post(
+        f"/m/conversations/{conv['conversation_id']}/messages",
+        headers={**_auth_header(keys, role="owner"), "Idempotency-Key": "k-msg-q6"},
+        json={"text": "Số dư có đủ trả các khoản đang chờ không?"},
+    ).json()
+    job_id = asked["job_id"]
+    assert i_client.post("/internal/jobs:claim", headers=svc_h, json={"worker_id": "w1", "task_types": ["question"]}).status_code == 200
+    sess = i_client.post(f"/internal/jobs/{job_id}/session", headers=svc_h, json={"worker_id": "w1", "attempt": 1}).json()
+    sup_h = {"Authorization": f"Bearer {sess['supervisor']['capability_token']}"}
+
+    q_res = i_client.post("/internal/tools/queue_status:invoke", headers=sup_h, json={"input": {}})
+    assert q_res.status_code == 200, q_res.text
+    q_data = q_res.json()["data"]
+    assert q_data["pending_approval_count"] == 3
+    assert q_data["pending_approval_total_vnd"] is None
+    assert q_data["pending_approval_missing_amount_count"] == 1
+    assert q_data["pending_approval_known_total_vnd"] == 43_550_000
+    assert "1 hóa đơn chưa có số tiền" in q_data["pending_approval_summary"]
+    assert "43.550.000đ" in q_data["pending_approval_summary"]

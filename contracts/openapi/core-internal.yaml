@@ -3855,15 +3855,37 @@ components:
           type: integer
           minimum: 0
         pending_approval_total_vnd:
-          description: Tổng tiền hóa đơn ở trạng thái `pending_approval` (chỉ trạng thái này).
+          description: Tổng tiền hóa đơn ở trạng thái `pending_approval` (null khi có hóa đơn chưa có số tiền để không giả tổng đầy đủ).
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        pending_approval_missing_amount_count:
+          description: Số hóa đơn `pending_approval` chưa có số tiền (ví dụ PDF/ảnh chưa nhập tay).
+          type: integer
+          minimum: 0
+          default: 0
+        pending_approval_known_total_vnd:
+          description: Tổng tiền riêng các hóa đơn `pending_approval` đã có số tiền (chỉ mang tính từng phần nếu `pending_approval_missing_amount_count > 0`).
           $ref: ../schemas/signed-money-vnd.schema.json
+          default: 0
         blocked_count:
           description: Số hóa đơn ở trạng thái `blocked` (bị chặn, không chờ duyệt).
           type: integer
           minimum: 0
         blocked_total_vnd:
-          description: Tổng tiền hóa đơn ở trạng thái `blocked`.
+          description: Tổng tiền hóa đơn ở trạng thái `blocked` (null khi có hóa đơn chưa có số tiền).
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        blocked_missing_amount_count:
+          description: Số hóa đơn `blocked` chưa có số tiền.
+          type: integer
+          minimum: 0
+          default: 0
+        blocked_known_total_vnd:
+          description: Tổng tiền riêng các hóa đơn `blocked` đã có số tiền.
           $ref: ../schemas/signed-money-vnd.schema.json
+          default: 0
         nearest_due_on:
           description: Hạn trả sớm nhất trong các hóa đơn `pending_approval`; null khi không có.
           anyOf:
@@ -4363,6 +4385,59 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DigestDueDay'
+    DigestMissingAmountCounts:
+      title: DigestMissingAmountCounts
+      type: object
+      additionalProperties: false
+      required:
+      - new_today
+      - awaiting_approval
+      - blocked
+      - due_window
+      properties:
+        new_today:
+          type: integer
+          minimum: 0
+        awaiting_approval:
+          type: integer
+          minimum: 0
+        blocked:
+          type: integer
+          minimum: 0
+        due_window:
+          type: integer
+          minimum: 0
+    DigestSummaryRow:
+      title: DigestSummaryRow
+      description: Dòng số liệu tường minh do code dựng (tách rõ số lượng và tổng tiền) để trợ lý trình bày bảng không nhầm lẫn.
+      type: object
+      additionalProperties: false
+      required:
+      - group
+      - label
+      - invoice_count
+      - total_vnd
+      - total_vnd_label
+      - missing_amount_count
+      properties:
+        group:
+          type: string
+        label:
+          type: string
+        invoice_count:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        total_vnd_label:
+          type: string
+        missing_amount_count:
+          type: integer
+          minimum: 0
     DailyDigestOutput:
       title: DailyDigestOutput
       type: object
@@ -4445,6 +4520,16 @@ components:
           type: array
           items:
             $ref: ../schemas/proposed-action.schema.json
+        missing_amount_counts:
+          anyOf:
+          - $ref: '#/components/schemas/DigestMissingAmountCounts'
+          - type: 'null'
+          default: null
+        summary_table_rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestSummaryRow'
+          default: []
     FindingForSupervisor:
       title: FindingForSupervisor
       description: Bản Finding đã áp mức sàn và lọc bỏ toàn bộ chữ untrusted (reason)

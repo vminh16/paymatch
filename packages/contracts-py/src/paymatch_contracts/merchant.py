@@ -3354,11 +3354,24 @@ class QueueStatusOutput(BaseModel):
         int, Field(description='Số hóa đơn ở trạng thái `pending_approval`.', ge=0)
     ]
     pending_approval_total_vnd: Annotated[
-        SignedMoneyVnd,
+        SignedMoneyVnd | None,
         Field(
-            description='Tổng tiền hóa đơn ở trạng thái `pending_approval` (chỉ trạng thái này).'
+            description='Tổng tiền hóa đơn ở trạng thái `pending_approval` (null khi có hóa đơn chưa có số tiền để không giả tổng đầy đủ).'
         ),
     ]
+    pending_approval_missing_amount_count: Annotated[
+        int | None,
+        Field(
+            description='Số hóa đơn `pending_approval` chưa có số tiền (ví dụ PDF/ảnh chưa nhập tay).',
+            ge=0,
+        ),
+    ] = 0
+    pending_approval_known_total_vnd: Annotated[
+        SignedMoneyVnd | None,
+        Field(
+            description='Tổng tiền riêng các hóa đơn `pending_approval` đã có số tiền (chỉ mang tính từng phần nếu `pending_approval_missing_amount_count > 0`).'
+        ),
+    ] = 0
     blocked_count: Annotated[
         int,
         Field(
@@ -3367,8 +3380,18 @@ class QueueStatusOutput(BaseModel):
         ),
     ]
     blocked_total_vnd: Annotated[
-        SignedMoneyVnd, Field(description='Tổng tiền hóa đơn ở trạng thái `blocked`.')
+        SignedMoneyVnd | None,
+        Field(
+            description='Tổng tiền hóa đơn ở trạng thái `blocked` (null khi có hóa đơn chưa có số tiền).'
+        ),
     ]
+    blocked_missing_amount_count: Annotated[
+        int | None, Field(description='Số hóa đơn `blocked` chưa có số tiền.', ge=0)
+    ] = 0
+    blocked_known_total_vnd: Annotated[
+        SignedMoneyVnd | None,
+        Field(description='Tổng tiền riêng các hóa đơn `blocked` đã có số tiền.'),
+    ] = 0
     nearest_due_on: Annotated[
         LocalDate | None,
         Field(
@@ -3667,6 +3690,30 @@ class DigestDueVsBalance(BaseModel):
     days: list[DigestDueDay]
 
 
+class DigestMissingAmountCounts(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    new_today: Annotated[int, Field(ge=0)]
+    awaiting_approval: Annotated[int, Field(ge=0)]
+    blocked: Annotated[int, Field(ge=0)]
+    due_window: Annotated[int, Field(ge=0)]
+
+
+class DigestSummaryRow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    group: str
+    label: str
+    invoice_count: Annotated[int | None, Field(ge=0)]
+    total_vnd: SignedMoneyVnd | None
+    total_vnd_label: str
+    missing_amount_count: Annotated[int, Field(ge=0)]
+
+
 class DailyDigestOutput(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3692,6 +3739,10 @@ class DailyDigestOutput(BaseModel):
     summary_lines: list[str]
     scope_note: str
     suggested_actions: list[ProposedAction]
+    missing_amount_counts: DigestMissingAmountCounts | None = None
+    summary_table_rows: Annotated[
+        list[DigestSummaryRow] | None, Field(validate_default=True)
+    ] = []
 
 
 class FindingForSupervisor(BaseModel):

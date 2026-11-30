@@ -355,19 +355,128 @@ def build_daily_digest(
         "days": day_entries,
     }
 
-    # 7. Code-built summary lines & suggested actions (P2)
+    # 7. Code-built summary lines, missing-amount flags, unambiguous summary_table_rows, & suggested actions (P2)
+    def _missing_cnt(rows: Sequence[Mapping[str, Any]], key: str = "total_vnd") -> int:
+        return sum(1 for r in rows if r.get(key) is None)
+
+    def _money_label(amounts: Sequence[int | None]) -> tuple[int | None, str, int]:
+        missing = sum(1 for a in amounts if a is None)
+        if missing > 0:
+            known = sum(int(a) for a in amounts if a is not None)
+            known_cnt = len(amounts) - missing
+            if known_cnt > 0:
+                return None, f"Chưa đủ số tiền ({missing} hóa đơn chưa có số tiền; {known_cnt} hóa đơn đã có: {_fmt_vnd(known)})", missing
+            return None, f"Chưa đủ số tiền ({missing} hóa đơn chưa có số tiền)", missing
+        total = sum(int(a) for a in amounts if a is not None)
+        return total, _fmt_vnd(total), 0
+
+    new_missing = _missing_cnt(new_rows)
+    awaiting_missing = _missing_cnt(pending_rows)
+    blocked_missing = _missing_cnt(blocked_rows)
+    due_missing = sum(1 for a in all_due_amounts if a is None)
+    missing_amount_counts = {
+        "new_today": new_missing,
+        "awaiting_approval": awaiting_missing,
+        "blocked": blocked_missing,
+        "due_window": due_missing,
+    }
+
     date_vi = target_date.strftime("%d/%m/%Y")
     window_end_vi = window_end.strftime("%d/%m/%Y")
+    _, new_total_lbl, _ = _money_label([inv.get("total_vnd") for inv in new_rows])
+    _, pending_total_lbl, _ = _money_label([inv.get("total_vnd") for inv in pending_rows])
+    _, blocked_total_lbl, _ = _money_label([inv.get("total_vnd") for inv in blocked_rows])
+    _, due_total_lbl, _ = _money_label(all_due_amounts)
+
+    summary_table_rows: list[dict[str, Any]] = []
+    for src in source_keys:
+        matching = [inv for inv in new_rows if inv.get("source") == src]
+        tot, lbl, miss = _money_label([inv.get("total_vnd") for inv in matching])
+        summary_table_rows.append(
+            {
+                "group": "new_by_source",
+                "label": SOURCE_LABELS.get(src, "Khác"),
+                "invoice_count": len(matching),
+                "total_vnd": tot,
+                "total_vnd_label": lbl,
+                "missing_amount_count": miss,
+            }
+        )
+    for sev_key in ("green", "yellow", "red", "pending"):
+        matching = (
+            [inv for inv in new_rows if inv.get("severity") is None]
+            if sev_key == "pending"
+            else [inv for inv in new_rows if inv.get("severity") == sev_key]
+        )
+        tot, lbl, miss = _money_label([inv.get("total_vnd") for inv in matching])
+        summary_table_rows.append(
+            {
+                "group": "by_severity",
+                "label": SEVERITY_LABELS[sev_key],
+                "invoice_count": len(matching),
+                "total_vnd": tot,
+                "total_vnd_label": lbl,
+                "missing_amount_count": miss,
+            }
+        )
+    summary_table_rows.extend(
+        [
+            {
+                "group": "overview",
+                "label": "Tự chi hôm nay",
+                "invoice_count": auto_paid_today["count"],
+                "total_vnd": auto_paid_today["total_vnd"],
+                "total_vnd_label": _fmt_vnd(auto_paid_today["total_vnd"]),
+                "missing_amount_count": 0,
+            },
+            {
+                "group": "overview",
+                "label": "Chờ duyệt hiện tại",
+                "invoice_count": awaiting_approval["count"],
+                "total_vnd": awaiting_approval["total_vnd"],
+                "total_vnd_label": pending_total_lbl,
+                "missing_amount_count": awaiting_missing,
+            },
+            {
+                "group": "overview",
+                "label": "Bị chặn hiện tại",
+                "invoice_count": blocked["count"],
+                "total_vnd": blocked["total_vnd"],
+                "total_vnd_label": blocked_total_lbl,
+                "missing_amount_count": blocked_missing,
+            },
+            {
+                "group": "overview",
+                "label": f"Đến hạn {date_vi} đến {window_end_vi}",
+                "invoice_count": due_summary["count"],
+                "total_vnd": due_summary["total_vnd"],
+                "total_vnd_label": due_total_lbl,
+                "missing_amount_count": due_missing,
+            },
+        ]
+    )
+    if wallet_balance_vnd is not None:
+        summary_table_rows.append(
+            {
+                "group": "overview",
+                "label": "Số dư ví",
+                "invoice_count": None,
+                "total_vnd": wallet_balance_vnd,
+                "total_vnd_label": _fmt_vnd(wallet_balance_vnd),
+                "missing_amount_count": 0,
+            }
+        )
+
     summary_lines = [
-        f"Ngày {date_vi}: nhận mới {new_today['count']} hóa đơn ({_fmt_vnd(new_today['total_vnd'])}).",
+        f"Ngày {date_vi}: nhận mới {new_today['count']} hóa đơn ({new_total_lbl}).",
         f"Tự chi trong ngày {date_vi}: {auto_paid_today['count']} hóa đơn, tổng {_fmt_vnd(auto_paid_today['total_vnd'])}.",
-        f"Chờ duyệt hiện tại: {awaiting_approval['count']} hóa đơn, tổng {_fmt_vnd(awaiting_approval['total_vnd'])}"
+        f"Chờ duyệt hiện tại: {awaiting_approval['count']} hóa đơn, {pending_total_lbl}"
         + (
             f" (đủ điều kiện duyệt hàng loạt: {bulk_eligible['count']} hóa đơn, {_fmt_vnd(bulk_eligible['total_vnd'])})."
             if bulk_eligible["count"] > 0
             else "."
         ),
-        f"Bị chặn hiện tại: {blocked['count']} hóa đơn, tổng {_fmt_vnd(blocked['total_vnd'])}; tách riêng khỏi hàng chờ duyệt.",
+        f"Bị chặn hiện tại: {blocked['count']} hóa đơn, {blocked_total_lbl}; tách riêng khỏi hàng chờ duyệt.",
     ]
     if wallet_balance_vnd is not None:
         if remaining_vnd is not None:
@@ -380,12 +489,12 @@ def build_daily_digest(
         else:
             summary_lines.append(
                 f"Đến hạn {due_days} ngày tới ({date_vi} đến {window_end_vi}): {due_summary['count']} hóa đơn "
-                f"(chưa đủ số tiền trên chứng từ), số dư ví {_fmt_vnd(wallet_balance_vnd)}."
+                f"({due_total_lbl}), số dư ví {_fmt_vnd(wallet_balance_vnd)}."
             )
     else:
         summary_lines.append(
             f"Đến hạn {due_days} ngày tới ({date_vi} đến {window_end_vi}) thuộc quán được giao: "
-            f"{due_summary['count']} hóa đơn, tổng {_fmt_vnd(due_summary['total_vnd'])}."
+            f"{due_summary['count']} hóa đơn, {due_total_lbl}."
         )
 
     scope_note = (
@@ -443,4 +552,6 @@ def build_daily_digest(
         "summary_lines": summary_lines,
         "scope_note": scope_note,
         "suggested_actions": suggested_actions,
+        "missing_amount_counts": missing_amount_counts,
+        "summary_table_rows": summary_table_rows,
     }

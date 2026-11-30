@@ -62,3 +62,12 @@ it('keeps normal quoted evidence readable while hiding document tags and interna
   expect(view.container.textContent).not.toMatch(/<script>|NON_XML_SOURCE/)
   expect(view.container.querySelector('script')).toBeNull()
 })
+
+it('preserves dotted VND amounts even with numeric businessNames and never renders undefined (Blocking 1)', () => {
+  expect(displayText('4.214.333đ', [], ['0', '1', '14'])).toBe('4.214.333đ')
+  expect(displayText('Xanh 2 hóa đơn, 38.500.000đ; ví 276.085.667đ', [], ['0', '1', '14'])).toBe(
+    'Xanh 2 hóa đơn, 38.500.000đ; ví 276.085.667đ',
+  )
+  // Even if a stray U+E000 placeholder arrives, displayText never produces literal 'undefined'
+  expect(displayText('\uE0000\uE001')).not.toContain('undefined')
+})
