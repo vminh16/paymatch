@@ -128,6 +128,16 @@ function makeFakeFetch(
       outcome: 'ok',
       accessed_at: '2026-11-26T09:30:00+07:00',
     },
+    ...(['[MISSING_TICKET]', '[INVALID_TICKET]'] as const).map((ticket_id, i) => ({
+      log_id: `acl_refused_${i}`,
+      ticket_id,
+      staff_id: OPERATOR.staff_id,
+      staff_name: OPERATOR.name,
+      resource_type: 'evidence_chain' as const,
+      resource_id: 'invalid_ref',
+      outcome: 'refused' as const,
+      accessed_at: '2026-11-26T09:20:00+07:00',
+    })),
   ]
   const evidenceChain: EvidenceChain = {
     ticket_id: 'CS-20261126-0001',
@@ -531,6 +541,9 @@ describe('console C1-C3 wired to real backend API', () => {
     fireEvent.click(nav.getByRole('button', { name: /^Cảnh báo(\s+\d+)?$/ }))
 
     expect(await screen.findByText('srf_anon_01')).toBeInTheDocument()
+    expect(screen.queryByText(HASH)).toBeNull()
+    expect(screen.getAllByTitle(HASH).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('button', { name: 'Sao chép mã băm đầy đủ' }).length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Phát cảnh báo chéo' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Tài khoản cá nhân có câu lệnh giấu' } })
@@ -585,6 +598,8 @@ describe('console C1-C3 wired to real backend API', () => {
     expect(approveBtnOp).toBeDisabled()
     expect(screen.getByText(/Chỉ Trưởng nhóm Rủi ro mới có quyền phê duyệt/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Đóng hồ sơ' })).toBeDisabled()
+    expect(screen.queryByText(/Cảnh báo #\d/)).toBeNull()
+    expect(screen.getByRole('button', { name: /^Tài khoản nhận là cá nhân.*\(/ })).toBeInTheDocument()
     unmount()
 
     sessionStorage.clear()
@@ -627,6 +642,9 @@ describe('console C1-C3 wired to real backend API', () => {
     expect(screen.getByText('Đã xem')).toBeInTheDocument()
     expect(screen.getByText('Tra theo mã giao dịch MoMo')).toBeInTheDocument()
     expect(screen.queryByText(/rail_txn_id:MOMO70000412/)).toBeNull()
+    expect(screen.getByText('Thiếu mã ticket')).toBeInTheDocument()
+    expect(screen.getByText('Mã ticket sai định dạng')).toBeInTheDocument()
+    expect(screen.queryByText(/\[(MISSING|INVALID)_TICKET\]/)).toBeNull()
   })
 
   it('browser-check fixes: Vietnamese tool/bot labels, hanging engage pending state, notification bell, Home wording, and partial-killed alert', async () => {

@@ -88,6 +88,26 @@ export function ToastHost({ children }: { children: ReactNode }) {
   )
 }
 
+/** Shortened hash with a copy action; the full value stays in the tooltip and clipboard. */
+export function HashChip({ value }: { value: string }) {
+  const push = useContext(ToastCtx)
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono text-[12.5px] text-muted" title={value}>
+      {value.length > 12 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value}
+      <button
+        type="button"
+        className="font-sans text-[12px] text-momo hover:underline"
+        aria-label="Sao chép mã băm đầy đủ"
+        onClick={() => {
+          void navigator.clipboard?.writeText(value).then(() => push({ tone: 'ok', text: 'Đã sao chép mã băm' }))
+        }}
+      >
+        Sao chép
+      </button>
+    </span>
+  )
+}
+
 export function useToast() {
   return useContext(ToastCtx)
 }

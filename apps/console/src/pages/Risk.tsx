@@ -31,7 +31,7 @@ import {
 import { cn } from '../lib/cn'
 import { when } from '../lib/format'
 import { ALERT_STATUS, alertTitle, INDICATOR, reasonLabel, SOURCE } from '../lib/labels'
-import { Button, Card, Dialog, Empty, LoadError, PageHead, Pill, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
+import { Button, Card, Dialog, Empty, HashChip, LoadError, PageHead, Pill, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
 import { useNav, useSession } from '../Shell'
 import { EngageDialog } from './KillSwitches'
 
@@ -324,7 +324,7 @@ function AlertDetailPane({ summary }: { summary: Alert }) {
                 return (
                   <tr key={ind.indicator_id}>
                     <Td className="whitespace-nowrap">{INDICATOR[ind.kind]}</Td>
-                    <Td className="max-w-[320px] break-all font-mono text-[12.5px] text-muted">{ind.value_hash}</Td>
+                    <Td className="whitespace-nowrap"><HashChip value={ind.value_hash} /></Td>
                     <Td className="tabular-nums">{ind.flags_count}</Td>
                     <Td className="whitespace-nowrap">
                       {isKilled ? (
@@ -430,7 +430,7 @@ function PickIndicatorKill({ indicators, onClose }: { indicators: Indicator[]; o
       <div className="mt-3 space-y-2">
         {indicators.map((ind) => (
           <Button key={ind.indicator_id} className="w-full justify-start" onClick={() => setPicked(ind)}>
-            {INDICATOR[ind.kind]} · <span className="truncate font-mono text-[12.5px]">{ind.value_hash}</span>
+            {INDICATOR[ind.kind]} · <HashChip value={ind.value_hash} />
           </Button>
         ))}
       </div>
@@ -491,7 +491,7 @@ function CrossAlertDialog({
               className="accent-momo"
             />
             <span>{INDICATOR[ind.kind]}</span>
-            <span className="truncate font-mono text-[12.5px] text-muted">{ind.value_hash}</span>
+            <HashChip value={ind.value_hash} />
           </label>
         ))}
       </fieldset>
@@ -622,8 +622,11 @@ export function Cases({ id }: { id?: string }) {
   )
 }
 
+const caseAlertTitle = (a: Alert | undefined) => (a ? `${alertTitle(a)} (${when(a.created_at)})` : 'Cảnh báo đã gắn')
+
 function CaseDetailPane({ summary }: { summary: Case }) {
-  const { refreshCases, refreshCrossAlerts } = useConsoleData()
+  const { refreshCases, refreshCrossAlerts, alerts } = useConsoleData()
+  const alertsById = new Map((alerts.data ?? []).map((a) => [a.alert_id, a]))
   const session = useSession()
   const go = useNav()
   const act = useAct()
@@ -685,7 +688,7 @@ function CaseDetailPane({ summary }: { summary: Case }) {
                 className="text-momo hover:underline"
                 onClick={() => go({ page: 'alerts', id: aid })}
               >
-                Cảnh báo #{idx + 1}
+                {caseAlertTitle(alertsById.get(aid))}
               </button>
             </span>
           ))}
@@ -861,7 +864,7 @@ function ProposeHardBlockDialog({
               className="accent-momo"
             />
             <span>{INDICATOR[ind.kind]}</span>
-            <span className="truncate font-mono text-[12.5px] text-muted">{ind.value_hash}</span>
+            <HashChip value={ind.value_hash} />
           </label>
         ))}
       </fieldset>

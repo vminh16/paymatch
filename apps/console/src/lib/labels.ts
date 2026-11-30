@@ -36,6 +36,7 @@ export const ALERT_STATUS: Record<AlertStatus, { label: string; tone: Tone }> = 
 }
 // Rail alerts carry no reason code; they always mean a one-time card or payment used where it should not be.
 export const alertTitle = (a: { reason_codes: string[]; source: string }) => (a.reason_codes.length ? a.reason_codes.map(reasonLabel).join(' · ') : 'Thẻ ảo bị dùng ở nơi khác')
+export const TICKET_PLACEHOLDER: Record<string, string> = { '[MISSING_TICKET]': 'Thiếu mã ticket', '[INVALID_TICKET]': 'Mã ticket sai định dạng' }
 export const SOURCE: Record<'finding' | 'rail' | 'simo', string> = { finding: 'Bot phát hiện', rail: 'Từ kênh thanh toán', simo: 'Danh sách SIMO' }
 export const INDICATOR: Record<IndicatorKind, string> = { account_hash: 'Tài khoản nhận', tax_id: 'Mã số thuế', phone: 'Số điện thoại', card_id: 'Thẻ ảo', merchant_id: 'Merchant' }
 export const SCOPE: Record<KillSwitchScope, { label: string; effect: string }> = {
