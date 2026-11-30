@@ -74,6 +74,9 @@ async def test_payment_history_reads_settled_and_escrow_release_only_and_enforce
                 and payment["amount_vnd"] == 26_500_000
             )
             assert payment["payment_intent_id"] == pi
+            assert payment["approval_method"] == "mandate"
+            assert payment["rail_txn_id"] == settled.json()["rail"]["rail_txn_id"]
+            assert payment["transfer_memo"] == settled.json()["transfer_memo"]
             # Non-payment ledger entries never enter the projection, even with matching invoice ids.
             template = ledger.ledger_entries[0]
             for kind in ("failed", "escrow_held", "escrow_refunded", "escrow_failed"):
@@ -133,6 +136,7 @@ async def test_payment_history_reads_settled_and_escrow_release_only_and_enforce
             assert release.status_code == 200, release.text
             payments = await history()
             assert len(payments) == 2
+            assert next(p for p in payments if p["channel"] == "escrow")["approval_method"] is None
             assert (
                 next(p for p in payments if p["channel"] == "escrow")["invoice_id"]
                 == INV_SYRUP
@@ -172,7 +176,10 @@ async def test_payment_history_reads_settled_and_escrow_release_only_and_enforce
             assert "ALREADY_PAID" in denied.text
             assert await history() == payments
             assert len(await history(TENANT_B)) == 1
-            for caller in ("merchant-api", "core-worker", "console-api"):
+            merchant = await client.get("/gate/payments", params={"tenant_id": TENANT_A}, headers=_hdr("merchant-api"))
+            assert merchant.status_code == 200
+            assert merchant.json()["payments"] == payments
+            for caller in ("core-worker", "console-api"):
                 forbidden = await client.get(
                     "/gate/payments",
                     params={"tenant_id": TENANT_A},
@@ -181,3 +188,21 @@ async def test_payment_history_reads_settled_and_escrow_release_only_and_enforce
                 assert forbidden.status_code == 403
     finally:
         ticker.cancel()
+
+@pytest.mark.anyio
+async def test_merchant_can_read_gate_budget_without_gaining_payment_authority():
+    sync, *_ = _make_test_env()
+    async def tick():
+        while True:
+            await asyncio.sleep(0.01)
+    ticker = asyncio.create_task(tick())
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=sync.app),base_url='http://gate.test') as client:
+            response = await client.get(f'/gate/budgets/{TENANT_A}/2026-11-26', headers=_hdr('merchant-api'))
+            assert response.status_code == 200, response.text
+            assert response.json()['auto_pay_used_vnd'] == 0
+            assert response.json()['auto_pay_reserved_vnd'] == 0
+            assert (await client.post('/gate/intents',json={'invoice_id':INV_COFFEE,'approval_id':APV_01},headers=_hdr('merchant-api'))).status_code == 403
+    finally:
+        ticker.cancel()
+        await asyncio.gather(ticker,return_exceptions=True)

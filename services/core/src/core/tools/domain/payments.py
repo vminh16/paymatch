@@ -98,6 +98,9 @@ def build_payment_history(
         )
         payments.append(
             dict(
+                approval_method=p.get("approval_method"),
+                rail_txn_id=p.get("rail_txn_id"),
+                transfer_memo=p.get("transfer_memo"),
                 payment_id=p["payment_id"],
                 payment_intent_id=p.get("payment_intent_id"),
                 invoice_id=p["invoice_id"],

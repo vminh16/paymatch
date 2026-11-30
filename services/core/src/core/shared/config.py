@@ -47,6 +47,7 @@ class CoreSettings:
     max_invoice_bytes: int = 5 * 1024 * 1024  # 5 MiB
     max_xml_elements: int = 10_000
     utility_outlier_ratio: str = "1.5"
+    money_max_range_days: int = 366
     default_due_days: int = 7
     approval_preview_ttl_seconds: int = 300
 
@@ -95,6 +96,7 @@ class CoreSettings:
             max_invoice_bytes=int(os.getenv("MAX_INVOICE_BYTES", str(5 * 1024 * 1024))),
             max_xml_elements=int(os.getenv("MAX_XML_ELEMENTS", "10000")),
             utility_outlier_ratio=os.getenv("UTILITY_OUTLIER_RATIO", "1.5"),
+            money_max_range_days=int(os.getenv("MONEY_MAX_RANGE_DAYS", "366")),
             default_due_days=int(os.getenv("DEFAULT_DUE_DAYS", "7")),
             approval_preview_ttl_seconds=int(os.getenv("APPROVAL_PREVIEW_TTL_SECONDS", "300")),
         )

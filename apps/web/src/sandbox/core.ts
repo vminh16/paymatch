@@ -4,7 +4,7 @@ import { vnd } from '../lib/format'
 import { autoPaidToday, channelOf, escrowHashOf, evaluate, heldEscrowOf } from './gate'
 import { hashOf } from './hash'
 import { botsFor, FIRST_TOOL, investigate, packOf, perUnit } from './investigate'
-import type { AdjustmentRequest, Approval, ExpenseRecord, Finding, Invoice, Job, JobEvent, ParsedInvoice, PaymentIntent, UntrustedMessage, Verification } from './model'
+import type { AdjustmentRequest, Approval, Finding, Invoice, Job, JobEvent, ParsedInvoice, PaymentIntent, UntrustedMessage, Verification } from './model'
 import { floorSeverity, maxSeverity, QT03 } from './reasons'
 import { mandateOf, type SandboxState, type TraceEvent } from './state'
 import { arithmeticOk, parseInvoiceXml } from './xml'
@@ -308,7 +308,7 @@ function authorize(inv: Invoice) {
   if (!approval || ev.decision !== 'ALLOW') {
     intent.status = 'denied'
     trace({ event: 'payment.denied', actor: 'gate', invoice_id: inv.invoice_id, detail: ev.reasons.map((r) => r.detail).join(' ') || 'Thiếu lần duyệt hợp lệ.' })
-    supersede(inv, 'Payment Gate từ chối')
+    supersede(inv, 'Cổng thanh toán PayMatch từ chối')
     move(inv, ev.reasons.some((r) => r.code === 'BLOCKED_INVOICE') ? 'blocked' : 'pending_approval', 'gate', 'Gate từ chối lệnh chi')
     return
   }
@@ -328,7 +328,7 @@ function execute(intent: PaymentIntent) {
     intent.status = 'denied'
     intent.gate_reasons = ev.reasons
     trace({ event: 'payment.denied', actor: 'gate', invoice_id: inv.invoice_id, detail: ev.reasons.map((r) => r.detail).join(' ') })
-    supersede(inv, 'Payment Gate từ chối lúc chi')
+    supersede(inv, 'Cổng thanh toán PayMatch từ chối lúc chi')
     move(inv, ev.reasons.some((r) => r.code === 'BLOCKED_INVOICE') ? 'blocked' : 'pending_approval', 'gate', 'Gate từ chối lệnh chi')
     return
   }
@@ -615,25 +615,6 @@ export function markNotificationsRead() {
   mutate(() => state.notifications.forEach((n) => (n.read_at ??= nowIso())))
 }
 
-// ---------- expense records (QT-05): recorded only, never paid ----------
-export type ExpenseInput = Pick<ExpenseRecord, 'store_id' | 'amount_vnd' | 'payee_name' | 'reason' | 'spent_on'>
-
-export function recordExpense(input: ExpenseInput, recorded_by: string): ExpenseRecord {
-  const field =
-    !Number.isInteger(input.amount_vnd) || input.amount_vnd <= 0 ? 'amount_vnd'
-    : !input.payee_name.trim() ? 'payee_name'
-    : !input.reason.trim() ? 'reason'
-    : !/^\d{4}-\d{2}-\d{2}$/.test(input.spent_on) || input.spent_on > state.today ? 'spent_on'
-    : input.store_id && !state.stores.some((x) => x.store_id === input.store_id) ? 'store_id'
-    : null
-  if (field) throw new ApiError(400, 'VALIDATION_FAILED', field)
-  return mutate(() => {
-    const record = { expense_id: nextId('exp'), ...input, payee_name: input.payee_name.trim(), reason: input.reason.trim(), recorded_by, created_at: nowIso() }
-    state.expenses.unshift(record)
-    return record
-  })
-}
-
 // ---------- sim-world scenario controls ----------
 export function publishCrossAlert(vendor_id: string) {
   return mutate(() => {
@@ -706,32 +687,6 @@ export function resetDemo() {
 }
 
 // ---------- read models ----------
-// Numbers behind /m/reports spending_by_vendor and price_changes, computed by code over [from, to] (LocalDate).
-export function spendingReport(from: string, to: string) {
-  const inRange = (iso: string) => iso.slice(0, 10) >= from && iso.slice(0, 10) <= to
-  const paid = state.ledger.filter((e) => (e.kind === 'payment' || e.kind === 'escrow_release') && inRange(e.at))
-  const vendorOf = (account: string) => state.accounts.find((a) => a.vendor_account_id === account)!.vendor_id
-  const sum = (xs: { amount_vnd: number }[]) => xs.reduce((n, x) => n + x.amount_vnd, 0)
-  const by_vendor = [...new Set(paid.map((e) => vendorOf(e.payee_account_id)))]
-    .map((vendor_id) => ({ vendor_id, amount_vnd: sum(paid.filter((e) => vendorOf(e.payee_account_id) === vendor_id)) }))
-    .sort((a, b) => b.amount_vnd - a.amount_vnd)
-  const days: string[] = []
-  for (let d = new Date(`${from}T00:00:00Z`); d.toISOString().slice(0, 10) <= to; d.setUTCDate(d.getUTCDate() + 1)) days.push(d.toISOString().slice(0, 10))
-  const received = state.invoices.filter((i) => inRange(i.document.received_at))
-  const stopped = received.filter((i) => i.status === 'blocked' || i.status === 'rejected')
-  return {
-    paid_vnd: sum(paid),
-    payment_count: paid.length,
-    by_vendor,
-    by_day: days.map((date) => ({ date, amount_vnd: sum(paid.filter((e) => e.at.startsWith(date))) })),
-    escrow_held_vnd: sum(state.escrows.filter((e) => e.status === 'held')),
-    pending_vnd: sum(received.filter((i) => i.status === 'pending_approval').map((i) => ({ amount_vnd: i.parsed.total_vnd }))),
-    stopped: { count: stopped.length, amount_vnd: sum(stopped.map((i) => ({ amount_vnd: i.parsed.total_vnd }))) },
-    price_changes: received.filter((i) => (latestJobOf(i.invoice_id)?.result.reason_codes ?? []).some((c) => c === 'PRICE_ABOVE_CONTRACT' || c === 'PACK_SIZE_CHANGED')).map((i) => i.invoice_id),
-    expenses_vnd: sum(state.expenses.filter((e) => e.spent_on >= from && e.spent_on <= to)),
-  }
-}
-
 export function dailySummary(date = state.today) {
   const approvalsOf = (method: Approval['method']) => new Set(state.approvals.filter((a) => a.method === method).map((a) => a.approval_id))
   const settled = state.intents.filter((i) => i.status === 'settled' && i.settled_at?.startsWith(date))

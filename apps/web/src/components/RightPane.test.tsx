@@ -29,7 +29,7 @@ const showInvoice = async (invoiceId: string, onChat = vi.fn()) => {
 const showDecisionInvoice = async (invoiceId: string, options?: Parameters<typeof decisionFetch>[0], momoToken: string | null = 'momo-token') => {
   core.setState({ ...core.getState(), invoices: core.getState().invoices.filter((invoice) => invoice.invoice_id !== invoiceId) })
   sessionStorage.setItem('paymatch.session', JSON.stringify({
-    session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { role: options?.actions?.length === 0 ? 'accountant' : 'owner' },
+    session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', role: options?.actions?.length === 0 ? 'accountant' : 'owner' },
     momo_token: momoToken,
   }))
   const fetch = vi.fn(decisionFetch(options))
@@ -40,7 +40,7 @@ const showDecisionInvoice = async (invoiceId: string, options?: Parameters<typeo
     posts: () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [url, JSON.parse(String(init?.body))]),
   }
 }
-const openApproval = async () => fireEvent.click(await screen.findByRole('button', { name: /^Duyệt/ }))
+const openApproval = async () => { fireEvent.click(await screen.findByRole('button', { name: /^Duyệt/ })); await screen.findByRole('button', { name: 'Xác thực và duyệt' }) }
 const startStepUp = () => fireEvent.click(screen.getByRole('button', { name: 'Xác thực và duyệt' }))
 const submitOtp = async (otp: string) => {
   expect(await screen.findByText(/Môi trường thử: mã là/)).toHaveTextContent('654321')
@@ -90,7 +90,7 @@ describe('RightPane', () => {
         } }, actions: [],
       })
       expect(screen.getByText('Hẹn trả T4 02/12').classList.contains('text-muted'), intentStatus).toBe(!reached)
-      const gate = screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')
+      const gate = screen.getByText('Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức')
       expect(gate.classList.contains('text-muted'), intentStatus).toBe(!gateDone && intentStatus !== 'created')
       expect(screen.getByText('Chuyển khoản qua MoMo').classList.contains('text-muted'), intentStatus).toBe(!['executing', 'settled'].includes(intentStatus))
       cleanup()
@@ -153,7 +153,7 @@ describe('RightPane', () => {
   it('a red invoice has no approve button and says the one way to unlock it', async () => {
     await showDecisionInvoice('inv_milk_1180')
     expect(screen.queryByRole('button', { name: /^Duyệt/ })).toBeNull()
-    expect(screen.getByText(/Gọi lại số điện thoại lưu trong hợp đồng/)).toHaveTextContent('Payment Gate không cho chi hóa đơn đỏ')
+    expect(screen.getByText(/Gọi lại số điện thoại lưu trong hợp đồng/)).toHaveTextContent('Cổng thanh toán PayMatch không cho chi hóa đơn đỏ')
     expect(screen.getByRole('button', { name: 'Từ chối hóa đơn' })).toBeVisible()
     expect(screen.queryByText(/Ghi nhận kết quả/)).toBeNull()
   })
@@ -322,12 +322,12 @@ describe('RightPane', () => {
     expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
     expect(screen.queryByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeNull()
     finishPreview()
-    expect(await screen.findByText('Thư xem trước: DUPLICATE_INVOICE')).toBeVisible()
+    expect(await screen.findByText('Thư xem trước: hóa đơn trùng')).toBeVisible()
     expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request?reason_code=DUPLICATE_INVOICE`, expect.objectContaining({ method: 'GET' }))
     fireEvent.change(screen.getByLabelText('Ghi chú (không bắt buộc)'), { target: { value: 'Ghi chú' } })
     fireEvent.click(screen.getByRole('button', { name: 'Từ chối hóa đơn' }))
     expect(await screen.findByText('Nội dung thực tế, có ghi chú.')).toBeVisible()
-    expect(screen.queryByText('Thư xem trước: DUPLICATE_INVOICE')).toBeNull()
+    expect(screen.queryByText('Thư xem trước: hóa đơn trùng')).toBeNull()
   })
 
   it.each([
@@ -434,7 +434,7 @@ describe('RightPane', () => {
     await act(() => vi.advanceTimersByTimeAsync(100))
     await ready
     expect(screen.getByText('Hẹn trả T6 27/11')).not.toHaveClass('text-muted')
-    expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).not.toHaveClass('text-muted')
+    expect(screen.getByText('Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức')).not.toHaveClass('text-muted')
     expect(screen.getByText('Chuyển khoản qua MoMo')).toHaveClass('text-muted')
   })
 
@@ -450,7 +450,7 @@ describe('RightPane', () => {
 
   it.each(['scheduled', 'paying', 'auto_pay_eligible'] as const)('shows %s progress without payment actions', async (status) => {
     await showDecisionInvoice('inv_cups_0412', { detail: { status }, actions: [] })
-    await waitFor(() => expect(screen.getByText('Payment Gate kiểm lại và giữ chỗ hạn mức')).toBeVisible())
+    await waitFor(() => expect(screen.getByText('Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức')).toBeVisible())
     expect(screen.queryByRole('button', { name: 'Trả ngay hôm nay' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Hủy lịch trả' })).toBeNull()
   })
@@ -534,11 +534,14 @@ describe('RightPane', () => {
     expect(onChat).toHaveBeenCalledWith(expect.objectContaining({ botId: 'fraud-control', invoiceId: 'inv_milk_1180' }))
   })
 
-  it('cash flow totals the unpaid invoices due in the next 7 days', () => {
+  it('cash-flow screen reads the backend schedule and balance', async () => {
+    saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'owner', name: 'Lan', role: 'owner', store_ids: [] } })
+    const fetch = vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url === '/m/bots' ? [] : url === '/m/cash-flow' ? { balance_vnd: 123000, as_of: '2026-11-30T10:00:00Z', due: { count: 0, total_vnd: 0 }, remaining_vnd: 123000, days: [], blocked: { count: 0, total_vnd: 0 }, blocked_invoices: [], undated: { count: 0, total_vnd: 0 }, undated_invoices: [], scope_note: 'Theo hạn trả.' } : url.startsWith('/m/escrows?') ? {items: [], next_cursor: null} : {auto_pay_limit_vnd: 50000, auto_pay_used_vnd: 0, auto_pay_reserved_vnd: 0, auto_pay_remaining_vnd: 50000, as_of:'2026-11-30T10:00:00Z'}))))
+    vi.stubGlobal('fetch', fetch)
     show({ kind: 'cashflow' })
-    // milk 33,48 + cups 24,192 + pos 12 + syrup 8,424 + water 4,2 + ice 1,6 + bread 6,696 triệu; paid vegetables left out.
-    expect(screen.getByText('90,6 tr')).toBeInTheDocument()
-    expect(screen.getByText('91,4 tr')).toBeInTheDocument()
+    expect((await screen.findAllByText('123.000đ')).length).toBeGreaterThan(0)
+    expect(fetch).toHaveBeenCalledWith('/m/cash-flow', expect.anything())
+    expect(screen.queryByText('90,6 tr')).toBeNull()
   })
 
   it('a purchase order shows it is still waiting for goods', () => {

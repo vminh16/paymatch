@@ -8,17 +8,17 @@ import { BOTS } from '../bots'
 import { acceptsQuestions, activeManifest, useBots } from '../api/bots'
 import { GRADIENT } from '../landing/motion'
 import { cn } from '../lib/cn'
-import { dueByDay } from '../lib/cashflow'
-import { dayLabel, millions, shortTime, vnd } from '../lib/format'
+import { dayLabel, shortTime, vnd } from '../lib/format'
 import { receiptState, type ReceiptState } from '../lib/purchasing'
 import { botOf, type ChatTarget } from '../lib/threads'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { BotAvatar } from './BotAvatar'
-import * as core from '../sandbox/core'
+import { CashFlowPreview } from './Reports'
+import { useBusinessClock, useMoney, type Statistics } from '../api/money'
 import { readSession } from '../lib/session'
 import { useApprovalQueue, useMandateData } from '../api/operation-queries'
 import { BulkEntry, MandateDetails, OperationError } from './Operations'
-import { purchaseOrderViews, summaries, useSandbox } from '../sandbox/view'
+import { purchaseOrderViews, useSandbox } from '../sandbox/view'
 import { invoiceTitle, RECEIPT_LABEL, type Pane } from './RightPane'
 import { markNotificationRead } from '../api/notifications'
 import { useInvoiceSummaries, useNotifications } from '../api/queries'
@@ -84,7 +84,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
     >
       <nav aria-label="Điều hướng chính" className="flex h-full w-[60px] flex-col items-center gap-1 py-3">
         <span aria-label="PayMatch" className="mb-3 grid size-9 place-items-center rounded-xl text-[13px] font-bold tracking-tight text-white" style={{ background: GRADIENT }}>PM</span>
-        {SECTIONS.filter((s) => s.id !== 'mandate' || ['owner', 'accountant'].includes(readSession()?.user.role ?? '')).map(({ id, label, icon: Icon, bottom }) => (
+        {SECTIONS.filter((s) => !['mandate', 'reports', 'cashflow'].includes(s.id) || ['owner', 'accountant'].includes(readSession()?.user.role ?? '')).map(({ id, label, icon: Icon, bottom }) => (
           <button
             key={id}
             aria-label={label}
@@ -162,10 +162,10 @@ function PanelHeader({ title, pinned, onPin }: { title: string; pinned: boolean;
   )
 }
 
-function Row({ onClick, active, leading, title, meta, sub, children }: { onClick: () => void; active?: boolean; leading?: ReactNode; title: ReactNode; meta?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+function Row({ onClick, active, leading, title, meta, sub, children, label }: { label?: string; onClick: () => void; active?: boolean; leading?: ReactNode; title: ReactNode; meta?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   return (
     <li>
-      <button onClick={onClick} aria-current={active ? 'page' : undefined} className={cn('flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-hover', active && 'bg-hover')}>
+      <button onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} className={cn('flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-hover', active && 'bg-hover')}>
         {leading}
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
@@ -184,6 +184,8 @@ const Label = ({ children }: { children: ReactNode }) => <h3 className="px-2.5 p
 
 function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed }: { emptyConfirmed: boolean; conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (t: ChatTarget) => void }) {
   const [query, setQuery] = useState('')
+  const clock = useBusinessClock().data
+  const now = clock ? new Date(clock.now) : undefined
   const q = query.trim().toLowerCase()
   const catalog = useBots()
   const available = [ { id: CHIEF, name: BOTS[CHIEF].name, role: BOTS[CHIEF].role }, ...(catalog.data ?? []).filter(acceptsQuestions).map((b) => ({ id: b.bot_id, name: activeManifest(b)!.name, role: activeManifest(b)!.description })) ]
@@ -210,7 +212,7 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed 
               onClick={() => onOpen({ botId: id, conversationId: latest?.conversation_id })}
               leading={<BotAvatar id={id} size={44} />}
               title={name}
-              meta={latest && shortTime(latest.updated_at)}
+              meta={latest && shortTime(latest.updated_at, now)}
               sub={latest?.title || role}
             />
           )
@@ -220,7 +222,7 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed 
       {threads.length > 0 && <Label>Cuộc trò chuyện gần đây</Label>}
       <ul>
         {threads.map((c) => (
-          <Row key={c.conversation_id} active={c.conversation_id === activeId} onClick={() => onOpen({ botId: botOf(c), conversationId: c.conversation_id })} leading={<BotAvatar id={botOf(c)} size={24} animated={false} />} title={<span className="font-normal">{c.title || 'Cuộc trò chuyện'}</span>} />
+          <Row key={c.conversation_id} label={c.title || 'Cuộc trò chuyện'} active={c.conversation_id === activeId} onClick={() => onOpen({ botId: botOf(c), conversationId: c.conversation_id })} leading={<BotAvatar id={botOf(c)} size={24} animated={false} />} meta={c.updated_at ? shortTime(c.updated_at, now) : undefined} title={<span className="font-normal">{c.title || 'Cuộc trò chuyện'}</span>} />
         ))}
       </ul>
     </>
@@ -319,6 +321,8 @@ function MandatePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onP
 
 function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPane: (p: Pane) => void }) {
   const notifications = useNotifications()
+  const clock = useBusinessClock().data
+  const now = clock ? new Date(clock.now) : undefined
   const qc = useQueryClient()
   const mounted = useRef(false)
   const markUnread = useEffectEvent(() => {
@@ -344,10 +348,10 @@ function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => voi
       {notifications.map((n) => (
         <Row
           key={n.notification_id}
-          onClick={() => (n.kind === 'daily_summary' ? onPane({ kind: 'summary' }) : n.invoice_ids[0] ? onOpen({ botId: CHIEF, invoiceId: n.invoice_ids[0], title: n.title }) : onOpen({ botId: CHIEF, title: n.title, fresh: true }))}
+          onClick={() => (n.kind === 'daily_summary' && readSession()?.user.role !== 'store_manager' ? onPane({ kind: 'summary' }) : n.invoice_ids[0] ? onOpen({ botId: CHIEF, invoiceId: n.invoice_ids[0], title: n.title }) : onOpen({ botId: CHIEF, title: n.title, fresh: true }))}
           leading={<span aria-hidden className={cn('size-2 shrink-0 rounded-full', n.read_at ? 'bg-transparent' : 'bg-[#1c7ed6]')} />}
           title={n.title}
-          meta={shortTime(n.created_at)}
+          meta={shortTime(n.created_at, now)}
           sub={n.body}
         />
       ))}
@@ -356,40 +360,8 @@ function NotificationsPanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => voi
 }
 
 function CashflowPanel({ onPane, onOpen }: { onPane: (p: Pane) => void; onOpen: (t: ChatTarget) => void }) {
-  const canAskTreasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
-  const s = useSandbox()
-  const WALLET = { balance_vnd: s.balance_vnd, as_of: core.nowIso() }
-  const days = dueByDay(summaries(s), s.today, 7)
-  const due = days.reduce((sum, d) => sum + d.total_vnd, 0)
-  const next = days.filter((d) => d.invoices.length > 0).slice(0, 4)
-  return (
-    <>
-      <div className="mx-1 mt-1 rounded-xl border border-line px-3 py-3">
-        <p className="text-xs text-muted">Số dư ví lúc {shortTime(WALLET.as_of)}</p>
-        <p className="text-2xl font-semibold tracking-tight tabular-nums">{vnd(WALLET.balance_vnd)}</p>
-        <div className="mt-2 flex gap-4 text-[13px]">
-          <span><span className="block text-xs text-muted">Phải trả 7 ngày</span><span className="font-medium tabular-nums">{millions(due)}</span></span>
-          <span><span className="block text-xs text-muted">Còn lại</span><span className="font-medium tabular-nums">{millions(WALLET.balance_vnd - due)}</span></span>
-        </div>
-      </div>
-      <Label>Sắp đến hạn</Label>
-      <ul>
-        {next.map((d) => (
-          <Row key={d.date} onClick={() => onPane({ kind: 'cashflow' })} title={dayLabel(d.date)} meta={vnd(d.total_vnd)} sub={d.invoices.map(vendorName).join(', ')} />
-        ))}
-      </ul>
-      <button onClick={() => onPane({ kind: 'cashflow' })} className="mx-1 mt-3 flex h-10 w-[calc(100%-8px)] items-center justify-center rounded-xl bg-accent text-sm font-medium text-on-accent hover:bg-accent/85">
-        Xem dòng tiền 7 ngày
-      </button>
-      <div className="mx-1 mt-2 grid grid-cols-2 gap-2">
-        <button onClick={() => onPane({ kind: 'summary' })} className="h-10 rounded-xl border border-line text-sm font-medium hover:bg-hover">Tóm tắt ngày</button>
-        <button onClick={() => onPane({ kind: 'history' })} className="h-10 rounded-xl border border-line text-sm font-medium hover:bg-hover">Lịch sử chi</button>
-      </div>
-      <button disabled={!canAskTreasury} onClick={() => onOpen({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })} className="mx-1 mt-2 flex h-10 w-[calc(100%-8px)] items-center justify-center gap-2 rounded-xl border border-line text-sm font-medium hover:bg-hover">
-        <BotAvatar id="treasury" size={22} animated={false} /> Hỏi Thủ quỹ
-      </button>
-    </>
-  )
+  const treasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
+  return <><CashFlowPreview onPane={onPane} /><ul><Row onClick={() => onOpen({botId:treasury ? 'treasury' : 'chief-accountant',fresh:true,title:'Dòng tiền 7 ngày tới',preparedText:'Phân tích dòng tiền bảy ngày gồm hôm nay đến hết ngày +6 theo hạn trả trên hóa đơn, tách khoản bị chặn và dẫn chứng từng khoản.'})} title={treasury ? 'Hỏi Thủ quỹ về dòng tiền' : 'Hỏi Kế toán trưởng về dòng tiền'} /><Row onClick={() => onPane({ kind: 'cashflow' })} title="Xem dòng tiền 7 ngày" /><Row onClick={() => onPane({ kind: 'summary' })} title="Tóm tắt trong ngày" /><Row onClick={() => onPane({ kind: 'history' })} title="Lịch sử chi tiền" /></ul></>
 }
 
 const RECEIPT_ORDER: ReceiptState[] = ['short', 'waiting', 'complete']
@@ -428,15 +400,8 @@ function PurchasingPanel({ onPane }: { onPane: (p: Pane) => void }) {
 // sim-world controls: stand-ins for the scenario endpoints (sim-world-api.md), clearly separate from the owner's tools.
 
 function ReportsPanel({ onPane }: { onPane: (p: Pane) => void }) {
-  const s = useSandbox()
-  const month = core.spendingReport(`${s.today.slice(0, 8)}01`, s.today)
-  const expenses = s.expenses.filter((e) => e.spent_on.startsWith(s.today.slice(0, 7)))
-  return (
-    <ul className="pt-1">
-      <Row onClick={() => onPane({ kind: 'stats' })} title="Thống kê chi tiêu" meta={millions(month.paid_vnd)} sub="Tháng này, theo ngày và nhà cung cấp" />
-      <Row onClick={() => onPane({ kind: 'history' })} title="Lịch sử chi tiền" sub="Sổ chi đầy đủ, tải về CSV" />
-      <Row onClick={() => onPane({ kind: 'summary' })} title="Tóm tắt trong ngày" sub="Tự chi, đã duyệt, chờ duyệt, bị khóa" />
-      <Row onClick={() => onPane({ kind: 'expenses' })} title="Chi ngoài hóa đơn" meta={millions(month.expenses_vnd)} sub={`${expenses.length} khoản tháng này, lập bảng kê`} />
-    </ul>
-  )
+  const clock = useBusinessClock()
+  const today = clock.data?.today
+  const q = useMoney<Statistics>(`/m/statistics?from=${today?.slice(0,8)}01&to=${today}`, !!today)
+  return <ul className="pt-1">{q.data && <li className="p-2.5"><p className="text-xs text-muted">Đã chi tháng {today?.slice(5,7)}/{today?.slice(0,4)}</p><p className="text-xl font-semibold tabular-nums">{vnd(q.data.total_vnd)}</p></li>}{q.isFetching && <li role="status">Đang tải báo cáo…</li>}{q.error && <li><OperationError error={q.error} retry={q.refetch} /></li>}<Row onClick={() => onPane({ kind: 'stats' })} title="Thống kê chi tiêu" sub="Khoản đã trả, chờ duyệt và bị chặn" /><Row onClick={() => onPane({ kind: 'history' })} title="Lịch sử chi tiền" sub="Khoản thực trả, chứng từ và nguồn" /><Row onClick={() => onPane({ kind: 'summary' })} title="Tóm tắt trong ngày" /><Row onClick={() => onPane({ kind: 'expenses' })} title="Chi ngoài hóa đơn" sub="Bảng kê tháng từ dữ liệu đã ghi sổ" /></ul>
 }

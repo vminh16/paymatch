@@ -189,3 +189,37 @@ Giải ngân: khi NCC gửi hóa đơn giao hàng cho PO, hóa đơn đó đư�
 | POST | `/m/demo:reset` | `DEMO_MODE=true`, vai O | `{}` (tùy chọn) → `200 {reset_at: Timestamp, counts: object}` (đồng bộ với `/sim/scenario:reset`). Xóa dữ liệu tenant demo, nạp lại seed, gọi `POST /sim/scenario:reset`. Ngoài demo endpoint này **không được mount** (trả `404`) |
 
 T10d6: Khoảng ngày/tháng với dấu gạch ngang được chuẩn hóa thành hai đầu “đến” trước khi kiểm, kể cả trong trích dẫn. Trích dẫn sai bị bỏ; `unverified_values` chỉ ghi giá trị bị thay bằng `[?]` trong nội dung hiển thị. Khi chưa so được giá theo tháng, code nêu `with_history_count` trên `series_count`, chỉ kết luận vượt hợp đồng cho mặt hàng có dữ liệu.
+
+## T11a — số liệu tiền thật (O A)
+
+- `GET /m/payments?from=YYYY-MM-DD&to=YYYY-MM-DD`: `PaymentHistoryResponse`, toàn bộ khoản thực trả trong kỳ, không phân trang.
+- `GET /m/statistics?from=&to=`: `StatisticsResponse`, cùng tập khoản chi và tổng tiền với tool `spending_summary`; kèm hai nhóm riêng `pending` / `blocked` và chứng từ `pending_invoices` / `blocked_invoices`. Hai nhóm này lọc theo ngày nhận hóa đơn trong kỳ, không phải khoản đã chi.
+- Chi = Gate settled / escrow_released + công nợ paid trước PayMatch, theo ngày thanh toán giờ Việt Nam, chống trùng tại module payment_history dùng chung với tool. Không gồm giữ cọc, hoàn cọc, khoản chưa trả hay chi ngoài hóa đơn. Lỗi nguồn chi → 503, không trả tổng thiếu. Mỗi khoản có source_label, số hóa đơn, NCC, ngày trả. Công nợ trước PayMatch có thể không có hóa đơn hiện hành để mở.
+- `/m/summaries/daily?date=`: auto_paid là khoản Gate đã trả trong ngày với approval_method mandate ghi trên ledger (không suy từ approval hiện tại); bulk_approved / single_approved là duyệt theo ngày tạo approval, approval active hoặc consumed; loại revoked/superseded, không khẳng định đã chi. pending / blocked và failed_payments là trạng thái hiện tại, không giới hạn ngày nhận; kèm chứng từ và payments để đối chiếu.
+- `/m/expense-records?month=YYYY-MM`: toàn bộ bảng kê tháng (next_cursor null), tổng từ backend; store_name và recorded_by là tên hiển thị (không phải id). POST cần Idempotency-Key, amount > 0, tên/lý do không trắng, spent_on không sau ngày nghiệp vụ Việt Nam. Không tạo payment, intent hay approval.
+- Thống kê hiện ngay bằng code; “Nhờ trợ lý nhận xét” mở hội thoại Kế toán trưởng với câu hỏi soạn sẵn cho kỳ đang chọn, người dùng gửi qua đường gửi hỏi đáp hiện có, không tạo report job.
+- UI dùng dự phóng bảy ngày do code tính; không có doanh thu dự đoán hoặc số dư sau từng giao dịch.
+
+- DailySummaryResponse thêm `approved_invoices` (chứng từ, số tiền, ngày nhận, method_label tiếng Việt, approved_at) làm bằng chứng cho tổng duyệt; tổng tự chi đối chiếu payments trong ngày.
+
+- Ngày nhận hóa đơn lấy từ invoice_documents.received_at. Nếu bất kỳ hóa đơn trong nhóm chờ/bị chặn chưa có tổng tiền, MoneyInvoice.amount_vnd và MoneyCount.total_vnd trả null (không giả là 0); count vẫn là số chứng từ thật. UI ghi rõ chưa đủ số tiền.
+
+- Chỉ lọc nội dung hệ thống/model: thẻ và định danh nội bộ đã biết (reason code, id có tiền tố, bot/tool, snake_case trong danh mục). Không đoán nghĩa từ lạ. Email, URL, tên tệp và dữ liệu nghiệp vụ/người dùng (tên, ký hiệu, số, lý do, tin nhắn, nguyên văn, thư điều chỉnh, CSV) giữ nguyên. Enum dịch nguyên giá trị tại trường đọc, không regex trên văn xuôi.
+
+- Tổng nhóm chờ/bị chặn là tổng số tiền trên chứng từ, giữ dấu âm của hóa đơn điều chỉnh đang bị chặn; không gọi là tiền đã tiết kiệm hay đã chi.
+
+- DailySummaryResponse.auto_paid_payments chỉ gồm bằng chứng khoản tự chi đã trả trong ngày. Các tổng duyệt chỉ tính approval có invoice_id; không tính approval tạo cọc cho PO chưa có hóa đơn.
+
+## T11a2 — khôi phục nguồn dữ liệu tiền (O A; G nhận 403)
+
+- StatisticsResponse thêm `by_vendor` (gộp vendor_id, tên, amount_vnd, share_pct, invoice_count), `by_day` (mọi ngày trong kỳ, amount_vnd, height_pct so với ngày cao nhất, invoice_count). Cả hai tính từ chính `payments` đã chống trùng; share_pct = 0 nếu tổng chi bằng 0. `rejected`/`rejected_invoices` riêng với blocked; theo ngày nhận trong kỳ. Không gọi là tiết kiệm.
+- `GET /m/cash-flow`: CashFlowResponse, bảy ngày bao gồm hôm nay Việt Nam đến hết ngày +6; “7 ngày tới” trên UI và trợ lý dùng cùng cửa sổ. balance_vnd/as_of từ ví; days gồm các ngày due_on trong cửa sổ, ngày quá hạn gộp hôm nay. Chỉ các trạng thái new, investigating, pending_approval, auto_pay_eligible, approved, scheduled, paying, payment_failed có số tiền >0 hoặc chưa biết; loại hóa đơn đã có thanh toán thực trong cả Gate và công nợ trước PayMatch. Không dùng ngày đề xuất của LLM. `due` và `remaining_vnd` = balance - due; số tiền thiếu → null, không giả là 0. blocked gồm mọi hóa đơn chưa trả bị chặn, kể cả ngoài cửa sổ và chưa có hạn; mỗi dòng có due_on nullable, không bao giờ là chờ duyệt. `undated`/`undated_invoices` riêng cho hóa đơn chưa có hạn, không tính vào due. Giữ bằng chứng invoice_id để mở chứng từ, tên/số/ngày nhận trên mỗi dòng. Không trừ cọc lần nữa khỏi số dư ví.
+- `GET /m/auto-pay-budget`: AutoPayBudgetResponse, ngày Việt Nam, as_of từ clock; đọc Gate.get_daily_budget và dùng auto_pay_remaining_vnd (limit - used - reserved, sàn 0). Không suy ra từ chi thủ công hoặc tổng đã trả.
+- `GET /m/price-trends`: MerchantPriceTrends, gọi nguyên use case price_trend mặc định (sáu tháng), không qua LLM. UI hiện mặt hàng, NCC, tháng, giá theo đơn vị cơ sở và độ tăng đã tính; nút hỏi trợ lý tra chứng từ. Không có dữ liệu so sánh phải ghi rõ comparison_note.
+- Cọc đang giữ đọc `GET /m/escrows?status=held`, theo cursor đến hết; không cộng vào chi đã trả. Mỗi dòng nêu số tiền, ngày tạo/hết hạn, mở PO/chứng từ nguồn. Lỗi từng nguồn hiển thị riêng và có tải lại.
+
+### T11a5 — clock và truy vấn hữu hạn
+`GET /m/business-clock` (O/A/SM) trả `{today, now, money_max_range_days}` từ backend Clock, múi giờ Việt Nam. UI chờ tải, không dùng ngày máy cho mặc định/giới hạn nghiệp vụ. `MONEY_MAX_RANGE_DAYS` mặc định 366 ngày (bao gồm hai đầu); /m/statistics và /m/payments vượt giới hạn trả 400 VALIDATION_FAILED với lý do tiếng Việt. UI dùng cùng giới hạn trước khi gửi và giới hạn số ngày vẽ biểu đồ.
+Duyệt trong ngày gồm active/consumed theo created_at, loại revoked/superseded; tự chi theo thời điểm thực trả và phương thức ledger. Mỗi thẻ dòng tiền nêu phạm vi. Bản nháp chat được giữ khi chuẩn bị câu hỏi; khoản ghi sổ chưa rõ kết quả cho phép dừng khôi phục, giữ yêu cầu cũ để đối chiếu bảng kê trước khi tạo khoản mới.
+
+Payment history includes nullable `rail_txn_id` and `transfer_memo` from the owning ledger/intent. Missing historical metadata remains null; CSV exports empty cells.

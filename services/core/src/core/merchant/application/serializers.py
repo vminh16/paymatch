@@ -7,6 +7,8 @@ from typing import Any
 
 import psycopg
 
+from core.merchant.domain.question_display import humanize_question_text
+
 VN_TZ = timezone(timedelta(hours=7))
 
 
@@ -293,7 +295,7 @@ def build_full_invoice(
             {
                 "brief_id": brief_row["brief_id"],
                 "job_id": brief_row["job_id"],
-                "lines": list(brief_row["lines"]),
+                "lines": [{**line, "text": humanize_question_text(line["text"])} for line in brief_row["lines"]],
                 "cited_evidence": list(brief_row["cited_evidence"]),
                 "model": brief_row["model"],
                 "prompt_hash": brief_row["prompt_hash"],
@@ -345,7 +347,7 @@ def serialize_finding(row: dict[str, Any]) -> dict[str, Any]:
         "severity": row["severity"],
         "severity_reported": row["severity_reported"],
         "reason_codes": list(row["reason_codes"]),
-        "reason": row["reason"],
+        "reason": {**row["reason"], "text": humanize_question_text(row["reason"]["text"])},
         "evidence": list(row["evidence"]),
         "provenance": row["provenance"],
         "proposed_channel": row.get("proposed_channel"),

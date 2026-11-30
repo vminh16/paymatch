@@ -27,6 +27,7 @@ function fakeBackend(url: string, init?: RequestInit) {
   if (url.startsWith('/m/conversations?')) return reply(200, { items: [], next_cursor: null })
   if (url === '/m/conversations' && init?.method === 'POST') return reply(201, { conversation_id: 'con_uploaded' })
   if (url === '/m/conversations/con_uploaded') return reply(200, { conversation_id: 'con_uploaded', context: { invoice_id: 'inv_uploaded' }, status: 'open', messages: [] })
+  if (url === '/m/business-clock') return reply(200, {today:'2026-11-26',now:'2026-11-26T08:00:00Z',money_max_range_days:366})
   if (url === '/m/bots') return reply(200, [])
   if (url === '/m/me') return reply(200, { tenant: { tenant_id: 'ten_x', name: 'CÔNG TY TNHH CHUỖI LÁ XANH', tax_id: '0999000001' } })
   return reply(404, { code: 'NOT_FOUND' })
@@ -229,3 +230,33 @@ it.each(['clock', 'query', 'SSE'])('T10c5 detects expiry from %s while open and 
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
   expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Chưa gửi')
 })
+
+it('opens the selected statistics period as an unsent chief accountant question', async () => {
+  const fetch = vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/statistics?') ? reply(200, {
+    total_vnd: 0, gate_total_vnd: 0, prior_payables_total_vnd: 0, scope_note: 'Theo ngày trả.',
+    by_vendor: [], by_day: [], rejected: { count: 0, total_vnd: 0 }, rejected_invoices: [], payments: [], pending: { count: 0, total_vnd: 0 }, blocked: { count: 0, total_vnd: 0 }, pending_invoices: [], blocked_invoices: [],
+  }) : fakeBackend(url, init))
+  vi.stubGlobal('fetch', fetch)
+  sessionStorage.setItem('paymatch.session', JSON.stringify({ session_jwt: 'jwt', expires_at: '2999-01-01', user: { user_id: 'usr_lan', name: 'Lan', role: 'owner', store_ids: [] } }))
+  renderApp()
+  fireEvent.click(await screen.findByRole('button', { name: 'Tài khoản' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Thống kê chi tiêu' }))
+  fireEvent.change(await screen.findByLabelText('Từ ngày'), { target: { value: '2026-01-02' } })
+  fireEvent.change(screen.getByLabelText('Đến ngày'), { target: { value: '2026-02-03' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Nhờ trợ lý nhận xét' }))
+  expect((screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' }) as HTMLTextAreaElement).value).toContain('02/01/2026 đến 03/02/2026')
+  expect(fetch.mock.calls.some(([url, init]) => url === '/m/reports' || url === '/m/conversations' && init?.method === 'POST')).toBe(false)
+})
+
+ it('keeps an unsent draft reachable after opening a prepared report question', async () => {
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/business-clock' ? reply(200,{today:'2026-11-26',now:'2026-11-26T08:00:00Z',money_max_range_days:366}) : url.startsWith('/m/statistics?') ? reply(200,{payments:[],total_vnd:0,gate_total_vnd:0,prior_payables_total_vnd:0,pending:{count:0,total_vnd:0},blocked:{count:0,total_vnd:0},rejected:{count:0,total_vnd:0},by_vendor:[],by_day:[],pending_invoices:[],blocked_invoices:[],rejected_invoices:[]}) : fakeBackend(url, init)))
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button',{name:/Sign in to your store/})[0])
+  fireEvent.click(await screen.findByRole('button',{name:'Sign in as Nguyễn Thị Lan'}))
+  fireEvent.change(await screen.findByRole('textbox', {name:'Nhắn Kế toán trưởng'}),{target:{value:'Câu hỏi đang viết dở'}})
+  fireEvent.click(screen.getByRole('button',{name:'Tài khoản'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:'Thống kê chi tiêu'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Nhờ trợ lý nhận xét'}))
+  fireEvent.click(screen.getByRole('button',{name:/Quay lại bản nháp: Câu hỏi đang viết dở/}))
+  expect(screen.getByRole('textbox', {name:'Nhắn Kế toán trưởng'})).toHaveValue('Câu hỏi đang viết dở')
+ })

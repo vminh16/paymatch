@@ -1,3 +1,5 @@
+import { useBusinessClock } from '../api/money'
+import { displayText } from '../lib/display-text'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, Copy, Landmark, Lock, PackageCheck, Phone } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -178,7 +180,7 @@ type PreviewView = Pick<ApprovalPreview, 'channel' | 'amount_vnd' | 'gate_decisi
 type PrepareApproval = (payOn: string, result: Verification['result'] | null) => RenderSigning | Promise<RenderSigning | null>
 type RenderSigning = (summary: string, onCancel: () => void, onError: (error: string) => void) => ReactNode
 
-const actionError = (error: unknown) => error instanceof core.ApiError ? error.message : operationMessage(error)
+const actionError = (error: unknown) => error instanceof core.ApiError ? displayText(error.message) : operationMessage(error)
 const loadError = (error: unknown) => operationMessage(error, 'read')
 // A failed write outranks a failed load: only the write can leave the outcome unknown.
 const feedbackOf = (write: unknown, load: unknown) => write ? actionError(write) : load ? loadError(load) : null
@@ -230,7 +232,7 @@ function RealPendingDecision({ invoice }: { invoice: InvoiceView }) {
       preview={preview.data}
       onCancel={onCancel}
       onStale={(error) => {
-        setStaleError(error.message)
+        setStaleError(displayText(error.message))
         onCancel()
         void preview.refetch()
       }}
@@ -302,7 +304,8 @@ function RealApproveFlow({ invoice, preview, onCancel, onStale }: {
 }) {
   const qc = useQueryClient()
   const id = invoice.invoice_id
-  const [today] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const businessClock = useBusinessClock()
+  const today = businessClock.data?.today
   const payNow = useMutation({ mutationFn: () => payInvoiceNow(id) })
   const approve = useMutation({
     mutationFn: async ({ body, payToday }: { body: ApprovalInput; payToday: boolean }) => {
@@ -314,6 +317,7 @@ function RealApproveFlow({ invoice, preview, onCancel, onStale }: {
       }
     },
   })
+  if (!today) return <div><ErrorLine error={businessClock.error ? operationMessage(businessClock.error, 'read') : null} /><p role="status">Đang tải ngày nghiệp vụ…</p><Button onClick={() => businessClock.refetch()}>Tải lại ngày nghiệp vụ</Button></div>
   return <ApprovalForm
     preview={{ ...preview, payee: preview.payee && {
       ...preview.payee,
@@ -326,7 +330,7 @@ function RealApproveFlow({ invoice, preview, onCancel, onStale }: {
     onCancel={onCancel}
     prepare={async (payOn, result) => {
       const verification: Verification | undefined = result
-        ? { called_phone_on_file: true, result, at: new Date().toISOString() }
+        ? { called_phone_on_file: true, result, at: businessClock.data!.now }
         : undefined
       const p = verification ? await getApprovalPreview(id, verification) : preview
       if (
@@ -439,11 +443,11 @@ function GateLine({ decision, reasons }: { decision: string; reasons: { code: st
   const why = reasons.filter((r) => r.code !== 'APPROVAL_MISSING' || reasons.length === 1)
   return (
     <div className={cn('rounded-xl px-3 py-2.5 text-[13px]', decision === 'DENY' ? 'bg-red-soft text-red' : 'bg-ground')}>
-      <p className="font-medium">{decision === 'DENY' ? 'Payment Gate sẽ chặn khoản này' : 'Payment Gate: cần bạn duyệt'}</p>
+      <p className="font-medium">{decision === 'DENY' ? 'Cổng thanh toán PayMatch sẽ chặn khoản này' : 'Cổng thanh toán PayMatch: cần bạn duyệt'}</p>
       <ul className="mt-1 space-y-0.5 text-muted">
-        {why.map((r) => <li key={r.code} className={decision === 'DENY' ? 'text-red' : undefined}>{r.detail}</li>)}
+        {why.map((r) => <li key={r.code} className={decision === 'DENY' ? 'text-red' : undefined}>{displayText(r.detail)}</li>)}
       </ul>
-      {decision !== 'DENY' && <p className="mt-1 text-xs text-muted">Lúc chi, Gate kiểm lại toàn bộ; hóa đơn, người nhận hay số tiền đổi thì lần duyệt mất hiệu lực.</p>}
+      {decision !== 'DENY' && <p className="mt-1 text-xs text-muted">Lúc chi, cổng thanh toán PayMatch kiểm lại toàn bộ; hóa đơn, người nhận hay số tiền đổi thì lần duyệt mất hiệu lực.</p>}
     </div>
   )
 }
@@ -468,7 +472,7 @@ function Steps({ steps }: { steps: Step[] }) {
             {st.state === 'running' && <motion.span className="size-2 rounded-full bg-ink" animate={{ scale: [0.6, 1, 0.6] }} transition={{ duration: 1.1, repeat: Infinity }} />}
           </span>
           <span className={cn('text-[13px] leading-[19px]', st.state === 'todo' && 'text-muted')}>
-            {st.label}
+            {displayText(st.label)}
             {st.meta && <span className="block text-xs text-muted">{st.meta}</span>}
           </span>
         </li>
@@ -491,7 +495,7 @@ function SandboxPaymentProgress({ invoice }: { invoice: Invoice }) {
     steps={[
       { label: approval?.method === 'mandate' ? `Tự duyệt theo quy tắc chi tiền v${approval.mandate_version}` : approval?.method === 'bulk' ? 'Bạn duyệt hàng loạt' : 'Bạn duyệt (đã xác thực)', meta: approval && shortTime(approval.created_at), state: 'done' },
       { label: future ? `Hẹn trả ${dayLabel(due)}` : 'Đến ngày trả', meta: future ? 'Thủ quỹ xếp theo hạn trả để giữ tiền trong ví lâu nhất' : undefined, state: stepState(!future, false) },
-      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: stepState(!!live, !future && !live) },
+      { label: 'Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức', meta: live?.authorized_at ? shortTime(live.authorized_at) : undefined, state: stepState(!!live, !future && !live) },
       { label: `${CHANNEL[live?.channel ?? approval?.channel ?? 'bank_transfer']} qua MoMo`, meta: live ? `Nội dung: ${live.transfer_memo}` : undefined, state: stepState(live?.status === 'settled', invoice.status === 'paying') },
     ]}
     error={error}
@@ -522,7 +526,7 @@ function RealPaymentProgress({ invoice }: { invoice: MerchantInvoiceView }) {
     steps={[
       { label: approved ? APPROVAL_LABEL[approved.method] : auto ? 'Chờ tự duyệt theo quy tắc chi tiền' : 'Đã duyệt', meta: approved ? merchantTime(approved.created_at) : undefined, state: stepState(!!approved || !auto, false) },
       { label: scheduled_for ? `Hẹn trả ${dayLabel(scheduled_for)}` : 'Đến ngày trả', state: stepState(dateReached, false) },
-      { label: 'Payment Gate kiểm lại và giữ chỗ hạn mức', state: stepState(authorized, payment?.status === 'created') },
+      { label: 'Cổng thanh toán PayMatch kiểm lại và giữ chỗ hạn mức', state: stepState(authorized, payment?.status === 'created') },
       { label: payment ? `${CHANNEL[payment.channel]} qua MoMo` : 'Chi qua MoMo', state: stepState(settled, executing) },
     ]}
     error={action.error ? actionError(action.error) : null}
@@ -560,7 +564,6 @@ function SandboxReceipt({ invoice }: { invoice: Invoice }) {
     account={acc?.kind === 'card_merchant' ? `Thẻ ảo, cửa hàng ${acc.merchant_id}` : `${acc?.bank_name} ${acc?.account_number}`}
     channel={CHANNEL[entry.channel]}
     memo={entry.memo}
-    transactionId={entry.rail_txn_id}
     time={`${shortTime(entry.at)} ${fmtDate(entry.at.slice(0, 10))}`}
     balance={entry.balance_after_vnd}
   />
@@ -574,16 +577,15 @@ function RealReceipt({ invoice: { payment, approval } }: { invoice: MerchantInvo
   />
 }
 
-function Receipt({ amount, payee, account, channel, memo, transactionId, time, balance, approved }: {
+function Receipt({ amount, payee, account, channel, memo, time, balance, approved }: {
   amount?: number; payee?: string; account?: string; channel?: string; memo?: string
-  transactionId?: string; time?: string; balance?: number; approved?: string
+  time?: string; balance?: number; approved?: string
 }) {
   const rows: [string, ReactNode][] = []
   if (payee !== undefined) rows.push(['Người nhận', payee])
   if (account !== undefined) rows.push(['Tài khoản', account])
   if (channel !== undefined) rows.push(['Kênh', channel])
   if (memo !== undefined) rows.push(['Nội dung', memo])
-  if (transactionId !== undefined) rows.push(['Mã giao dịch', <span key="txn" className="tabular-nums">{transactionId}</span>])
   if (time !== undefined) rows.push(['Thời gian', time])
   if (balance !== undefined) rows.push(['Số dư sau', <span key="balance" className="tabular-nums">{vnd(balance)}</span>])
   if (approved !== undefined) rows.push(['Phê duyệt', approved])
@@ -745,7 +747,7 @@ function Unlock({ invoice, renderReject, accountChange, escrow }: {
   if (rejecting && renderReject) return renderReject(() => setRejecting(false))
   return (
     <div className="space-y-3">
-      <Notice tone="red" icon={<Lock size={15} />}>{way ? UNLOCK_TEXT[way] : 'Hóa đơn đang bị khóa'}. Payment Gate không cho chi hóa đơn đỏ, kể cả khi bạn bấm duyệt.</Notice>
+      <Notice tone="red" icon={<Lock size={15} />}>{way ? UNLOCK_TEXT[way] : 'Hóa đơn đang bị khóa'}. Cổng thanh toán PayMatch không cho chi hóa đơn đỏ, kể cả khi bạn bấm duyệt.</Notice>
       {way === 'account_change' && accountChange}
       {way === 'escrow' && escrow}
       {renderReject && <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>}
@@ -980,7 +982,8 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
   const owner = readSession()?.user.role === 'owner'
   const { vendor_id: vendorId, purchase_order_id: poId } = invoice
   const known = !!vendorId && !invoice.reason_codes.includes('UNKNOWN_VENDOR')
-  const [today] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const businessClock = useBusinessClock()
+  const today = businessClock.data?.today
   const [expiresOn, setExpiresOn] = useState('')
   const [accountSigning, setAccountSigning] = useState<{ id: string; note: string; actionHash: string } | null>(null)
   const [escrowSigning, setEscrowSigning] = useState(false)
@@ -1012,6 +1015,7 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
     mutationFn: ({ id, note }: { id: string; note: string }) => previewVendorVerification(id, note),
     onSuccess: ({ action_hash }, { id, note }) => setAccountSigning({ id, note, actionHash: action_hash }),
   })
+  if (!today) return <div><ErrorLine error={businessClock.error ? operationMessage(businessClock.error, 'read') : null} /><p role="status">Đang tải ngày nghiệp vụ…</p><Button onClick={() => businessClock.refetch()}>Tải lại ngày nghiệp vụ</Button></div>
   if (!known) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
   if (!poId) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
   const message = feedbackOf(write.error, previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error)
@@ -1109,7 +1113,7 @@ function EscrowSetup({ po, account, pending, expiresOn, preview, busy, error, ac
       ))}
       {account && preview && (renderEscrowSigning?.() ?? (
         <>
-          {preview.gate_decision === 'DENY' && <Notice tone="red">{preview.gate_reasons.map((r) => r.detail).join(' ')}</Notice>}
+          {preview.gate_decision === 'DENY' && <Notice tone="red">{preview.gate_reasons.map((r) => displayText(r.detail)).join(' ')}</Notice>}
           {expiryField}
           <Button variant="primary" className="w-full" disabled={preview.gate_decision === 'DENY' || busy || !onStartEscrow} onClick={onStartEscrow}>
             <Landmark size={15} aria-hidden /> Đặt cọc tạm giữ {vnd(preview.amount_vnd)}

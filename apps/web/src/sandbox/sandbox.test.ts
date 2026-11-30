@@ -174,28 +174,3 @@ describe('reject and alerts', () => {
 
 
 })
-
-describe('account, reports and expense records', () => {
-  it('spending report for the month adds settled payments by vendor, and what was stopped', () => {
-    const r = core.spendingReport('2026-11-01', core.getState().today)
-    expect(r.paid_vnd).toBe(204_550_000)
-    expect(r.payment_count).toBe(17)
-    expect(r.by_vendor[0]).toEqual({ vendor_id: 'ven_veg', amount_vnd: 65_400_000 })
-    expect(r.stopped).toEqual({ count: 2, amount_vnd: 41_904_000 })
-    expect(r.by_day).toHaveLength(26)
-    expect(r.price_changes).toContain('inv_cups_0412')
-    expect(r.expenses_vnd).toBe(600_000)
-  })
-
-  it('an expense record is stored, never paid, and bad input is refused by field', () => {
-    const balance = core.getState().balance_vnd
-    core.recordExpense({ store_id: 'st_q2', amount_vnd: 250_000, payee_name: ' Chợ Bến Thành ', reason: 'Mua chanh gấp', spent_on: core.getState().today }, 'Nguyễn Ngọc Lan')
-    expect(core.getState().expenses[0]).toMatchObject({ payee_name: 'Chợ Bến Thành', recorded_by: 'Nguyễn Ngọc Lan' })
-    expect(core.getState().balance_vnd).toBe(balance)
-    const bad = (patch: object) => () => core.recordExpense({ store_id: null, amount_vnd: 1, payee_name: 'A', reason: 'B', spent_on: '2026-11-01', ...patch }, 'x')
-    expect(bad({ amount_vnd: 0 })).toThrow('amount_vnd')
-    expect(bad({ payee_name: ' ' })).toThrow('payee_name')
-    expect(bad({ spent_on: '2026-12-01' })).toThrow('spent_on')
-    expect(bad({ store_id: 'st_nope' })).toThrow('store_id')
-  })
-})

@@ -198,7 +198,6 @@ export type Suspension = { vendor_id: string; reason_codes: string[]; source_inv
 
 export type NotificationKind = 'cross_alert_affected' | 'payment_failed' | 'daily_summary' | 'verification_needed' | 'escrow_expiring' 
 export type User = { user_id: string; name: string; role: 'owner' | 'accountant' | 'store_manager'; store_ids: string[] }
-export type ExpenseRecord = { expense_id: string; store_id: string | null; amount_vnd: number; payee_name: string; reason: string; spent_on: string; recorded_by: string; created_at: string }
 
 export type SandboxNotification = { notification_id: string; kind: NotificationKind; invoice_ids: string[]; title: string; body: string; read_at: string | null; created_at: string }
 

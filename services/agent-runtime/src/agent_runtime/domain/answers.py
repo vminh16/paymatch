@@ -181,7 +181,7 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
                         balance = source["balance_vnd"]
                         if not any(parse_number(token) == balance for token in digit_tokens(parsed.text)):
                             parsed.text += "\nSố dư ví: " + format(balance, ",").replace(",", ".") + "đ."
-            if (re.search(r"đang chờ|chờ duyệt|khoản chờ|bị chặn", parsed.text, re.I)
+            if ((parsed.text != original_text or re.search(r"đang chờ|chờ duyệt|khoản chờ", parsed.text, re.I))
                     and not re.search(r"không phải (?:là )?khoản (?:chờ duyệt|đang chờ)", parsed.text, re.I)):
                 if not re.search(r"không có khoản (?:chờ duyệt|đang chờ)", parsed.text, re.I):
                     parsed.text += "\nKhông có khoản chờ duyệt để so sánh với số dư."

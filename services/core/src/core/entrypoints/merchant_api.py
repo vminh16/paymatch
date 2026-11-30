@@ -1058,7 +1058,7 @@ def create_merchant_app(
             return gate_adapter.evaluate_invoice(invoice_id=invoice_id, tenant_id=tenant_id)
         except UpstreamToolError as exc:
             raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable",
-                               "Không kết nối được Payment Gate.") from exc
+                               "Không kết nối được cổng thanh toán PayMatch.") from exc
 
     def batch_job(conn: psycopg.Connection, tenant_id: str, invoice_id: str) -> str | None:
         row = conn.execute(
@@ -1653,7 +1653,7 @@ def create_merchant_app(
         except UpstreamToolError as exc:
             raise ProblemError(
                 503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable",
-                f"Không kết nối được Payment Gate: {exc.detail}",
+                f"Không kết nối được cổng thanh toán PayMatch: {exc.detail}",
             ) from exc
         return ev, action_hash("create_escrow", purchase_order_id, payload_hash_approval(ev.intent_hash, None))
 
@@ -1737,7 +1737,7 @@ def create_merchant_app(
             )
             if ev.decision == "DENY":
                 raise ProblemError(
-                    422, "GATE_DENIED", "Payment Gate denied escrow", "Payment Gate từ chối tạo cọc này.",
+                    422, "GATE_DENIED", "Payment Gate denied escrow", "Cổng thanh toán PayMatch từ chối tạo cọc này.",
                     gate_reasons=ev.reasons,
                 )
             claims = _verify_step_up_proof(verifier, principal, body.auth_proof, expected_ah)
@@ -1753,7 +1753,7 @@ def create_merchant_app(
         except UpstreamToolError as exc:
             # shortcut: an ambiguous Gate timeout can leave an escrow without a link; add reconciliation by approval_id.
             raise ProblemError(
-                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được Payment Gate: {exc.detail}",
+                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được cổng thanh toán PayMatch: {exc.detail}",
             ) from exc
         with database.connect(role="merchant", tenant_id=tenant_id) as conn:
             if "escrow_id" not in escrow:
@@ -1763,7 +1763,7 @@ def create_merchant_app(
                 )
                 conn.commit()
                 raise ProblemError(
-                    422, "GATE_DENIED", "Payment Gate denied escrow", "Payment Gate từ chối tạo cọc này.",
+                    422, "GATE_DENIED", "Payment Gate denied escrow", "Cổng thanh toán PayMatch từ chối tạo cọc này.",
                     gate_reasons=escrow.get("gate_reasons", []),
                 )
             conn.execute(
@@ -1787,7 +1787,7 @@ def create_merchant_app(
             return gate_adapter.get_escrow(escrow_id=escrow_id)
         except UpstreamToolError as exc:
             raise ProblemError(
-                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được Payment Gate: {exc.detail}",
+                503, "UPSTREAM_UNAVAILABLE", "Payment Gate unavailable", f"Không kết nối được cổng thanh toán PayMatch: {exc.detail}",
             ) from exc
 
     @app.get("/m/escrows", response_model=merchant_models.EscrowPage)
@@ -2264,7 +2264,7 @@ def create_merchant_app(
                     503,
                     "UPSTREAM_UNAVAILABLE",
                     "Payment Gate unavailable",
-                    f"Không kết nối được Payment Gate để xem trước điều kiện chi: {exc.detail}",
+                    f"Không kết nối được cổng thanh toán PayMatch để xem trước điều kiện chi: {exc.detail}",
                 ) from exc
 
             payee_obj = None
@@ -2431,7 +2431,7 @@ def create_merchant_app(
                     503,
                     "UPSTREAM_UNAVAILABLE",
                     "Payment Gate unavailable",
-                    f"Không kết nối được Payment Gate: {exc.detail}",
+                    f"Không kết nối được cổng thanh toán PayMatch: {exc.detail}",
                 ) from exc
 
             if ev.decision == "DENY":
@@ -2439,7 +2439,7 @@ def create_merchant_app(
                     422,
                     "GATE_DENIED",
                     "Payment Gate denied approval",
-                    "Payment Gate từ chối cho phép duyệt hóa đơn này.",
+                    "Cổng thanh toán PayMatch từ chối cho phép duyệt hóa đơn này.",
                     gate_reasons=ev.reasons,
                 )
 
@@ -3827,6 +3827,9 @@ def create_merchant_app(
                 status_code=200,
                 content={"reset_at": fmt_ts(clk.now()), "counts": counts},
             )
+
+    from core.entrypoints.merchant_money import install_money_routes
+    install_money_routes(app, settings=cfg, database=database, gate=gate_adapter, sim=sim_adapter, clock=clk, require_roles=require_roles)
 
     return app
 

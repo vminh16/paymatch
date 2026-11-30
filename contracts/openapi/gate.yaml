@@ -198,6 +198,7 @@ paths:
       operationId: listSettledPayments
       x-allowed-callers:
       - internal-api
+      - merchant-api
       summary: Các khoản thực trả của tenant, gồm giải ngân cọc
       description: Toàn bộ khoản settled / escrow_released có invoice_id; không phân
         trang, không gồm giữ cọc, hoàn tiền, thất bại hay intent đang chạy. Core dùng
@@ -228,11 +229,12 @@ paths:
     get:
       operationId: getDailyBudget
       x-allowed-callers:
+        - merchant-api
         - core-worker
         - internal-api
       summary: Đọc ngân sách tự chi và tổng chi trong ngày của tenant
       description: |
-        Bên gọi được phép: `core-worker`, `internal-api` (tool `spending_limits`).
+        Bên gọi được phép: `merchant-api` (bảng hạn mức chỉ-đọc), `core-worker`, `internal-api` (tool `spending_limits`).
         `auto_pay_limit_vnd` = `min(mandate.limits.per_day_vnd, platform_limits.auto_pay_per_day_vnd)`.
       tags: [Budgets]
       parameters:
@@ -1295,6 +1297,16 @@ components:
             - channel
             - settled_at
             properties:
+              rail_txn_id:
+                description: Mã giao dịch thực từ rail; null khi nguồn lịch sử không có.
+                type: [string, 'null']
+              transfer_memo:
+                description: Nội dung chuyển khoản từ intent; null khi nguồn không có.
+                type: [string, 'null']
+              approval_method:
+                description: Phương thức từ payment_intents cùng tenant; null cho giải ngân cọc không có intent hoặc lịch sử thiếu nguồn.
+                type: [string, 'null']
+                enum: [single, bulk, mandate, null]
               payment_id:
                 type: string
               payment_intent_id:

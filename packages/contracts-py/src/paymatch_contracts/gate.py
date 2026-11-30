@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 from datetime import date as date_aliased
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AnyUrl, AwareDatetime, BaseModel, ConfigDict, Field
+
+
+class ApprovalMethod(Enum):
+    single = 'single'
+    bulk = 'bulk'
+    mandate = 'mandate'
+    NoneType_None = None
+
 
 type MoneyVnd = Annotated[
     int,
@@ -318,6 +326,22 @@ class SettledPayment(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    rail_txn_id: Annotated[
+        str | None,
+        Field(
+            description='Mã giao dịch thực từ rail; null khi nguồn lịch sử không có.'
+        ),
+    ] = None
+    transfer_memo: Annotated[
+        str | None,
+        Field(description='Nội dung chuyển khoản từ intent; null khi nguồn không có.'),
+    ] = None
+    approval_method: Annotated[
+        ApprovalMethod | None,
+        Field(
+            description='Phương thức từ payment_intents cùng tenant; null cho giải ngân cọc không có intent hoặc lịch sử thiếu nguồn.'
+        ),
+    ] = None
     payment_id: str
     payment_intent_id: str | None
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]

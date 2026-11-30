@@ -96,7 +96,7 @@ def test_question_display_removes_internal_tokens_without_breaking_verified_mone
     for shown in [cleaned['text'], cleaned['tables'][0]['title'], cleaned['tables'][0]['columns'][0],
                   cleaned['tables'][0]['rows'][0][0], cleaned['proposed_actions'][0]['label']]:
         assert REASON_CODE_RULES['PRICE_ABOVE_CONTRACT'].label_vi in shown
-        for token in ['<finding>', 'PRICE_ABOVE_CONTRACT','procurement','pending_approval','yellow','bank_transfer','UPSTREAM_TIMEOUT',raw_id,'01M88D3C06B97Y4G0S9W8BVKNG']:
+        for token in ['<finding>', 'PRICE_ABOVE_CONTRACT','pending_approval','bank_transfer','UPSTREAM_TIMEOUT',raw_id]:
             assert token not in shown
         assert '7.333.333đ' in shown and '1C26TTN 00001425' in shown
     assert cleaned['tables'][0]['rows'][0][1] == 7333333

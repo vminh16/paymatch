@@ -67,13 +67,13 @@ STATUS_LABELS = {
     "ingest": "Tiếp nhận hóa đơn",
     "system": "Hệ thống",
 }
-_ID = re.compile(r"\b(?:[a-z][a-z0-9]*_)?[0-9A-HJKMNP-TV-Z]{26}\b", re.I)
+_ID = re.compile(r"\b(?:inv|ven|usr|ten|job|pay|pit|apr|exp|sto|wal|cnv|cmg|cmn|tcl|bot|tool|esc|acc|man|vvf|vac|po|grn|doc|msg)_[0-9A-HJKMNP-TV-Z]{26}\b", re.I)
 # A tag must start with an XML name, and attributes must have quoted values.
 _TAG = re.compile(
     r"</?[A-Za-z_][\w:.-]*(?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:\"[^\"]*\"|'[^']*'))*\s*/?>"
     r"|<!--.*?-->|<\?.*?\?>", re.S,
 )
-_INTERNAL = re.compile(r"\b(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z]+(?:_[a-z0-9]+)+)\b")
+
 BOT_LABELS = {
     "chief-accountant": "Kế toán trưởng",
     "procurement": "Thu mua",
@@ -125,32 +125,34 @@ def humanize_question_text(
     text: str, *, labels: Mapping[str, str] | None = None, business_names: tuple[str, ...] = ()
 ) -> str:
     """Remove ids/tags and replace catalogue tokens without changing money or document numbers."""
-    jargon = {"Gate": "PayMatch", "baseline": "mức thông thường", "mandate": "ủy quyền tự chi",
-              "escrow": "cọc tạm giữ", "queue": "hàng chờ", "tool": "công cụ"}
-    # Names from table columns and explicit name phrases take precedence over jargon.
-    names = sorted({n for n in (*business_names, *(labels or {}).values()) if n}, key=len, reverse=True)
-    protected = "|".join(re.escape(n) for n in names)
-    name_phrase = r"(?i:(?:công ty|nhà cung cấp|NCC|mặt hàng|sản phẩm))\s+[^,;.!?\n|]+"
-    pattern = (rf"(?P<name>{protected + '|' if protected else ''}{name_phrase})|"
-               r"(?<![\w-])(?P<term>Gate|baseline|mandate|escrow|queue|tool)(?![\w-])")
-    text = re.sub(pattern, lambda m: m[0] if m["name"] else jargon[m["term"]], text)
+    text = re.sub(r"bản ghi thiếu số đo", "khoản điện nước chưa có chỉ số sử dụng trong tháng", text, flags=re.I)
+    atoms: list[str] = []
+
+    def protect(match):
+        atoms.append(match[0])
+        return f"\ue000{len(atoms) - 1}\ue001"
+
+    text = re.sub(r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|[\w+-]+(?:\.[\w-]+)+", protect, text, flags=re.I)
+    for name in sorted({n for n in (*business_names, *(labels or {}).values()) if n}, key=len, reverse=True):
+        text = re.sub(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", protect, text)
+    text = re.sub(r"(?<=Bot )system(?![\w-])", "Hệ thống", text)
+    text = re.sub(r"\bPayment Gate\b", "cổng thanh toán PayMatch", text)
+    text = re.sub(r"(mức độ\s+)(green|yellow|red)\b", lambda m: m[1] + {"green": "xanh", "yellow": "vàng", "red": "đỏ"}[m[2]], text)
     text = format_answer_dates(text)
     text = re.sub(r"&lt;.*?&gt;", lambda m: _TAG.sub(" ", unescape(m[0])), text)
+    text = re.sub(r"<bot>\s*([\w-]+)\s*</bot>", lambda m: (labels or {}).get(m[1], BOT_LABELS.get(m[1], m[1])), text)
     text = _TAG.sub(" ", _ID.sub("", text))
-    # Ordinary English enum words are ambiguous inside names and prose.
-    for token, label in STATUS_LABELS.items():
-        if "_" not in token and token not in BOT_LABELS:
-            text = re.sub(
-                rf"(^\s*|[|(]\s*){re.escape(token)}(?=\s*(?:$|[|)]))",
-                lambda m: m[1] + label, text,
-            )
     catalog = {
+        "invoice_account_match": "Đối chiếu tài khoản hóa đơn",
+        "not_in_registry": "không có trong danh bạ",
+        "delta_pct": "chênh lệch phần trăm",
+        "out_of_range": "ngoài mức thông thường",
         **{c.value: "Chưa có dữ liệu" for c in (*ProblemCode, *ToolErrorCode)},
         **{k: v for k, v in STATUS_LABELS.items() if "_" in k},
-        **BOT_LABELS,
+        **{k: v for k, v in BOT_LABELS.items() if "-" in k},
         **TOOL_LABELS,
-        **{c: r.label_vi for c, r in REASON_CODE_RULES.items()},
-        **(labels or {}),
+        **{c: r.label_vi for c, r in REASON_CODE_RULES.items() if c != "OK"},
+        **{k: v for k, v in (labels or {}).items() if k not in BOT_LABELS or "-" in k},
     }
     pattern = re.compile(
         r"(?<![\w-])(?:"
@@ -158,7 +160,8 @@ def humanize_question_text(
         + r")(?![\w-])"
     )
     text = pattern.sub(lambda m: catalog[m[0]], text)
-    text = _INTERNAL.sub("chưa xác định", _TAG.sub(" ", _ID.sub("", text)))
+    text = _TAG.sub(" ", _ID.sub("", text))
+    text = re.sub(r"\ue000(\d+)\ue001", lambda m: atoms[int(m[1])], text)
     return re.sub(r"[ \t]+", " ", text)
 
 
@@ -167,7 +170,7 @@ def humanize_question_answer(
 ) -> dict[str, Any]:
     """Only display strings change; tool_call_id, target_ids and action kinds still resolve normally."""
 
-    name_columns = {"ncc", "nhà cung cấp", "tên nhà cung cấp", "mặt hàng", "tên mặt hàng", "sản phẩm"}
+    name_columns = {"ncc", "tên ncc", "nhà cung cấp", "tên nhà cung cấp", "mặt hàng", "tên mặt hàng", "sản phẩm", "quán", "tên quán", "người nhận", "lý do", "email", "tệp", "số hóa đơn", "ký hiệu", "tài khoản", "tin nhắn"}
     business_names = tuple(
         cell for table in answer.get("tables", []) for row in table["rows"]
         for column, cell in zip(table["columns"], row)
@@ -188,7 +191,13 @@ def humanize_question_answer(
             t,
             title=show(t.get("title")),
             columns=[show(c) for c in t["columns"]],
-            rows=[[show(c) for c in row] for row in t["rows"]],
+            rows=[[
+                c if index < len(t["columns"]) and t["columns"][index].lower() in name_columns
+                else (labels or {}).get(c, BOT_LABELS.get(c, show(c))) if isinstance(c, str) and index < len(t["columns"]) and t["columns"][index].lower() in {"bot", "trợ lý"}
+                else STATUS_LABELS.get(c, show(c)) if isinstance(c, str) and index < len(t["columns"]) and t["columns"][index].lower() in {"trạng thái", "kênh", "nguồn", "loại hóa đơn", "vai trò"}
+                else show(c)
+                for index, c in enumerate(row)
+            ] for row in t["rows"]],
         )
         for t in answer.get("tables", [])
     ]

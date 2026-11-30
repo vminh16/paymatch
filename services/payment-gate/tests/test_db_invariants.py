@@ -1126,11 +1126,14 @@ def test_db_escrow_atomic_idempotency_tenant_mismatch_and_review_only_release(db
 
 @pytest.mark.db
 def test_db_payment_read_projection_uses_only_settled_entries_with_tenant_filter(db_env):
-    admin_url, gate_url, client, _, _, _, _ = db_env
+    admin_url, gate_url, client, service, _, _, _ = db_env
+    _seed_invoice_and_approval(admin_url, invoice_id=INV_COFFEE, approval_id=APV_01, amount_vnd=26_500_000)
+    intent = service.create_intent(invoice_id=INV_COFFEE, approval_id=APV_01).intent
+    service.execute_intent(payment_intent_id=intent.payment_intent_id)
     # Actual ledger rows exercise the production PostgreSQL projection, including escrow release.
     with psycopg.connect(gate_url) as conn:
         for index, (tenant, kind, invoice) in enumerate([
-            (TENANT_A,'settled',INV_COFFEE),(TENANT_A,'escrow_released',INV_SYRUP),
+            (TENANT_A,'escrow_released',INV_SYRUP),
             (TENANT_A,'escrow_held',INV_COFFEE),(TENANT_A,'escrow_refunded',INV_COFFEE),
             (TENANT_A,'failed',INV_COFFEE),(TENANT_A,'escrow_failed',INV_COFFEE),
             (TENANT_B,'settled',INV_B), (TENANT_A,'settled',None),
@@ -1141,4 +1144,10 @@ def test_db_payment_read_projection_uses_only_settled_entries_with_tenant_filter
     response = client.get('/gate/payments',params={'tenant_id':TENANT_A},headers={'X-Service-Key':SERVICE_KEYS['internal-api']})
     assert response.status_code == 200, response.text
     assert {p['invoice_id'] for p in response.json()['payments']} == {INV_COFFEE,INV_SYRUP}
-    assert sum(p['amount_vnd'] for p in response.json()['payments']) == 200
+    assert sum(p['amount_vnd'] for p in response.json()['payments']) == 26_500_100
+    payments = {p['invoice_id']: p for p in response.json()['payments']}
+    assert payments[INV_COFFEE]['approval_method'] == 'mandate'
+    assert payments[INV_COFFEE]['transfer_memo'] == intent.transfer_memo
+    assert payments[INV_COFFEE]['rail_txn_id']
+    assert payments[INV_SYRUP]['transfer_memo'] is None
+    assert payments[INV_SYRUP]['approval_method'] is None

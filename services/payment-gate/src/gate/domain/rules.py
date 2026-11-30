@@ -380,7 +380,7 @@ def evaluate_invoice(
             GateReasonItem(
                 code=GateReasonCode.POLICY_UNAVAILABLE,
                 layer=GateReasonLayer.platform_policy,
-                detail="Không đọc được cấu hình policy/kill switch; Payment Gate từ chối theo nguyên tắc fail-closed.",
+                detail="Không đọc được cấu hình policy/kill switch; Cổng thanh toán PayMatch từ chối theo nguyên tắc fail-closed.",
             )
         )
 
@@ -662,7 +662,7 @@ def validate_intent_authorization(
             GateReasonItem(
                 code=GateReasonCode.POLICY_UNAVAILABLE,
                 layer=GateReasonLayer.platform_policy,
-                detail="Không đọc được cấu hình policy/kill switch; Payment Gate từ chối theo nguyên tắc fail-closed.",
+                detail="Không đọc được cấu hình policy/kill switch; Cổng thanh toán PayMatch từ chối theo nguyên tắc fail-closed.",
             )
         )
 
@@ -963,7 +963,7 @@ def evaluate_escrow_hold(
             GateReasonItem(
                 code=GateReasonCode.POLICY_UNAVAILABLE,
                 layer=GateReasonLayer.platform_policy,
-                detail="Không đọc được cấu hình policy/kill switch; Payment Gate từ chối theo nguyên tắc fail-closed.",
+                detail="Không đọc được cấu hình policy/kill switch; Cổng thanh toán PayMatch từ chối theo nguyên tắc fail-closed.",
             )
         )
 

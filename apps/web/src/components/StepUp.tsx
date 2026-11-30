@@ -1,3 +1,4 @@
+import { displayText } from '../lib/display-text'
 import { ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { operationMessage } from '../api/operation-errors'
@@ -25,7 +26,7 @@ export function RealStepUp(props: Props<string>) {
 }
 
 function stepUpError(error: unknown, context: 'read' | 'write' | 'challenge' = 'read') {
-  return error instanceof core.ApiError ? error.message : operationMessage(error, context)
+  return error instanceof core.ApiError ? displayText(error.message) : operationMessage(error, context)
 }
 
 // MoMo step-up for one action_hash: the proof only signs exactly what the owner saw.

@@ -108,7 +108,7 @@ class PaymentGateService:
         policy = self._read.load_policy_state()
         if not policy.available or policy.platform_limits is None:
             raise PolicyUnavailableError(
-                "Không đọc được cấu hình policy/kill switch; Payment Gate từ chối theo nguyên tắc fail-closed."
+                "Không đọc được cấu hình policy/kill switch; Cổng thanh toán PayMatch từ chối theo nguyên tắc fail-closed."
             )
         return policy
 

@@ -1,11 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { dayLabel, millions, shortTime, vnd } from './format'
 
 describe('shortTime', () => {
-  const now = new Date(2026, 10, 26, 15, 0)
-  it('shows the clock for today', () => expect(shortTime(new Date(2026, 10, 26, 9, 5).toISOString(), now)).toBe('09:05'))
-  it('says yesterday', () => expect(shortTime(new Date(2026, 10, 25, 23, 0).toISOString(), now)).toBe('Hôm qua'))
-  it('shows the date for older', () => expect(shortTime(new Date(2026, 10, 20, 9, 0).toISOString(), now)).toBe('20/11'))
+  it('labels a missing timestamp without inventing a date', () => expect(shortTime('')).toBe('Chưa có thời gian cập nhật'))
+  it('shows the source date without inferring a business day from the device', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-26T10:00:00Z'))
+    try { expect(shortTime('2026-11-26T02:05:00Z')).toBe('26/11') } finally { vi.useRealTimers() }
+  })
+  const now = new Date('2026-11-26T15:00:00+07:00')
+  it('shows the clock for today', () => expect(shortTime('2026-11-26T02:05:00Z', now)).toBe('09:05'))
+  it('says yesterday', () => expect(shortTime('2026-11-25T16:00:00Z', now)).toBe('Hôm qua'))
+  it('shows the date for older', () => expect(shortTime('2026-11-20T02:00:00Z', now)).toBe('20/11'))
 })
 
 describe('vnd', () => {

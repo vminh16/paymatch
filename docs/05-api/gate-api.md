@@ -7,7 +7,7 @@ Mọi endpoint nghiệp vụ cần `X-Service-Key`, khóa riêng cho từng bên
 | Endpoint | merchant-api | core-worker | internal-api (tool) | console-api |
 |---|---|---|---|---|
 | `POST /gate/evaluate` | ✓ | ✓ | ✓ | |
-| `GET /gate/budgets/{tenant_id}/{date}` | | ✓ | ✓ | |
+| `GET /gate/budgets/{tenant_id}/{date}` | ✓ | ✓ | ✓ | |
 | `POST /gate/intents`, `:execute`, `:cancel` | | ✓ | | |
 | `GET /gate/intents/{id}`, `GET /gate/intents` | ✓ | ✓ | | `GET /gate/intents/{id}` chỉ từ handler tra bằng chứng có ticket |
 | `POST /gate/escrows` | ✓ | | | |
@@ -73,4 +73,12 @@ Kênh `virtual_card`: `:execute` gọi `POST /sim/rails/cards` với `merchant_i
 
 ## 7. Khoản thực trả cho hỏi đáp
 
-`GET /gate/payments?tenant_id=…` chỉ cho `internal-api`, ServiceKeyAuth: `{payments: [{payment_id, payment_intent_id: string|null, invoice_id, amount_vnd, channel, settled_at}]}`. Trả **toàn bộ** khoản settled và escrow_released có hóa đơn của tenant; không phân trang, không trả giữ cọc/hoàn tiền/thất bại/hủy/đang chạy. Core không đọc schema ledger. Tập đầy đủ cho phép core chống trùng công nợ cũ kể cả khi ngày thanh toán hai nguồn khác nhau; core lọc ngày VN, vendor và phạm vi quán, gắn nhãn nguồn.
+`GET /gate/payments?tenant_id=…` cho `internal-api` và `merchant-api`, ServiceKeyAuth: `{payments: [{payment_id, payment_intent_id: string|null, invoice_id, amount_vnd, channel, settled_at}]}`. Trả **toàn bộ** khoản settled và escrow_released có hóa đơn của tenant; không phân trang, không trả giữ cọc/hoàn tiền/thất bại/hủy/đang chạy. Core không đọc schema ledger. Tập đầy đủ cho phép core chống trùng công nợ cũ kể cả khi ngày thanh toán hai nguồn khác nhau; core lọc ngày VN, vendor và phạm vi quán, gắn nhãn nguồn.
+
+T11a: `GET /gate/payments` cho phép `internal-api` và `merchant-api`, cùng nguồn settled/escrow_released; chỉ đọc.
+
+T11a2: merchant-api được đọc ngân sách ngày để phục vụ `/m/auto-pay-budget` cho O/A, không được giữ chỗ, tạo hay thực thi intent.
+
+T11a5: /gate/payments trả approval_method từ ledger.payment_intents qua LEFT JOIN theo payment_intent_id và tenant_id (null cho giải ngân cọc không có intent hoặc lịch sử thiếu nguồn); tổng tự chi không phụ thuộc trạng thái approval hiện tại.
+
+Payment history includes nullable `rail_txn_id` and `transfer_memo` from the owning ledger/intent. Missing historical metadata remains null; CSV exports empty cells.

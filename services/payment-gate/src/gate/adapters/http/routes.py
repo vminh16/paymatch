@@ -107,7 +107,7 @@ def evaluate_payment_policy(
 
 @router.get(
     "/payments", response_model=SettledPaymentsResponse, tags=["Payments"],
-    dependencies=[Depends(require_caller("internal-api"))],
+    dependencies=[Depends(require_caller("internal-api", "merchant-api"))],
 )
 def list_settled_payments(
     tenant_id: Annotated[str, Query(pattern=_TENANT_PATTERN)],
@@ -123,7 +123,7 @@ def list_settled_payments(
     "/budgets/{tenant_id}/{date}",
     response_model=DailyBudgetResponse,
     tags=["Budgets"],
-    dependencies=[Depends(require_caller("core-worker", "internal-api"))],
+    dependencies=[Depends(require_caller("merchant-api", "core-worker", "internal-api"))],
 )
 def get_daily_budget(
     tenant_id: Annotated[str, Path(pattern=_TENANT_PATTERN)],

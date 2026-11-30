@@ -75,7 +75,7 @@ export function AccountMenu({ session, onSettings, onStats, onSignOut }: MenuPro
               </span>
             </div>
             <MenuItem icon={Settings} onClick={pick(onSettings)}>Cài đặt</MenuItem>
-            <MenuItem icon={BarChart3} onClick={pick(onStats)}>Thống kê chi tiêu</MenuItem>
+            {session.user.role !== 'store_manager' && <MenuItem icon={BarChart3} onClick={pick(onStats)}>Thống kê chi tiêu</MenuItem>}
             <div className="my-1 border-t border-line" />
             <MenuItem icon={LogOut} onClick={pick(onSignOut)}>Đăng xuất</MenuItem>
           </motion.div>

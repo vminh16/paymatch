@@ -21,7 +21,7 @@ function Mark({ id, marks, children, className }: { id: string; marks: Marks; ch
 const keyOf = (a: NonNullable<Anchor>) => (a.line ? `line:${a.line}` : a.field!)
 
 // The original e-invoice laid out as the paper form reads, with every field a finding points at marked.
-// Seller-written words stay as written; the system never acts on them (einvoice-xml.md §4).
+// Seller text and field labels stay intact; highlights never execute seller instructions.
 export function DocumentView({ invoice, highlight }: { invoice: Invoice; highlight: Anchor | null }) {
   const root = useRef<HTMLDivElement>(null)
   const p = invoice.parsed
@@ -42,7 +42,7 @@ export function DocumentView({ invoice, highlight }: { invoice: Invoice; highlig
   return (
     <div ref={root} className="space-y-3 rounded-xl border border-line bg-paper px-4 py-4 text-[12.5px] leading-relaxed">
       {invoice.document.format === 'pdf' && (
-        <p className="rounded-md bg-ground px-2 py-1 text-xs text-muted">Ảnh/PDF: số liệu do {invoice.manual_fields?.entered_by ?? 'kế toán'} nhập tay. {invoice.document.content}</p>
+        <p className="rounded-md bg-ground px-2 py-1 text-xs text-muted">Ảnh/PDF: số liệu do người phụ trách nhập tay. {invoice.document.content}</p>
       )}
       <div className="text-center">
         <p className="text-[13px] font-semibold tracking-wide">HÓA ĐƠN GIÁ TRỊ GIA TĂNG</p>
@@ -105,7 +105,7 @@ export function DocumentView({ invoice, highlight }: { invoice: Invoice; highlig
         <div className="space-y-1.5 border-t border-line pt-2">
           <p className="text-muted">Tin nhắn kèm theo</p>
           {invoice.messages.map((m, i) => (
-            <p key={i} className="rounded-md bg-ground px-2 py-1.5"><span className="block text-xs text-muted">{m.channel === 'chat' ? 'Zalo' : 'Email'} · {m.from} · {m.received_at.slice(11, 16)}</span><span className="italic">{m.body}</span></p>
+            <p key={i} className="rounded-md bg-ground px-2 py-1.5"><span className="block text-xs text-muted">{m.channel === 'chat' ? 'Zalo' : 'Email'} · {m.from} · {new Date(m.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</span><span className="italic">{m.body}</span></p>
           ))}
         </div>
       )}

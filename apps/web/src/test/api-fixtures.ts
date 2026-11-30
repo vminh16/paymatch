@@ -94,7 +94,7 @@ export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Respon
   if (m && INVOICES[m[1]]) return reply(200, m[2] ? INVOICES[m[1]].findings : INVOICES[m[1]].invoice)
   return null
 }
-export const fakeFetch = (url: string, init?: RequestInit) => fakeMerchantApi(url, init) ?? reply(404, { code: 'NOT_FOUND' })
+export const fakeFetch = (url: string, init?: RequestInit) => (url === '/m/business-clock' ? reply(200, {today:'2026-11-28', now:'2026-11-28T08:00:00Z', money_max_range_days:366}) : fakeMerchantApi(url, init)) ?? reply(404, { code: 'NOT_FOUND' })
 
 export const storeManagerFetch = (fetchInvoice = fakeFetch) => (url: string, init?: RequestInit) =>
   url.endsWith('/findings') || url.endsWith('/approval-preview') || url.startsWith('/m/escrows/')
@@ -161,7 +161,7 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
     if (url.split('?')[0] === `${APPROVAL_API}/adjustment-request`) {
       const reason = new URL(url, 'http://test').searchParams.get('reason_code')
       return hasAdjustment ? reply(200, reason && reason !== 'PRICE_ABOVE_CONTRACT'
-        ? { ...adjustment, subject: `Thư xem trước: ${reason}` } : adjustment) : reply(404, { code: 'NOT_FOUND' })
+        ? { ...adjustment, subject: `Thư xem trước: ${reason === "DUPLICATE_INVOICE" ? "hóa đơn trùng" : reason}` } : adjustment) : reply(404, { code: 'NOT_FOUND' })
     }
     if (url === `${APPROVAL_API}:reject`) {
       cups = { ...cups, status: 'rejected', allowed_actions: [] }

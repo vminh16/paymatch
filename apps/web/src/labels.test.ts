@@ -10,8 +10,8 @@ describe('humanizeCodes', () => {
   it('replaces codes inside a sentence with plain words', () => {
     expect(humanizeCodes('Hóa đơn bị khóa với PAYEE_CHANGE_REQUEST.')).toBe('Hóa đơn bị khóa với yêu cầu đổi tài khoản nhận.')
   })
-  it('hides unknown codes too', () => {
-    expect(humanizeCodes('Lỗi NEW_THING_X')).toBe('Lỗi cần xem thêm')
+  it('preserves unknown words', () => {
+    expect(humanizeCodes('Lỗi NEW_THING_X')).toBe('Lỗi NEW_THING_X')
   })
   it('keeps normal uppercase words and invoice symbols', () => {
     expect(humanizeCodes('Hóa đơn 1C25TMP của NCC, VAT 8%')).toBe('Hóa đơn 1C25TMP của NCC, VAT 8%')

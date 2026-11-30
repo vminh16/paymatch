@@ -168,3 +168,12 @@ def test_queue_guard_does_not_reformat_unrelated_answer_or_remove_valid_tables()
     assert final.submission.text == text
     assert len(final.submission.tables) == 1
     assert final.submission.tables[0].title == "Hóa đơn bị chặn"
+
+
+def test_queue_guard_does_not_append_queue_advice_to_an_invoice_explanation():
+    text = 'Hóa đơn bị chặn vì tài khoản nhận tiền chưa được xác minh.'
+    source = {'pending_approval_count':0,'pending_approval_total_vnd':0,
+              'blocked_count':1,'blocked_total_vnd':7333333,
+              'pending_approval_summary':'Không có khoản chờ duyệt.',
+              'blocked_summary':'Có khoản bị chặn.'}
+    assert finalize_answer(text,{TCL_A:source}).submission.text == text

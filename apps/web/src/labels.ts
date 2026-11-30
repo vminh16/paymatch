@@ -44,4 +44,4 @@ export const STATUS_LABEL: Record<InvoiceStatus, string> = {
 const CODE_TOKEN = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g
 const lowerFirst = (s: string) => s.charAt(0).toLocaleLowerCase('vi') + s.slice(1)
 
-export const humanizeCodes = (text: string) => text.replace(CODE_TOKEN, (code) => lowerFirst(reasonLabel(code)))
+export const humanizeCodes = (text: string) => text.replace(CODE_TOKEN, (code) => LABELS[code] && code !== 'OK' ? lowerFirst(LABELS[code]) : code)

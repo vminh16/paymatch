@@ -10,14 +10,9 @@ import { getVendors, createBatch, previewBatch, previewOperation, signMandate, l
 import { readSession } from '../lib/session'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { cn } from '../lib/cn'
-import { dayLabel, millions, shortTime, vnd } from '../lib/format'
-import * as core from '../sandbox/core'
-import type { LedgerEntry } from '../sandbox/model'
-import { mandateOf } from '../sandbox/state'
-import { useSandbox } from '../sandbox/view'
+import { shortTime, vnd } from '../lib/format'
 import type { Pane } from './RightPane'
-import { Section, Stat } from './RightPane'
-import { exportLedger } from './Reports'
+import { Section } from './RightPane'
 import { RealStepUp } from './StepUp'
 import { ActionFeedback } from './ui/action-feedback'
 import { Button } from './ui/button'
@@ -29,7 +24,7 @@ const restoreFocus = (id: string) => window.requestAnimationFrame(() => document
 const EXCLUDED: Record<ExclusionCode, string> = {
   NOT_BULK_APPROVABLE: 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại',
   VERIFICATION_REQUIRED: 'Cần gọi xác minh trước',
-  GATE_DENIED: 'Payment Gate chặn',
+  GATE_DENIED: 'Cổng thanh toán PayMatch chặn',
   INTENT_HASH_MISMATCH: 'Hóa đơn vừa thay đổi',
   INVALID_STATE: 'Hóa đơn không còn ở trạng thái được duyệt',
 }
@@ -98,7 +93,7 @@ export function BulkView({ onPane }: { onPane: (p: Pane) => void }) {
   if (error && uncertainWrite(error)) return <div className="space-y-3 p-5">
     <ActionFeedback message={operationMessage(error)} />
     {checkedInvoices ? <><p role="status">Đã tải lại hàng chờ và trạng thái hóa đơn từ máy chủ. Trạng thái duyệt chưa xác nhận đã chi tiền.</p>
-      <ul>{checkedInvoices.map((i) => <li key={i.invoice_id}><Button variant="outline" onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>Hóa đơn {i.symbol} / {i.number ?? i.invoice_id} · {STATUS_LABEL[i.status]}</Button></li>)}</ul>
+      <ul>{checkedInvoices.map((i) => <li key={i.invoice_id}><Button variant="outline" onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>Hóa đơn {i.symbol} / {i.number ?? 'chưa có số'} · {STATUS_LABEL[i.status]}</Button></li>)}</ul>
       <Button variant="outline" onClick={() => refresh()}>Lấy bản xem trước mới</Button></> :
       <Button variant="outline" disabled={checking} onClick={async () => {
         setChecking(true)
@@ -166,7 +161,7 @@ function BulkContent({ preview, result, invoices, vendors, stores, truncated, si
       <p role="status" className="mb-2 flex items-center gap-2 text-sm font-medium">
         {approvedCount > 0 ? <><Check size={16} aria-hidden />Đã duyệt {approvedCount} khoản trong một lần xác thực</> : 'Không có khoản nào được duyệt.'}
       </p>
-      <p className="mb-3 text-[13px] text-muted">Đây là kết quả duyệt, chưa xác nhận đã chi tiền. Payment Gate kiểm lại từng khoản lúc chi.</p>
+      <p className="mb-3 text-[13px] text-muted">Đây là kết quả duyệt, chưa xác nhận đã chi tiền. Cổng thanh toán PayMatch kiểm lại từng khoản lúc chi.</p>
       <ul className="-mx-2">{result.items.map((i) => row(i.invoice_id, i.result === 'approved' ? 'Đã duyệt' : i.excluded_reason ? EXCLUDED[i.excluded_reason] : 'Bị loại; máy chủ chưa cung cấp lý do'))}</ul>
       <Button variant="outline" onClick={() => onRefresh()}>Lấy bản xem trước mới</Button>
     </Section>
@@ -183,100 +178,10 @@ function BulkContent({ preview, result, invoices, vendors, stores, truncated, si
   </>
 }
 
-const ENTRY: Record<LedgerEntry['kind'], string> = { payment: 'Chi', escrow_hold: 'Đặt cọc', escrow_release: 'Giải ngân cọc', escrow_refund: 'Hoàn cọc' }
-
-export function HistoryView({ onPane }: { onPane: (p: Pane) => void }) {
-  const s = useSandbox()
-  const days = [...new Set(s.ledger.map((e) => e.at.slice(0, 10)))]
-  const vendorOf = (e: LedgerEntry) => s.vendors.find((v) => v.vendor_id === s.accounts.find((a) => a.vendor_account_id === e.payee_account_id)?.vendor_id)?.name ?? ''
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-2 px-5 pt-5 pb-4">
-        <Stat label="Số dư ví" value={vnd(s.balance_vnd)} />
-        <Stat label="Đã chi hôm nay" value={millions(s.ledger.filter((e) => e.at.startsWith(s.today) && e.kind === 'payment').reduce((n, e) => n + e.amount_vnd, 0))} hint="không tính cọc" />
-      </div>
-      {days.length === 0 && <p className="px-5 text-sm text-muted">Chưa có khoản chi nào.</p>}
-      {days.map((d) => (
-        <Section key={d} title={dayLabel(d)}>
-          <ul className="-mx-2">
-            {s.ledger.filter((e) => e.at.startsWith(d)).map((e) => (
-              <li key={e.entry_id}>
-                <button disabled={!e.invoice_id} onClick={() => e.invoice_id && onPane({ kind: 'invoice', invoiceId: e.invoice_id })} className="flex w-full items-start gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover disabled:hover:bg-transparent">
-                  <span className="w-11 shrink-0 pt-px text-xs text-muted tabular-nums">{shortTime(e.at)}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{ENTRY[e.kind]} · {vendorOf(e)}</span>
-                    <span className="block truncate text-[12px] text-muted">{e.memo} · {e.rail_txn_id}</span>
-                  </span>
-                  <span className="text-right">
-                    <span className={cn('block text-sm tabular-nums', e.kind === 'escrow_refund' && 'text-green')}>{e.kind === 'escrow_refund' ? '+' : e.kind === 'escrow_release' ? '' : '−'}{vnd(e.amount_vnd)}</span>
-                    <span className="block text-[11.5px] text-muted tabular-nums">còn {millions(e.balance_after_vnd)}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ))}
-      <div className="space-y-2 px-5 py-4">
-        {s.ledger.length > 0 && <Button variant="outline" className="w-full" onClick={() => exportLedger(s, s.ledger[s.ledger.length - 1].at.slice(0, 10), s.today)}>Tải toàn bộ sổ chi (CSV)</Button>}
-        <p className="text-xs text-muted">Sổ chỉ ghi thêm, không sửa. Giải ngân cọc không trừ ví vì tiền đã ra lúc đặt cọc.</p>
-      </div>
-    </>
-  )
-}
-
-export function SummaryView({ onPane }: { onPane: (p: Pane) => void }) {
-  const s = useSandbox()
-  const d = core.dailySummary()
-  const m = mandateOf(s)
-  const suspended = s.suspensions.filter((x) => !x.lifted_at)
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-2 px-5 pt-5 pb-4">
-        <Stat label="Tự chi theo quy tắc" value={`${d.auto_paid.count} khoản`} hint={vnd(d.auto_paid.total_vnd)} />
-        <Stat label="Bạn duyệt và đã chi" value={`${d.paid_by_owner.count} khoản`} hint={vnd(d.paid_by_owner.total_vnd)} />
-        <Stat label="Chờ bạn duyệt" value={`${d.pending.count} khoản`} hint={vnd(d.pending.total_vnd)} />
-        <Stat label="Bị khóa" value={`${d.blocked_count} khoản`} hint={d.failed_payments.length ? `${d.failed_payments.length} khoản chi lỗi` : 'không có chi lỗi'} />
-      </div>
-      <Section title="Hạn mức tự chi hôm nay">
-        <div className="h-2 overflow-hidden rounded-full bg-ground">
-          <div className="h-full rounded-full bg-[#5f7fe0]" style={{ width: `${Math.min(100, (d.auto_paid_today_vnd / m.limits.per_day_vnd) * 100)}%` }} />
-        </div>
-        <p className="mt-1.5 text-[13px] text-muted tabular-nums">{vnd(d.auto_paid_today_vnd)} / {vnd(m.limits.per_day_vnd)}</p>
-      </Section>
-      {d.scheduled.length > 0 && (
-        <Section title="Đã xếp lịch">
-          <ul className="-mx-2">
-            {d.scheduled.map((x) => {
-              const inv = s.invoices.find((i) => i.invoice_id === x.invoice_id)!
-              return (
-                <li key={x.invoice_id}>
-                  <button onClick={() => onPane({ kind: 'invoice', invoiceId: x.invoice_id })} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover">
-                    <span className="min-w-0 flex-1 truncate text-sm">{s.vendors.find((v) => v.vendor_id === inv.vendor_id)?.name}</span>
-                    <span className="text-xs text-muted">{dayLabel(x.scheduled_for)}</span>
-                    <span className="w-28 text-right text-sm tabular-nums">{vnd(x.amount_vnd)}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </Section>
-      )}
-      {suspended.length > 0 && (
-        <Section title="Đang tạm dừng tự chi">
-          <p className="text-[13px] text-muted">{suspended.map((x) => s.vendors.find((v) => v.vendor_id === x.vendor_id)?.name).join(', ')}.</p>
-          {readSession()?.user.role !== 'store_manager' && <Button variant="outline" size="sm" className="mt-2" onClick={() => onPane({ kind: 'mandate' })}>Xem trong quy tắc chi tiền</Button>}
-        </Section>
-      )}
-      <div className="px-5 py-4">
-        <Button variant="outline" className="w-full" onClick={() => onPane({ kind: 'history' })}>Lịch sử chi tiền</Button>
-      </div>
-    </>
-  )
-}
+export { HistoryView, SummaryView } from './Reports'
 
 const MODES: { id: Mandate['mode']; label: string; hint: string }[] = [
-  { id: 'auto_pay', label: 'Tự chi trong hạn mức', hint: 'Hóa đơn xanh của nhà cung cấp trong danh sách có thể được tự chi nếu đủ điều kiện. Payment Gate kiểm lại trước khi chi.' },
+  { id: 'auto_pay', label: 'Tự chi trong hạn mức', hint: 'Hóa đơn xanh của nhà cung cấp trong danh sách có thể được tự chi nếu đủ điều kiện. Cổng thanh toán PayMatch kiểm lại trước khi chi.' },
   { id: 'ask_first', label: 'Hỏi trước khi chi', hint: 'Mọi khoản đều chờ bạn duyệt.' },
   { id: 'review_only', label: 'Chỉ đối soát', hint: 'PayMatch không phát lệnh chi; bạn tự trả bên ngoài.' },
 ]
@@ -340,10 +245,10 @@ export function MandateDetails({ mandate, platform, vendors, suspensions }: { ma
         ['Hạn mức mỗi hóa đơn', vnd(mandate.limits.per_invoice_vnd)], ['Hạn mức mỗi ngày', vnd(mandate.limits.per_day_vnd)],
         ['Kênh thanh toán', mandate.channel_rules.map(channelLabel).join('; ') || 'Chưa có quy tắc kênh thanh toán'],
         ['Khung giờ tự chi', `${mandate.auto_pay_window.start}–${mandate.auto_pay_window.end} (giờ Việt Nam)`],
-        ['Nhà cung cấp được tự chi', mandate.auto_pay_vendor_ids.map((id) => vendors.find((v) => v.vendor_id === id)?.name ?? id).join(', ') || 'Không có'],
+        ['Nhà cung cấp được tự chi', mandate.auto_pay_vendor_ids.map((id) => vendors.find((v) => v.vendor_id === id)?.name ?? 'Chưa tải được tên nhà cung cấp').join(', ') || 'Không có'],
         ['Duyệt hàng loạt', mandate.bulk_approvable.map((r) => `${r.reason_codes.map(reasonLabel).join(', ')}: tối đa ${vnd(r.max_amount_vnd)}`).join('; ') || 'Không có quy tắc bổ sung'],
       ] : []),
-      ['Tạm dừng tự chi', suspensions.map((x) => `${vendors.find((v) => v.vendor_id === x.vendor_id)?.name ?? x.vendor_id}: ${x.reason_codes.map(reasonLabel).join(', ')}`).join('; ') || 'Không có'],
+      ['Tạm dừng tự chi', suspensions.map((x) => `${vendors.find((v) => v.vendor_id === x.vendor_id)?.name ?? 'Chưa tải được tên nhà cung cấp'}: ${x.reason_codes.map(reasonLabel).join(', ')}`).join('; ') || 'Không có'],
     ] as [string, string][]).map(([label, value]) => <div key={label} className="flex flex-col gap-0.5 px-3 py-2.5"><dt className="text-xs text-muted">{label}</dt><dd className="text-sm font-medium">{value}</dd></div>)}
   </dl>
 }
@@ -449,7 +354,7 @@ function MandateContent({ mandate, platform, vendors, suspensions, owner, readEr
           <p className="mb-2 text-[13px] text-muted">Các lần tạm dừng tự chi và kết quả mở lại được hiển thị dưới đây. Chủ chuỗi cần xác thực để gỡ tạm dừng.</p>
           <ul className="space-y-2">
             {suspensionRows.map((x) => {
-              const v = vendors.find((y) => y.vendor_id === x.vendor_id) ?? { name: x.vendor_id }
+              const v = vendors.find((y) => y.vendor_id === x.vendor_id) ?? { name: 'Chưa tải được tên nhà cung cấp' }
               return (
                 <li key={x.vendor_id} className="rounded-xl border border-line px-3 py-2.5 text-[13px]">
                   <p className="font-medium">{v.name}</p>

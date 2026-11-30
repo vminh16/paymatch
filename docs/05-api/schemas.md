@@ -428,3 +428,15 @@ Notification: {notification_id, kind, invoice_ids: [string], title: string, body
 ```
 
 `FactKey.auto_pay_remaining_vnd`: số nguyên VND còn được tự chi hôm nay, do `spending_limits.daily_budget` tính từ hạn mức Gate trừ đã dùng và đang giữ chỗ, sàn 0. Bot trả đúng giá trị này, core kiểm rồi điều phối trích dẫn; không cần LLM tự trừ. `invoice_explain` dùng `QuestionFinding` bổ sung `reason_labels: [{code, label}]` từ catalogue lý do; `FindingForSupervisor` điều tra giữ nguyên.
+
+### T11a — money screens
+
+`WalletResponse`, `ExpenseRecordRequest`, `ExpenseRecord`, `ExpenseRecordsResponse`, `MoneyCount`, `MerchantPayment`, `PaymentHistoryResponse`, `MoneyInvoice`, `ApprovedMoneyInvoice`, `StatisticsResponse`, `DailySummaryResponse` nằm trong core-merchant.yaml. `ExpenseRecord` thêm store_name (nullable); recorded_by là tên hiển thị. Chi và hai tổng theo nguồn dùng lại payment_history của tools; approval evidence mang nhãn cách duyệt và thời điểm duyệt.
+
+T11a2: StatisticsResponse thêm by_vendor/by_day và rejected riêng; CashFlowResponse, AutoPayBudgetResponse, MerchantPriceTrends được định nghĩa trong core-merchant OpenAPI. Tiền/ngày/tỷ trọng được tính ở backend; null biểu thị thiếu tổng chứng từ. Quy tắc nguồn, cửa sổ và quyền theo merchant-api §T11a2.
+
+T11a5: BusinessClock gồm today/now từ Clock và money_max_range_days (env MONEY_MAX_RANGE_DAYS, mặc định 366). MoneyInvoice có due_on nullable. SettledPayment có approval_method nullable từ ledger.payment_intents; giải ngân cọc không có intent trả null.
+
+T11a7 payment history: `MerchantPayment` and Gate `SettledPayment` carry nullable
+`rail_txn_id` (ledger rail reference) and `transfer_memo` (payment intent text).
+Prior payables have neither; escrow releases without an intent have no memo.

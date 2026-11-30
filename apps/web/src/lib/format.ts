@@ -1,16 +1,16 @@
-import { nowIso } from '../sandbox/core'
-
 export const vnd = (n: number | null) => (n === null ? '—' : `${n.toLocaleString('vi-VN')}đ`)
 
-// "09:14" for today, "Hôm qua" for yesterday, otherwise "dd/mm". "Today" is the server's day (sandbox clock), not the device's.
-export function shortTime(iso: string, now = new Date(nowIso())): string {
+// Relative labels need an explicit business clock; otherwise show the source date in Vietnam.
+export function shortTime(iso: string, now?: Date): string {
   const d = new Date(iso)
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  if (!Number.isFinite(d.getTime())) return 'Chưa có thời gian cập nhật'
+  const day = (x: Date) => Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x) + 'T00:00:00Z')
+  if (!now) return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }).format(d)
   const diffDays = Math.round((day(now) - day(d)) / 86_400_000)
-  if (diffDays === 0) return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+  if (diffDays === 0) return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })
   if (diffDays === 1) return 'Hôm qua'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`
+  const localDate = new Date(day(d)).toISOString()
+  return `${localDate.slice(8, 10)}/${localDate.slice(5, 7)}`
 }
 
 const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']

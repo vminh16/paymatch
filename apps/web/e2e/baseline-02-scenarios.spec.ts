@@ -1,7 +1,18 @@
 import { expect, test } from '@playwright/test'
 import type { ApiNotification } from '../src/api/notifications'
 import { STATUS_LABEL } from '../src/labels'
-import { apiGet, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
+import { apiGet, openInvoice, railPanel, shot, signIn, watchErrors } from './baseline-helpers'
+
+// Reads stay live; every business write is fulfilled locally or rejected before reaching the server.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/m/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (['GET','HEAD','OPTIONS'].includes(request.method()) || path === '/m/auth/session' || path === '/m/step-up-previews') return route.continue()
+    if (/^\/m\/notifications\/[^/]+:read$/.test(path)) return route.fulfill({status:204})
+    return route.fulfill({status:409,json:{code:'UNEXPECTED_WRITE'}})
+  })
+})
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -78,20 +89,10 @@ test('the sidebar badge and panel show notifications from the merchant API', asy
   err.expectNone()
 })
 
-// shortcut: cash flow, vendors and purchasing read the sandbox until wiring steps 11, 7 and 8, respectively.
-test.fixme('cash flow, vendors and purchasing reflect the seeded week', async ({ page }) => {
+// shortcut: vendor and purchasing panels still use the sandbox.
+test.fixme('vendors and purchasing reflect the seeded week', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  const cash = await railPanel(page, 'Dòng tiền')
-  await expect(cash).toContainText('182.000.000đ')
-  await expect(cash).toContainText('90,6 tr')
-  await expect(cash).toContainText('91,4 tr')
-  await shot(page, '04-rail-cashflow-panel')
-  await cash.getByRole('button', { name: 'Xem dòng tiền 7 ngày' }).click()
-  const pane = rightPane(page, 'Dòng tiền 7 ngày tới')
-  await expect(pane).toContainText('Trong đó 41.904.000đ đang bị khóa')
-  await shot(page, '04-cashflow-pane')
-
   const vendors = await railPanel(page, 'Nhà cung cấp')
   await expect(vendors).toContainText('Si-rô Hương Việt')
   await expect(vendors).toContainText('Chưa có TK')
@@ -99,4 +100,23 @@ test.fixme('cash flow, vendors and purchasing reflect the seeded week', async ({
   await expect(po).toContainText('Chờ nhận hàng')
   await expect(po).toContainText('Đã nhận đủ')
   err.expectNone()
+})
+
+test('cash-flow rail collapses empty days and opens live seven-day detail', async ({ page }) => {
+  await signIn(page)
+  const data = await apiGet<import('../src/api/money').CashFlow>(page, '/m/cash-flow')
+  const rail = await railPanel(page,'Dòng tiền')
+  await expect(rail.getByRole('heading',{name:'Sắp đến hạn'})).toBeVisible()
+  await expect(rail.getByText('Số dư ví',{exact:true}).locator('..')).toContainText(money(data.balance_vnd))
+  await expect(rail.getByText('Phải trả trong 7 ngày',{exact:true}).locator('..')).toContainText(data.due.total_vnd === null ? '—' : money(data.due.total_vnd))
+  for (const day of data.days) {
+    const label = `${day.date.slice(8)}/${day.date.slice(5,7)}/${day.date.slice(0,4)}`
+    await expect(rail.getByText(label,{exact:true})).toHaveCount(day.invoices.length ? 1 : 0)
+    for (const invoice of day.invoices) await expect(rail.getByRole('button').filter({hasText:invoice.vendor_name}).filter({hasText:invoice.amount_vnd === null ? '—' : money(invoice.amount_vnd)}).first()).toBeVisible()
+  }
+  await rail.getByRole('button',{name:'Xem dòng tiền 7 ngày'}).click()
+  const pane = page.locator('aside[aria-label="Dòng tiền"]:has(> header)')
+  await expect(pane.getByText('Còn lại nếu trả hết',{exact:true}).locator('..')).toContainText(data.remaining_vnd === null ? '—' : money(data.remaining_vnd))
+  await expect(pane.getByText('Bị chặn, chưa được trả',{exact:true}).locator('..')).toContainText(data.blocked.total_vnd === null ? '—' : money(data.blocked.total_vnd))
+  for (const day of data.days.filter((d) => d.invoices.length === 0)) await expect(pane.getByRole('heading',{name:new RegExp(`Hạn trả ${day.date.slice(8)}/${day.date.slice(5,7)}`)})).toHaveCount(0)
 })

@@ -161,6 +161,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const bot = current ? botOf(current) : draft.botId
 
   const open = (target: ChatTarget) => {
+    if (local.text.trim() && !local.pending) updateWork(scope, { target: current ? { botId: botOf(current), conversationId: current.conversation_id } : draft })
     const available = (conversations.data ?? []).filter((c) => qc.getQueryData<{ status: string }>(['conversation', c.conversation_id])?.status !== 'archived')
     const thread = findThread(available, target)
     if (!thread) {
@@ -169,6 +170,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       const savedId = saved.attempt?.id ?? saved.createdId
       const archived = savedId && (conversations.data?.some((c) => c.conversation_id === savedId && c.status === 'archived') || qc.getQueryData<{ status: string }>(['conversation', savedId])?.status === 'archived')
       if (archived) updateWork(key, { createdId: null, attempt: null, mustRefresh: false, conflict: false, error: null })
+      if (target.preparedText) updateWork(key, { text: target.preparedText })
       setDraftKey(key)
     }
     setDraft(target)
@@ -303,6 +305,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       />
       <div className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-canvas">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {Object.entries(work).filter(([id, value]) => id !== scope && value.text.trim() && !value.pending && !value.error).map(([id, value]) => <Button key={id} variant="outline" className="m-2 justify-start truncate" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? null) }}>Quay lại bản nháp: {value.text.slice(0, TITLE_MAX)}</Button>)}
           {backgroundErrors.slice(0, 1).map(([id, value]) => (
             <div key={id} role="alert" className="shrink-0 border-b border-line bg-surface p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted">{backgroundErrors.length} thông báo</p><Button size="sm" onClick={() => updateWork(id, { dismissed: true })}>Ẩn thông báo</Button></div>

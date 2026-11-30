@@ -12,21 +12,20 @@ import { motion } from 'motion/react'
 import { useState, type ReactNode } from 'react'
 import type { BotId, InvoiceSummary, Severity } from '../api/types'
 import { reasonLabel, STATUS_LABEL } from '../labels'
-import { dueByDay } from '../lib/cashflow'
 import { cn } from '../lib/cn'
 import { readSession } from '../lib/session'
-import { dayLabel, millions, vnd } from '../lib/format'
+import { dayLabel, vnd } from '../lib/format'
 import { receiptState, receivedQty, type ReceiptState } from '../lib/purchasing'
 import type { ChatTarget } from '../lib/threads'
 import * as core from '../sandbox/core'
 import type { Finding, Invoice } from '../sandbox/model'
-import { purchaseOrderViews, summaries, summaryOf, useSandbox } from '../sandbox/view'
+import { purchaseOrderViews, summaryOf, useSandbox } from '../sandbox/view'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { DocumentView } from './DocumentView'
 import { EvidenceList } from './Evidence'
 import { BulkEntry, OperationError, BulkView, HistoryView, MandateView, SummaryView } from './Operations'
-import { ExpensesView, StatsView } from './Reports'
+import { ExpensesView, StatsView, CashFlowView } from './Reports'
 import { Button } from './ui/button'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
@@ -48,7 +47,7 @@ const TITLE: Record<Pane['kind'], string> = {
   vendor: 'Nhà cung cấp',
   queue: 'Hàng chờ duyệt',
   bulk: 'Duyệt hàng loạt',
-  cashflow: 'Dòng tiền 7 ngày tới',
+  cashflow: 'Dòng tiền',
   purchase_order: 'Đơn nhập hàng',
   history: 'Lịch sử chi tiền',
   summary: 'Tóm tắt trong ngày',
@@ -61,7 +60,6 @@ export const RECEIPT_LABEL: Record<ReceiptState, { label: string; cls: string }>
   short: { label: 'Nhận thiếu', cls: 'bg-amber-soft text-amber' },
   complete: { label: 'Đã nhận đủ', cls: 'bg-green-soft text-green' },
 }
-const CASH_DAYS = 7
 
 export const SEVERITY: Record<Severity, { label: string; pill: string; dot: string }> = {
   green: { label: 'Xanh', pill: 'bg-green-soft text-green', dot: 'bg-green' },
@@ -72,8 +70,8 @@ export const vendorLabel = (i: InvoiceSummary) => i.vendor_name ?? 'Người bá
 
 type Props = { pane: Pane; userName: string; onClose: () => void; onPane: (p: Pane) => void; onChat: (target: ChatTarget) => void }
 
-export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
-  if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (pane.kind === 'mandate' && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
+export function RightPane({ pane, onClose, onPane, onChat }: Props) {
+  if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (['mandate', 'cashflow', 'history', 'summary', 'stats', 'expenses'].includes(pane.kind) && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
   const title = TITLE[pane.kind]
   return (
     <motion.aside
@@ -102,11 +100,11 @@ export function RightPane({ pane, userName, onClose, onPane, onChat }: Props) {
         {pane.kind === 'bulk' && <BulkView onPane={onPane} />}
         {pane.kind === 'cashflow' && <CashflowView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'purchase_order' && <PurchaseOrderView purchaseOrderId={pane.purchaseOrderId} onPane={onPane} onChat={onChat} />}
-        {pane.kind === 'history' && <HistoryView onPane={onPane} />}
-        {pane.kind === 'summary' && <SummaryView onPane={onPane} />}
+        {pane.kind === 'history' && <HistoryView onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'summary' && <SummaryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'mandate' && <MandateView />}
-        {pane.kind === 'stats' && <StatsView onPane={onPane} />}
-        {pane.kind === 'expenses' && <ExpensesView userName={userName} />}
+        {pane.kind === 'stats' && <StatsView onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'expenses' && <ExpensesView />}
       </div>
     </motion.aside>
   )
@@ -170,7 +168,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         </div>
         <p className="mt-2 text-lg font-semibold">{vendorLabel(summary)}</p>
         <p className="text-sm text-muted">{summary.symbol} · {summary.number} · {summary.store_name}{invoice.due_on && ` · hạn ${dayLabel(invoice.due_on)}`}</p>
-        <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(invoice.parsed.total_vnd)}</p>
+        <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(summary.total_vnd)}</p>
       </div>
 
       {DECISION_TITLE[invoice.status] && (readSession()?.user.role !== 'store_manager' || invoice.status === 'escrow_held') && (invoice.status !== 'escrow_held' || invoice.purchase_order_id) && (
@@ -254,7 +252,7 @@ function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?:
   )
 }
 
-const ACTOR: Record<string, string> = { owner: 'Bạn', store_manager: 'Quản lý quán', core: 'PayMatch', gate: 'Payment Gate', rail: 'MoMo', bot: 'Đội bot', momo: 'MoMo' }
+const ACTOR: Record<string, string> = { owner: 'Bạn', store_manager: 'Quản lý quán', core: 'PayMatch', gate: 'Cổng thanh toán PayMatch', rail: 'MoMo', bot: 'Đội bot', momo: 'MoMo' }
 
 // Full trace of who did what to this invoice: ingest, bots, approvals, Gate, rail (audit trail).
 function TraceSection({ invoiceId }: { invoiceId: string }) {
@@ -273,9 +271,9 @@ function TraceSection({ invoiceId }: { invoiceId: string }) {
         <ol className="mt-3 space-y-2">
           {rows.map((r) => (
             <li key={r.seq} className="flex gap-3 text-[13px]">
-              <span className="w-11 shrink-0 text-xs text-muted tabular-nums">{r.at.slice(11, 16)}</span>
+              <span className="w-11 shrink-0 text-xs text-muted tabular-nums">{new Date(r.at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' })}</span>
               <span className="min-w-0">
-                <span className="font-medium">{ACTOR[r.actor]}</span> <span className="text-muted">·</span> {r.detail}
+                <span className="font-medium">{ACTOR[r.actor]}</span> <span className="text-muted">·</span> {displayText(r.detail)}
                 {r.to && <span className="block text-xs text-muted">{r.from ? `${STATUS_LABEL[r.from]} → ` : ''}{STATUS_LABEL[r.to]}</span>}
               </span>
             </li>
@@ -332,109 +330,16 @@ function QueueView({ onPane }: { onPane: (p: Pane) => void }) {
 
 export function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-xl border border-line px-3 py-2.5">
+    <div className="min-w-0 rounded-xl border border-line px-3 py-2.5 [overflow-wrap:anywhere]">
       <p className="text-xs text-muted">{label}</p>
-      <p className="mt-0.5 text-[15px] font-semibold tabular-nums">{value}</p>
+      <p className="mt-0.5 text-[15px] font-semibold whitespace-nowrap tabular-nums">{value}</p>
       {hint && <p className="text-[11.5px] text-muted">{hint}</p>}
     </div>
   )
 }
 
 function CashflowView({ onPane, onChat }: { onPane: (p: Pane) => void; onChat: (t: ChatTarget) => void }) {
-  const canAskTreasury = useBots().data?.some((b) => b.bot_id === 'treasury' && acceptsQuestions(b))
-  const s = useSandbox()
-  const days = dueByDay(summaries(s), s.today, CASH_DAYS)
-  const due = days.reduce((sum, d) => sum + d.total_vnd, 0)
-  const locked = days.flatMap((d) => d.invoices).filter((i) => i.status === 'blocked').reduce((sum, i) => sum + i.total_vnd!, 0)
-  return (
-    <>
-      <div className="grid grid-cols-3 gap-2 px-5 pt-5 pb-4">
-        <Stat label="Số dư ví" value={millions(s.balance_vnd)} hint={`lúc ${core.nowIso().slice(11, 16)}`} />
-        <Stat label="Phải trả" value={millions(due)} hint={`${CASH_DAYS} ngày tới`} />
-        <Stat label="Còn lại" value={millions(s.balance_vnd - due)} hint="nếu trả hết" />
-      </div>
-      <Section title="Tiền ra theo ngày đến hạn">
-        <DueChart days={days} />
-        {locked > 0 && <p className="mt-3 text-[13px] text-muted">Trong đó {vnd(locked)} đang bị khóa, chỉ trả khi gỡ được nguyên nhân.</p>}
-      </Section>
-      <Section title="Lịch trả">
-        <ul className="-mx-2">
-          {days.filter((d) => d.invoices.length > 0).map((d) => (
-            <li key={d.date} className="mb-2 last:mb-0">
-              <p className="flex px-2 pb-1 text-xs font-medium text-muted">
-                <span>{dayLabel(d.date)}</span>
-                <span className="ml-auto tabular-nums">{vnd(d.total_vnd)}</span>
-              </p>
-              {d.invoices.map((i) => (
-                <button key={i.invoice_id} onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover">
-                  <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', i.severity ? SEVERITY[i.severity].dot : 'bg-line')} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{vendorLabel(i)}</span>
-                    <span className="block text-[13px] text-muted">{i.store_name} · {STATUS_LABEL[i.status]}</span>
-                  </span>
-                  <span className="text-sm tabular-nums">{vnd(i.total_vnd)}</span>
-                </button>
-              ))}
-            </li>
-          ))}
-        </ul>
-      </Section>
-      <div className="space-y-2 px-5 py-4">
-        <p className="mb-1 text-xs text-muted">Chỉ tính tiền ra cho nhà cung cấp; chưa tính tiền bán hàng sẽ vào ví.</p>
-        <Button variant="outline" className="w-full" onClick={() => onPane({ kind: 'history' })}>Lịch sử chi tiền</Button>
-        <Button variant="outline" className="w-full" disabled={!canAskTreasury} onClick={() => onChat({ botId: 'treasury', title: 'Dòng tiền 7 ngày tới', fresh: true })}>
-          <BotAvatar id="treasury" size={22} animated={false} /> Hỏi Thủ quỹ về dòng tiền
-        </Button>
-      </div>
-    </>
-  )
-}
-
-const CHART_H = 120
-
-// One series, so no legend: bar height = money due that day; hover shows the exact amount.
-function DueChart({ days }: { days: ReturnType<typeof dueByDay> }) {
-  const [hover, setHover] = useState<number | null>(null)
-  const max = Math.max(...days.map((d) => d.total_vnd), 1)
-  const peak = days.findIndex((d) => d.total_vnd === max)
-  return (
-    <figure aria-label="Tiền phải trả theo ngày" className="relative">
-      <div className="flex items-end gap-[2px] border-b border-line" style={{ height: CHART_H }}>
-        {days.map((d, i) => (
-          <button
-            key={d.date}
-            aria-label={`${dayLabel(d.date)}: ${vnd(d.total_vnd)}`}
-            onMouseEnter={() => setHover(i)}
-            onMouseLeave={() => setHover(null)}
-            onFocus={() => setHover(i)}
-            onBlur={() => setHover(null)}
-            className="relative flex h-full flex-1 flex-col items-center justify-end"
-          >
-            {i === peak && hover === null && <span className="mb-1 text-[11px] font-medium text-ink tabular-nums">{millions(d.total_vnd)}</span>}
-            <span
-              className={cn('w-full max-w-9 rounded-t-[4px] transition-colors', d.total_vnd === 0 ? 'bg-transparent' : hover === i ? 'bg-[#2f4fb8]' : 'bg-[#5f7fe0]')}
-              style={{ height: `${(d.total_vnd / max) * (CHART_H - 20)}px` }}
-            />
-          </button>
-        ))}
-      </div>
-      <div className="mt-1.5 flex gap-[2px]">
-        {days.map((d) => (
-          <span key={d.date} className="flex-1 text-center text-[11px] text-muted">{dayLabel(d.date).split(' ')[0]}<br />{d.date.slice(8, 10)}</span>
-        ))}
-      </div>
-      {hover !== null && (
-        <div
-          role="tooltip"
-          className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-xs whitespace-nowrap text-surface shadow-lg"
-          style={{ left: `${((hover + 0.5) / days.length) * 100}%` }}
-        >
-          <span className="block font-medium">{dayLabel(days[hover].date)}</span>
-          <span className="tabular-nums">{vnd(days[hover].total_vnd)}</span> · {days[hover].invoices.length} hóa đơn
-        </div>
-      )}
-    </figure>
-  )
+  return <CashFlowView onPane={onPane} onChat={onChat} />
 }
 
 function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderId: string; onPane: (p: Pane) => void; onChat: (t: ChatTarget) => void }) {
@@ -510,7 +415,7 @@ function VendorView({ vendorId, accountChange, onPane }: { vendorId: string; acc
   const matching = invoices.data?.filter((i) => i.vendor_id === vendorId && i.reason_codes.includes('PAYEE_CHANGE_REQUEST')) ?? []
   return <Section title={vendor.data.name}>
     <p>Số điện thoại lưu sẵn: {vendor.data.phone_on_file_masked}</p>
-    {vendor.data.accounts.map((a) => <p key={a.vendor_account_id}>{a.bank_name} · {a.account_number_masked} · {a.status === 'verified' ? 'Đã xác minh' : a.status === 'escrow_only' ? 'Chỉ cọc tạm giữ' : 'Đã ngừng'}</p>)}
+    {vendor.data.accounts.map((a) => <p key={a.vendor_account_id}>{a.bank_name ?? 'Chưa biết ngân hàng'} · {a.account_number_masked ?? 'Chưa có số tài khoản'} · {a.status === 'verified' ? 'Đã xác minh' : a.status === 'escrow_only' ? 'Chỉ cọc tạm giữ' : 'Đã ngừng'}</p>)}
     {accountChange && <><h3 className="mt-4 font-medium">Yêu cầu đổi tài khoản</h3><p>{verification.data ? 'Có yêu cầu: mở hóa đơn liên quan để kiểm tra, gọi lại và xác thực theo quy trình.' : 'Chọn hóa đơn có yêu cầu đổi tài khoản để mở quy trình xác minh.'}</p>{invoices.isPending ? <p role="status">Đang tải hóa đơn liên quan…</p> : !matching.length ? <p>Chưa có hóa đơn liên quan trong dữ liệu đã tải.</p> : matching.map((i) => <Button key={i.invoice_id} onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>Mở hóa đơn {i.symbol} · {i.number}</Button>)}</>}
   </Section>
 }

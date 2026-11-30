@@ -1,7 +1,7 @@
 import type { InvoiceStatus } from '../api/types'
 import type {
   AdjustmentRequest, Approval, ContractItem, CrossAlert, Escrow, GoodsReceipt, Invoice, Job, LedgerEntry, Mandate,
-  ExpenseRecord, PaymentIntent, PurchaseOrder, SandboxNotification, Store, Suspension, User, Vendor, VendorAccount, VendorVerification,
+  PaymentIntent, PurchaseOrder, SandboxNotification, Store, Suspension, User, Vendor, VendorAccount, VendorVerification,
 } from './model'
 
 // One audit row per state change; the trace view reads these (events.md names).
@@ -44,7 +44,6 @@ export type SandboxState = {
   suspensions: Suspension[]
   notifications: SandboxNotification[]
   adjustments: AdjustmentRequest[]
-  expenses: ExpenseRecord[]
   challenges: { challenge_id: string; action_hash: string; otp: string; expires_at: number; verified: boolean }[]
   usedJti: string[]
   trace: TraceEvent[]

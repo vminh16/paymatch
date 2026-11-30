@@ -31,7 +31,7 @@ it('gives a store manager an investigation status in the chat card without a bri
   expect(fetch.mock.calls.some(([url]) => /findings|jobs/.test(url))).toBe(false)
 })
 
-it('explains every hidden value, keeps untrusted text literal, and hides the trace and actions on failed replies', async () => {
+it('explains every hidden value, removes markup and labels untrusted codes, and hides the trace and actions on failed replies', async () => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('[]'))))
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChatView
     conversation={{ conversation_id: 'con', user_id: 'usr', title: null, context: null, status: 'open', created_at: '', updated_at: '', messages: [
@@ -44,7 +44,8 @@ it('explains every hidden value, keeps untrusted text literal, and hides the tra
   expect(screen.getByRole('button', { name: 'Hỏi lại' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Không được hiện' })).toBeNull()
   expect(document.querySelector('img')).toBeNull()
-  expect(screen.getByText(/<img src=x/)).toHaveTextContent('giá cao hơn hợp đồng')
+  expect(screen.queryByText(/<img src=x/)).toBeNull()
+  expect(screen.getByText(/giá cao hơn hợp đồng/)).toBeInTheDocument()
   expect(screen.getByText('0/2000 ký tự')).toBeInTheDocument()
 })
 

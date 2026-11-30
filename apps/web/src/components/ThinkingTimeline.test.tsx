@@ -4,13 +4,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ThinkingTimeline } from './ThinkingTimeline'
 
 afterEach(() => vi.unstubAllGlobals())
-function setup(pending = true) {
+function setup(pending = true, conversationId?: string) {
   let stream!: ReadableStreamDefaultController<Uint8Array>
   vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(url.endsWith('/events')
     ? new Response(new ReadableStream<Uint8Array>({ start(c) { stream = c } }))
     : new Response(JSON.stringify({ job_id: 'job', bot_states: [] })))))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  const view = (waiting: boolean) => <QueryClientProvider client={client}><ThinkingTimeline jobId="job" pending={waiting} /></QueryClientProvider>
+  const view = (waiting: boolean) => <QueryClientProvider client={client}><ThinkingTimeline jobId="job" pending={waiting} conversationId={conversationId} /></QueryClientProvider>
   const result = render(view(pending))
   return { ...result, finish: () => result.rerender(view(false)), emit: async (event: string, at: string, data = {}) => {
     await waitFor(() => expect(stream).toBeDefined())
@@ -71,4 +71,11 @@ it('does not mark a bot done when replay only confirms it started', async () => 
   fireEvent.click(await screen.findByRole('button', { name: /Đã hỏi 1 bot/ }))
   expect(screen.queryByLabelText('xong')).toBeNull()
   expect(screen.getByText(/Chưa có xác nhận hoàn tất/)).toBeInTheDocument()
+})
+
+it('hides internal tokens in streamed drafts before the final answer arrives', async () => {
+  const t = setup(true, 'cnv_stream')
+  await t.emit('answer.delta', '2026-11-30T10:00:00Z', { text_delta: '<TTKhac>inv_01M88D3C06B97Y4G0S9W8BVKNG pending_approval ask_unknown-bot UNKNOWN_FUTURE_CODE</TTKhac>' })
+  await screen.findByText('Bản nháp chưa kiểm nguồn')
+  expect(document.body.textContent).not.toMatch(/TTKhac|inv_secret|pending_approval|ask_unknown-bot/)
 })

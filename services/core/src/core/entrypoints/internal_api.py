@@ -725,7 +725,7 @@ def _complete_investigation_job(
 
         if brief_submission is not None:
             brief_lines = [
-                {"text": ln, "provenance": "untrusted", "source": "bot_reason"}
+                {"text": humanize_question_text(ln), "provenance": "untrusted", "source": "bot_reason"}
                 for ln in brief_submission["lines"]
             ]
             conn.execute(
@@ -1681,7 +1681,7 @@ def create_internal_app(
                         final_sev,
                         body.severity_reported.value,
                         merged_codes,
-                        Jsonb({"text": body.reason, "provenance": "untrusted", "source": "bot_reason"}),
+                        Jsonb({"text": humanize_question_text(body.reason), "provenance": "untrusted", "source": "bot_reason"}),
                         Jsonb(evidence_dicts),
                         provenance,
                         body.proposed_channel.value if body.proposed_channel else None,

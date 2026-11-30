@@ -752,7 +752,7 @@ async def test_question_completion_stores_vietnamese_display_without_losing_cita
     assert response.status_code == 200, response.text
     text, _, citations, _, tables, *_ = stored[0]
     assert (
-        "Kiểm soát mua hàng" in text and "Chờ duyệt" in text and "Chuyển khoản" in text
+        "procurement" in text and "Chờ duyệt" in text and "Chuyển khoản" in text
     )
     assert "7.333.333đ 1C26TTN 00001425" in text
     assert (

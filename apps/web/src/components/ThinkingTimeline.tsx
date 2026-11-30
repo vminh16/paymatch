@@ -1,3 +1,4 @@
+import { displayText } from '../lib/display-text'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
@@ -69,7 +70,7 @@ export function ThinkingTimeline({ jobId, pending, conversationId }: { jobId: st
   const steps = buildSteps(progress.events)
   if (pending) return <>
     <LiveStatus steps={steps} />
-    {progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{progress.draft}</div>}
+    {progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{displayText(progress.draft)}</div>}
   </>
   if (!steps.some((s) => s.kind === 'bot')) return null
   return <Trace steps={steps} duration={seconds(progress.events)} />

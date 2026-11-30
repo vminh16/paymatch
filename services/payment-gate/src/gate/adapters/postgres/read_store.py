@@ -645,5 +645,5 @@ class PostgresCoreReadStore:
         except Exception as exc:
             raise PolicyUnavailableError(
                 "Không đọc được bảng rủi ro (risk.indicators / risk.hard_blocks / risk.cross_alerts); "
-                "Payment Gate từ chối theo nguyên tắc fail-closed."
+                "Cổng thanh toán PayMatch từ chối theo nguyên tắc fail-closed."
             ) from exc

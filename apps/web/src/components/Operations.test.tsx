@@ -73,7 +73,7 @@ it('bulk previews pending ids and uses the server hash; shows only confirmed per
   })
   fireEvent.click(await screen.findByRole('button', { name: /Xác thực và duyệt/ }))
   await otp()
-  expect(await screen.findByText('Payment Gate chặn')).toBeInTheDocument()
+  expect(await screen.findByText('Cổng thanh toán PayMatch chặn')).toBeInTheDocument()
   expect(screen.getByRole('status')).toHaveTextContent('Không có khoản nào được duyệt.')
   expect(screen.queryByText('Đã duyệt', { exact: true })).toBeNull()
   expect(fetch.mock.calls.find(([u]) => u === '/m/approval-batches:preview')?.[1]?.body).toBe('{"invoice_ids":["inv_a"]}')
@@ -196,7 +196,7 @@ it('explains every exclusion code, including unknown amounts, without an empty e
     if (url === '/m/approval-batches:preview') return response({ ...bulkPreview, eligible_total_vnd: 0, items: codes.map((code, i) => ({ invoice_id: `inv_${i}`, intent_hash: null, eligible: false, excluded_reason: code, amount_vnd: null })) })
   })
   await screen.findByText('Không có khoản nào đủ điều kiện.')
-  for (const text of ['Hóa đơn vừa thay đổi', 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại', 'Hóa đơn không còn ở trạng thái được duyệt', 'Cần gọi xác minh trước', 'Payment Gate chặn']) expect(screen.getByText(text)).toBeInTheDocument()
+  for (const text of ['Hóa đơn vừa thay đổi', 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại', 'Hóa đơn không còn ở trạng thái được duyệt', 'Cần gọi xác minh trước', 'Cổng thanh toán PayMatch chặn']) expect(screen.getByText(text)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Xác thực và duyệt/ })).toBeNull()
 })
 it('limits previews to 200 pending invoices and tells the owner about truncation', async () => {
@@ -414,7 +414,7 @@ it('T9c-11 store manager summary hides inaccessible mandate link', async () => {
   const { RightPane } = await import('./RightPane')
   try {
     setup('store_manager', <RightPane pane={{ kind: 'summary' }} userName="Manager" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} />)
-    expect(screen.getByText('Đang tạm dừng tự chi')).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Tóm tắt trong ngày' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Xem trong quy tắc chi tiền' })).toBeNull()
   } finally { cleanup(); core.setState(previous) }
 })

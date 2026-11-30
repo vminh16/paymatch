@@ -32,6 +32,15 @@ SCHEMAS_DOC = ROOT / "docs" / "05-api" / "schemas.md"
 CONTRACTS_PY_SRC = ROOT / "packages" / "contracts-py" / "src" / "paymatch_contracts"
 
 EXPECTED_MERCHANT_PATHS = {
+    "/m/business-clock",
+    "/m/cash-flow",
+    "/m/auto-pay-budget",
+    "/m/price-trends",
+    "/m/wallet",
+    "/m/expense-records",
+    "/m/summaries/daily",
+    "/m/statistics",
+    "/m/payments",
     "/m/bots",
     "/m/healthz",
     "/m/readyz",
@@ -1189,9 +1198,9 @@ def test_negative_constraints_i3_capability_tokens_and_gate_caller_matrix():
     # Gate machine-readable caller matrix (x-allowed-callers)
     gate_spec = yaml.safe_load(GATE_SPEC_PATH.read_text(encoding="utf-8"))
     expected_callers = {
-        ("get", "/gate/payments"): {"internal-api"},
+        ("get", "/gate/payments"): {"internal-api", "merchant-api"},
         ("post", "/gate/evaluate"): {"merchant-api", "core-worker", "internal-api"},
-        ("get", "/gate/budgets/{tenant_id}/{date}"): {"core-worker", "internal-api"},
+        ("get", "/gate/budgets/{tenant_id}/{date}"): {"merchant-api", "core-worker", "internal-api"},
         ("post", "/gate/intents"): {"core-worker"},
         ("get", "/gate/intents"): {"merchant-api", "core-worker"},
         ("get", "/gate/intents/{payment_intent_id}"): {"merchant-api", "core-worker", "console-api"},

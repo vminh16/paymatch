@@ -1,6 +1,6 @@
 # Sandbox demo trên web
 
-Trạng thái: **Đang dùng cho demo (26/11/2026)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
+Trạng thái: **Tài liệu sandbox lịch sử; màn tiền đã nối backend thật ở T11a (30/11/2026)**. Quyết định: [architecture.md §9](../02-architecture/architecture.md#9-quyết-định-đã-chốt-và-lý-do), dòng "Web demo chạy trên sandbox".
 
 ## 1. Là gì
 
@@ -43,10 +43,10 @@ Bảng điều khiển demo (nút bình nét đứt ở góc phải dưới, ngo
 | Đăng nhập | Nút đăng nhập ở landing mở thẳng trang đăng nhập, có hai thẻ: "Tài khoản cửa hàng" (số điện thoại + mật khẩu, kiểm với `logins` trong seed, giả MoMo ID) và "Console MoMo" (mở app riêng theo `VITE_CONSOLE_URL`, để trống thì ghi rõ không có trong bản build). Ba tài khoản mẫu (chủ chuỗi, kế toán, quản lý Quán 2) hiện sẵn số điện thoại/mật khẩu, bấm là vào. Phiên giữ trong `sessionStorage` của tab | `POST /sim/identity/merchant-tokens` → `POST /m/auth/session` (xem D-LOGIN) |
 | Đăng xuất | Xóa phiên phía trình duyệt, xóa cache dữ liệu | Giữ nguyên (xem D-LOGOUT) |
 | Cài đặt | Chủ đề sáng/tối/theo máy, màu nhấn, ảnh đại diện (chữ cái, biểu tượng, màu, ảnh ≤ 1 MB); lưu `localStorage` theo từng người dùng | Giữ nguyên (D-PREFS) |
-| Thống kê chi tiêu | Đã chi theo ngày và theo NCC, tiền bị chặn trước khi chi, chờ duyệt, giá khác hợp đồng; tải sổ chi CSV | `POST /m/reports` (`spending_by_vendor`, `price_changes`) |
+| Thống kê chi tiêu (T11a) | Backend tính khoản thực trả theo ngày trả và hai nguồn, chờ duyệt/bị chặn riêng; CSV; nhận xét qua câu hỏi Kế toán trưởng | `GET /m/statistics`, `GET /m/payments`; không tạo report job |
 | Chi ngoài hóa đơn (QT-05) | Ghi sổ, không bao giờ chi; tải bảng kê tháng CSV | `POST/GET /m/expense-records` |
 
-Sổ chi có thêm 16 khoản đã chi trong tháng 11 (trước ngày demo) để thống kê có số liệu; các khoản này không gắn hóa đơn nên không mở được truy vết.
+16 khoản của sổ chi sandbox chỉ còn phục vụ các thử nghiệm sandbox. Màn tiền không đọc chúng: ví, bảng kê tháng, tóm tắt ngày, thống kê và lịch sử cùng rail panel gọi `/m/*`. Đã xóa dữ liệu và hàm expense/spendingReport sandbox không còn dùng.
 
 ## 2b. Console MoMo (`apps/console`)
 

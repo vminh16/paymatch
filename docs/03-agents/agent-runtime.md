@@ -148,3 +148,9 @@ T10d6: `queue_status` trả `pending_approval_summary`, `blocked_summary` — ha
 T10d9: Câu trả lời đã phân biệt khoản bị chặn với khoản chờ duyệt được giữ nguyên.
 Guard chỉ đổi nhãn chờ duyệt sai gắn với tiền bị chặn, giữ các câu và số liệu đúng;
 nếu thiếu phân biệt thì chỉ bổ sung lời giải thích còn thiếu, không lặp lại các tổng.
+
+T11a: guard hàng chờ chỉ bổ sung phân biệt khi lời đáp đề cập chờ duyệt hoặc đã sửa một khẳng định chờ sai; không nối lời khuyên hàng chờ vào giải thích hóa đơn bị chặn. Hiển thị “khoản điện nước chưa có chỉ số sử dụng trong tháng” thay cho “bản ghi thiếu số đo”.
+
+T11a2: Bộ hiển thị chỉ lọc thẻ/định danh nội bộ đã biết trong chữ hệ thống/model; không thay từ thông thường, từ chưa biết, email, URL, tên tệp hoặc dữ liệu nghiệp vụ/người dùng. Giữ nguyên cột tên/chứng từ/nguyên văn; dịch enum nguyên giá trị tại cột trạng thái/kênh/nguồn/loại/vai trò. ULID chỉ nhận diện với tiền tố nội bộ, không nhận số tài khoản 26 chữ số là id. Quy tắc tương ứng ở merchant-api §T11a2.
+
+T11a6: reason/tờ trình dùng nhãn tiếng Việt cho chẩn đoán tài khoản, chênh lệch giá, mức điện nước và mức độ; tên dịch vụ hiển thị là “cổng thanh toán PayMatch”. Core chuẩn hóa chữ model lúc nhận và khi đọc lịch sử, giữ provenance untrusted và tham chiếu cấu trúc. Chỉ ánh xạ từ bot thông thường (tax/procurement/treasury) ở ô định danh Bot/Trợ lý, không sửa trong văn xuôi. “7 ngày tới” gồm hôm nay đến hết ngày +6.

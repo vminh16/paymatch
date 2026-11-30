@@ -18,7 +18,7 @@ import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
 import { ThinkingTimeline } from './ThinkingTimeline'
 import { Button } from './ui/button'
-import { displayText } from '../lib/display-text'
+import { displayText, enumLabel } from '../lib/display-text'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
 const SEVERITY_STYLE = {
@@ -57,11 +57,12 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
   const invoice = invoiceView.summary ?? undefined
   const scrollRef = useRef<HTMLDivElement>(null)
   const questions = messages.filter((m) => m.role === 'user')
+  const lastMessageStatus = messages.at(-1)?.status
   // Show the latest message on open, send and answer; only this viewport moves, never the page.
   useEffect(() => {
     const viewport = scrollRef.current
     if (viewport) viewport.scrollTop = viewport.scrollHeight
-  }, [conversation?.conversation_id, messages.length, messages.at(-1)?.status])
+  }, [conversation?.conversation_id, messages.length, lastMessageStatus])
 
   return (
     <main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
@@ -78,10 +79,10 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
         </Button>
       </header>
 
-      {localNotice && <p role="status" className="px-6 py-2 text-sm">{localNotice} · Chỉ hiển thị trên thiết bị này, chưa lưu vào hội thoại.</p>}
+      {localNotice && <p role="status" className="px-6 py-2 text-sm">{displayText(localNotice)} · Chỉ hiển thị trên thiết bị này, chưa lưu vào hội thoại.</p>}
       {invoiceView.error && <div className="px-6 py-2"><ActionFeedback message={operationMessage(invoiceView.error, 'read')} /></div>}
       {error && <div className="px-6 py-2"><ActionFeedback message={error} /></div>}
-      {inputBlocked && <div role="status" className="px-6 py-2 text-sm">{inputBlocked}</div>}
+      {inputBlocked && <div role="status" className="px-6 py-2 text-sm">{displayText(inputBlocked)}</div>}
       {onRefresh && <Button size="sm" onClick={onRefresh}>Làm mới hội thoại</Button>}
       {messages.length === 0 ? (
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-[10vh]">
@@ -226,7 +227,8 @@ function UserMessage({ message }: { message: Message }) {
 function AssistantMessage({ message, bot, onAction, onRetry }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
   const display = useBotDisplay(bot)
   const invoices = useInvoiceSummaries()
-  const humanize = (text: string) => displayText(text, invoices)
+  const businessNames = message.tables.flatMap((table) => table.rows.flatMap((row) => row.filter((cell, index): cell is string => typeof cell === 'string' && /^(?:ncc|tên ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|quán|tên quán|người nhận)$/i.test(table.columns[index] ?? ''))))
+  const humanize = (text: string) => displayText(text, invoices, businessNames)
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
   const role = readSession()?.user.role
@@ -267,7 +269,7 @@ function AssistantMessage({ message, bot, onAction, onRetry }: { message: Messag
               <div className="mt-4 flex flex-wrap gap-2">
                 {actions.map((a, i) => (
                   <Button key={`${a.kind}-${a.target_ids.join()}-${i}`} variant={i === 0 ? 'primary' : 'outline'} size="sm" className="h-auto max-w-full py-2 whitespace-normal [overflow-wrap:anywhere]" onClick={() => onAction(a)}>
-                    {a.label}{actions.filter((other) => other.kind === a.kind).length > 1 && ` · ${a.target_ids.map(humanize).join(', ')}`}
+                    {humanize(a.label)}{actions.filter((other) => other.kind === a.kind).length > 1 && ` · ${a.target_ids.map(humanize).join(', ')}`}
                   </Button>
                 ))}
               </div>
@@ -301,7 +303,7 @@ function DataTable({ table, humanize }: { table: Message['tables'][number]; huma
             <tr key={r} className="border-t border-line">
               {row.map((cell, c) => (
                 <td key={c} className={cn('px-4 py-2 align-top whitespace-nowrap', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
-                  {typeof cell === 'string' ? humanize(cell) : cell}
+                  {typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^(?:trạng thái|kênh|nguồn|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
                   {isQuote(cell) && <span className="mt-1 block text-[11.5px] font-medium text-red not-italic">Nguyên văn người bán viết. Hệ thống không làm theo.</span>}
                 </td>
               ))}

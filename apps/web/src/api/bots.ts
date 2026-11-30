@@ -9,7 +9,7 @@ export type Bot = {
 export const listBots = () => http<Bot[]>('/m/bots')
 export const activeManifest = (bot: Bot) => bot.versions.find((v) => v.version === bot.active_version && v.status === 'active')?.manifest
 export const acceptsQuestions = (bot: Bot) => bot.enabled && !bot.archived && bot.bot_id !== 'chief-accountant' && !!activeManifest(bot)?.task_types?.includes('question')
-export const useBots = () => useQuery({ queryKey: ['bots'], queryFn: listBots, retry: false })
+export const useBots = (enabled = true) => useQuery({ enabled, queryKey: ['bots'], queryFn: listBots, retry: false })
 export function useBotDisplay(id: string) {
   const manifest = useBots().data?.map((b) => ({ id: b.bot_id, manifest: activeManifest(b) })).find((b) => b.id === id)?.manifest
   return { ...(BOTS[id] ?? { ...BOTS['chief-accountant'], name: 'Trợ lý', role: 'Hỏi đáp' }), ...(manifest ? { name: manifest.name, role: manifest.description } : {}) }

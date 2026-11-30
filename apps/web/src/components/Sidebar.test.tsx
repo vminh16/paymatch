@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { conversations } from '../test/chat-fixtures'
 import { fakeFetch, NOTIFICATIONS } from '../test/api-fixtures'
+import { saveSession } from '../lib/session'
 import { Sidebar } from './Sidebar'
 
 beforeEach(() => vi.stubGlobal('fetch', vi.fn(fakeFetch)))
@@ -104,4 +105,59 @@ it('A5 shows real bot conversations and suppresses empty claims while loading or
   r.rerender(view(false, new Error('offline')))
   expect(bots.getByRole('alert')).toBeInTheDocument()
   expect(bots.queryByText('Chưa có cuộc trò chuyện nào.')).toBeNull()
+})
+
+it('keeps the accepting treasury question action in the cash-flow rail', async () => {
+  saveSession({session_jwt:'jwt',expires_at:'2099-01-01',user:{user_id:'usr_fixture',name:'Lan',role:'owner',store_ids:[]}})
+  const open = setup()
+  fireEvent.mouseEnter(railButton('Dòng tiền'))
+  fireEvent.click(await screen.findByRole('button',{name:'Hỏi Thủ quỹ về dòng tiền'}))
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({botId:'treasury',fresh:true}))
+})
+
+it('reports rail shows the business-month payment figure and retains every navigation row', async () => {
+  saveSession({session_jwt:'jwt',expires_at:'2099-01-01',user:{user_id:'usr_sidebar',name:'Lan',role:'owner',store_ids:[]}})
+  vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit) => url.startsWith('/m/statistics?') ? Promise.resolve(new Response(JSON.stringify({total_vnd:987654}))) : fakeFetch(url,init)))
+  const pane = vi.fn()
+  setup(vi.fn(),pane)
+  fireEvent.mouseEnter(railButton('Báo cáo'))
+  expect(await screen.findByText('987.654đ')).toBeInTheDocument()
+  for (const name of ['Thống kê chi tiêu','Lịch sử chi tiền','Tóm tắt trong ngày','Chi ngoài hóa đơn']) expect(within(panel('Báo cáo')!).getByRole('button',{name:new RegExp(name)})).toBeInTheDocument()
+  fireEvent.click(within(panel('Báo cáo')!).getByRole('button',{name:/Thống kê chi tiêu/}))
+  expect(pane).toHaveBeenCalledWith({kind:'stats'})
+})
+
+it('cash-flow rail is a compact due preview with empty days collapsed and full detail one click away', async () => {
+  saveSession({session_jwt:'jwt',expires_at:'2099-01-01',user:{user_id:'usr_sidebar',name:'Lan',role:'owner',store_ids:[]}})
+  vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit) => url === '/m/cash-flow' ? Promise.resolve(new Response(JSON.stringify({balance_vnd:123456,as_of:'2026-11-28T01:00:00Z',remaining_vnd:93456,blocked:{count:0,total_vnd:0},undated:{count:0,total_vnd:0},blocked_invoices:[],undated_invoices:[],scope_note:'Theo hạn trả',due:{count:1,total_vnd:30000},days:[{date:'2026-11-28',due:{count:0,total_vnd:0},invoices:[]},{date:'2026-11-29',due:{count:1,total_vnd:30000},invoices:[{invoice_id:'due',vendor_name:'NCC thật',number:'12',amount_vnd:30000}]}]}))) : fakeFetch(url,init)))
+  const pane = vi.fn()
+  setup(vi.fn(),pane)
+  fireEvent.mouseEnter(railButton('Dòng tiền'))
+  expect(await screen.findByRole('heading',{name:'Sắp đến hạn'})).toBeInTheDocument()
+  expect(within(panel('Dòng tiền')!).queryByText(/28\/11\/2026/)).toBeNull()
+  expect(within(panel('Dòng tiền')!).getByText(/29\/11\/2026/)).toBeInTheDocument()
+  expect(within(panel('Dòng tiền')!).queryByText('Cọc đang giữ')).toBeNull()
+  fireEvent.click(within(panel('Dòng tiền')!).getByRole('button',{name:'Xem dòng tiền 7 ngày'}))
+  expect(pane).toHaveBeenCalledWith({kind:'cashflow'})
+})
+
+it.each(['Trò chuyện','Đội bot','Thông báo'])('%s uses backend today and yesterday even when the browser date differs', async (name) => {
+  saveSession({session_jwt:'jwt',expires_at:'2099-01-01',user:{user_id:'usr_clock',name:'Lan',role:'owner',store_ids:[]}})
+  vi.stubGlobal('fetch',vi.fn((url:string,init?:RequestInit) => url === '/m/business-clock' ? Promise.resolve(new Response(JSON.stringify({today:'2026-11-26',now:'2026-11-26T10:00:00Z',money_max_range_days:366}))) : url.startsWith('/m/notifications?') ? Promise.resolve(new Response(JSON.stringify({items:[{...NOTIFICATIONS[0],notification_id:'today',created_at:'2026-11-26T01:00:00Z'},{...NOTIFICATIONS[0],notification_id:'yesterday',created_at:'2026-11-25T01:00:00Z'}],next_cursor:null}))) : fakeFetch(url,init)))
+  render(<QueryClientProvider client={new QueryClient()}><Sidebar conversations={[{...conversations[0],updated_at:'2026-11-26T01:00:00Z'},{...conversations[1],updated_at:'2026-11-25T01:00:00Z'}]} activeId={null} activeBot="chief-accountant" onOpen={vi.fn()} onPane={vi.fn()} /></QueryClientProvider>)
+  fireEvent.mouseEnter(railButton(name))
+  expect((await within(panel(name)!).findAllByText('08:00')).length).toBeGreaterThan(0)
+  expect((await within(panel(name)!).findAllByText('Hôm qua')).length).toBeGreaterThan(0)
+  expect(within(panel(name)!).queryByText('26/11')).toBeNull()
+})
+
+it('shared rail rows retain invoice navigation and source amounts after opening a money panel', async () => {
+  saveSession({session_jwt:'jwt',expires_at:'2099-01-01',user:{user_id:'usr_unaffected',name:'Lan',role:'owner',store_ids:[]}})
+  const open = setup()
+  fireEvent.mouseEnter(railButton('Báo cáo'))
+  fireEvent.mouseEnter(railButton('Hóa đơn'))
+  const invoice = await within(panel('Hóa đơn')!).findByRole('button',{name:/Bao bì Mẫu/})
+  expect(invoice).toHaveTextContent('24.192.000đ')
+  fireEvent.click(invoice)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({botId:'chief-accountant',invoiceId:'inv_cups_0412'}))
 })

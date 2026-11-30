@@ -166,12 +166,14 @@ class PostgresLedgerStore:
     def list_settled_payments(self, *, tenant_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute("""
-                SELECT entry_id AS payment_id, payment_intent_id, invoice_id, amount_vnd, channel,
-                       created_at AS settled_at
-                FROM ledger.ledger_entries
-                WHERE tenant_id = %s AND invoice_id IS NOT NULL
-                  AND entry_type IN ('settled', 'escrow_released')
-                ORDER BY created_at, entry_id
+                SELECT e.entry_id AS payment_id, e.payment_intent_id, e.invoice_id,
+                       e.amount_vnd, e.channel, e.rail_txn_id, i.transfer_memo, i.approval_method, e.created_at AS settled_at
+                FROM ledger.ledger_entries e
+                LEFT JOIN ledger.payment_intents i
+                  ON i.payment_intent_id = e.payment_intent_id AND i.tenant_id = e.tenant_id
+                WHERE e.tenant_id = %s AND e.invoice_id IS NOT NULL
+                  AND e.entry_type IN ('settled', 'escrow_released')
+                ORDER BY e.created_at, e.entry_id
             """, (tenant_id,)).fetchall()
             return [dict(row) for row in rows]
 

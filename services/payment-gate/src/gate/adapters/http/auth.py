@@ -1,7 +1,7 @@
 """Per-caller X-Service-Key authentication & authorization matrix for Payment Gate.
 
 Matrix from docs/05-api/gate-api.md & contracts/openapi/gate.yaml:
-  - merchant-api : POST /gate/evaluate, GET /gate/intents, GET /gate/intents/{id},
+  - merchant-api : GET /gate/budgets/{t}/{d}, POST /gate/evaluate, GET /gate/intents, GET /gate/intents/{id},
                    POST /gate/escrows, GET /gate/escrows/{id}
   - core-worker  : POST /gate/evaluate, GET /gate/budgets/{t}/{d},
                    POST /gate/intents, :execute, :cancel, GET /gate/intents, GET /gate/intents/{id},

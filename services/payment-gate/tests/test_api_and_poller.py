@@ -199,7 +199,7 @@ def test_healthz_readyz_and_caller_auth_matrix():
             f"/gate/budgets/{TENANT_A}/2026-11-26",
             headers=_hdr("merchant-api"),
         ).status_code
-        == 403
+        == 200
     )
     assert (
         client.get(

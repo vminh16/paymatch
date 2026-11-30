@@ -145,15 +145,15 @@ class HttpGateAdapter:
         return [p.model_dump(mode="json") for p in body.payments]
 
     def get_daily_budget(self, *, tenant_id: str, date_str: str) -> dict[str, Any]:
-        resp = self._request(
-            "GET",
-            f"/budgets/{tenant_id}/{date_str}",
-            timeout_s=self._eval_timeout_s,
-        )
-        if resp.status_code >= 500:
-            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"gate /budgets HTTP {resp.status_code}")
-        resp.raise_for_status()
-        return resp.json()
+        from paymatch_contracts.gate import DailyBudgetResponse
+
+        resp = self._request("GET", f"/budgets/{tenant_id}/{date_str}", timeout_s=self._eval_timeout_s)
+        if resp.status_code != 200:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Không đọc được hạn mức tự chi từ cổng thanh toán.")
+        try:
+            return DailyBudgetResponse.model_validate(resp.json()).model_dump(mode="json")
+        except ValueError as exc:
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "Dữ liệu hạn mức tự chi không hợp lệ.") from exc
 
     def create_intent(self, *, invoice_id: str, approval_id: str) -> dict[str, Any]:
         resp = self._request(

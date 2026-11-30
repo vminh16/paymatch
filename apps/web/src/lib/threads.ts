@@ -1,7 +1,7 @@
 import type { BotId, Conversation } from '../api/types'
 
 // `fresh` forces a new thread (e.g. "new chat", a question about a vendor or a notification).
-export type ChatTarget = { botId: BotId; invoiceId?: string; title?: string; conversationId?: string; fresh?: boolean }
+export type ChatTarget = { botId: BotId; invoiceId?: string; title?: string; conversationId?: string; fresh?: boolean; preparedText?: string }
 
 export const botOf = (c: Conversation): BotId => c.context?.bot_id ?? 'chief-accountant'
 
