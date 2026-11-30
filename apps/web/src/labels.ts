@@ -1,3 +1,4 @@
+import type { ExclusionCode } from './api/operations'
 import type { InvoiceStatus } from './api/types'
 
 // Plain-language labels for ReasonCode (docs/03-agents/agent-runtime.md); the enum never reaches the UI as-is.
@@ -48,3 +49,12 @@ export const humanizeCodes = (text: string) => text.replace(CODE_TOKEN, (code) =
 
 // Reason codes that point at fraud: rejecting on them never drafts an adjustment letter to the vendor.
 export const FRAUD_SIGNALS = ['PAYEE_CHANGE_REQUEST', 'PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'OFFICIAL_FRAUD_LIST', 'TAX_RISK_LIST']
+
+// Why a bulk-approval line was left out, as the preview and the batch result show it.
+export const EXCLUDED: Record<ExclusionCode, string> = {
+  NOT_BULK_APPROVABLE: 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại',
+  VERIFICATION_REQUIRED: 'Cần gọi xác minh trước',
+  GATE_DENIED: 'Cổng thanh toán PayMatch chặn',
+  INTENT_HASH_MISMATCH: 'Hóa đơn vừa thay đổi',
+  INVALID_STATE: 'Hóa đơn không còn ở trạng thái được duyệt',
+}

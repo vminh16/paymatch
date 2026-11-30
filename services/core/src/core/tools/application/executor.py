@@ -1282,7 +1282,7 @@ def _dispatch_tool(
             """
             SELECT job_id, attempt FROM core.jobs
             WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-            ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+            ORDER BY completed_at DESC NULLS LAST, job_id DESC
             LIMIT 1
             """,
             (tid, target["invoice_id"]),

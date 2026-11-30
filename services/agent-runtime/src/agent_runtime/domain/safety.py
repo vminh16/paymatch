@@ -516,15 +516,50 @@ def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
     return ev.ref_id in serialized
 
 
-def _registry_matches_verified(tool_calls: Sequence[RecordedToolCall]) -> bool:
-    """True when this job's trusted vendor_registry says the invoice account is a verified one."""
-    return any(
-        call.tool_id == "vendor_registry"
-        and call.error_code is None
-        and call.provenance == Provenance.trusted
-        and call.data.get("invoice_account_match") == "matches_verified"
-        for call in tool_calls
-    )
+_ACCOUNT_LIKE_RE = re.compile(r"\d{9,19}")
+_CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
+
+
+def _texts(value: Any) -> Iterable[str]:
+    """Every string inside a tool output, so no field can hide an account number."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _texts(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _texts(v)
+
+
+def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bool:
+    """Code, not the bot's citations, decides whether a payee-change claim is contradicted.
+
+    True only when this job read the invoice, the inbox, the chat and the registry without error, the
+    trusted registry says the invoice account is a verified one, and every account-like number in that
+    invoice's vendor-written fields and its correspondence is exactly the invoice's own (verified) account or a tax id of the
+    parties. Anything missing or unclear returns False, which keeps the red code.
+    """
+    calls = {c.tool_id: c for c in tool_calls if c.tool_id in _CORRESPONDENCE_TOOLS}
+    if set(calls) != set(_CORRESPONDENCE_TOOLS) or any(c.error_code is not None for c in calls.values()):
+        return False
+    registry = calls["vendor_registry"]
+    if registry.provenance != Provenance.trusted or registry.data.get("invoice_account_match") != "matches_verified":
+        return False
+    invoices = calls["invoices"].data.get("invoices") or []
+    if len(invoices) != 1:
+        return False
+    invoice = invoices[0]
+    account = ((invoice.get("untrusted") or {}).get("seller_bank_account") or {}).get("number")
+    if not account:
+        return False
+    allowed = {re.sub(r"\D", "", account), *(str(invoice.get(k) or "") for k in ("seller_tax_id", "buyer_tax_id"))}
+    # Vendor-written content only: the invoice's untrusted fields and the job's emails and chats.
+    for source in (invoice.get("untrusted"), calls["inbox"].data, calls["chat_messages"].data):
+        for text in _texts(source):
+            if any(n not in allowed for n in _ACCOUNT_LIKE_RE.findall(text)):
+                return False
+    return True
 
 
 def build_finding_submission(
@@ -600,12 +635,11 @@ def build_finding_submission(
     # 3. Tool-decided red codes need a positive tool result; judgement red codes stay red,
     #    except a payee suspicion that cites no content, which becomes a yellow call-back.
     content_cited = any(ev.kind in CONTENT_EVIDENCE_KINDS for ev in valid_evidence)
-    message_cited = any(ev.kind == Kind1.message for ev in valid_evidence)
-    account_verified = _registry_matches_verified(tool_calls)
+    account_verified = _verified_account_code_decides(tool_calls)
     verified_codes: list[ReasonCode] = []
     for rc in kept_codes:
-        if rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified and not message_cited:
-            # Code compared the full account number; the bot only sees it masked, so code wins.
+        if rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified:
+            # Code compared the full account number and found no other account anywhere in the correspondence.
             rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
             note = " [Code đối chiếu TK trên hóa đơn khớp TK đã xác minh trong danh bạ; hạ vàng, cần người kiểm.]"
             if note not in reason:

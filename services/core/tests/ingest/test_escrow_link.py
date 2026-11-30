@@ -1,6 +1,6 @@
 from core.ingest.domain.escrow_link import escrow_purchase_order
 
-PO = {"purchase_order_id": "po_A", "total_vnd": 8_800_000}
+PO = {"purchase_order_id": "po_A", "escrow_vnd": 8_800_000}
 
 
 def test_links_the_only_held_po_within_tolerance():

@@ -173,7 +173,7 @@ def poll_sources_once(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
-    escrow_link_tolerance_vnd: int = 1000,
+    escrow_link_tolerance_vnd: int = 0,
 ) -> list[IngestResult]:
     """Poll sim-world inbox & bills for every tenant and ingest any new invoices."""
     clk = clock or SystemClock()

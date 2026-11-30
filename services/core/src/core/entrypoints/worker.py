@@ -383,7 +383,7 @@ def _handle_job_completed(
             """
             SELECT job_id FROM core.jobs
             WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-            ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+            ORDER BY completed_at DESC NULLS LAST, job_id DESC
             LIMIT 1
             """,
             (tid, invoice_id),
@@ -602,7 +602,7 @@ def _handle_invoice_status_changed(
             """
             SELECT job_id, attempt FROM core.jobs
             WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-            ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+            ORDER BY completed_at DESC NULLS LAST, job_id DESC
             LIMIT 1
             """,
             (tid, invoice_id),
@@ -1494,7 +1494,7 @@ def process_ledger_outbox_once(
                                     """
                                     SELECT job_id FROM core.jobs
                                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                                    ORDER BY completed_at DESC NULLS LAST, created_at DESC, job_id DESC
+                                    ORDER BY completed_at DESC NULLS LAST, job_id DESC
                                     LIMIT 1
                                     """,
                                     (tid, inv_id),
@@ -1646,7 +1646,7 @@ def run_worker_tick(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
-    escrow_link_tolerance_vnd: int = 1000,
+    escrow_link_tolerance_vnd: int = 0,
 ) -> dict[str, int]:
     """Run one complete tick of core-worker (poller, core.outbox, ledger.outbox, scheduled payments, preview prune)."""
     clk = clock or SystemClock()

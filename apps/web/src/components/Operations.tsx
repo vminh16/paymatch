@@ -6,7 +6,8 @@ import { getMe } from '../api/auth'
 import { ApiError } from '../api/http'
 import { operationMessage, uncertainWrite } from '../api/operation-errors'
 import { useApprovalQueue, useMandateData } from '../api/operation-queries'
-import { getVendors, createBatch, previewBatch, previewOperation, signMandate, liftSuspension, type Batch, type BatchPreview, type ExclusionCode, type Mandate, type MandatePayload, type PlatformLimits, type Vendor, type Suspension } from '../api/operations'
+import { EXCLUDED } from '../labels'
+import { getVendors, createBatch, previewBatch, previewOperation, signMandate, liftSuspension, type Batch, type BatchPreview, type Mandate, type MandatePayload, type PlatformLimits, type Vendor, type Suspension } from '../api/operations'
 import { readSession } from '../lib/session'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { cn } from '../lib/cn'
@@ -21,13 +22,6 @@ const suspensionKey = (s: Suspension) => `${s.vendor_id}:${s.suspended_at}`
 
 const restoreFocus = (id: string) => window.requestAnimationFrame(() => document.getElementById(id)?.focus())
 
-const EXCLUDED: Record<ExclusionCode, string> = {
-  NOT_BULK_APPROVABLE: 'Không đủ điều kiện duyệt hàng loạt theo quy tắc hiện tại',
-  VERIFICATION_REQUIRED: 'Cần gọi xác minh trước',
-  GATE_DENIED: 'Cổng thanh toán PayMatch chặn',
-  INTENT_HASH_MISMATCH: 'Hóa đơn vừa thay đổi',
-  INVALID_STATE: 'Hóa đơn không còn ở trạng thái được duyệt',
-}
 
 export function OperationError({ error, retry, preview = false, write = false }: { error: unknown; retry: () => unknown; preview?: boolean; write?: boolean }) {
   const message = operationMessage(error, write ? 'write' : 'read')

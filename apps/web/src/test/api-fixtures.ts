@@ -112,7 +112,7 @@ export const APPROVAL_API = '/m/invoices/inv_cups_0412'
 export const CHALLENGE_API = '/sim/identity/step-up-challenges'
 export const VERIFY_API = `${CHALLENGE_API}/chl_fixture:verify`
 
-export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false, detail = {}, hasAdjustment = true, paymentConflict = false, heldEscrow = false }: {
+export function decisionFetch({ verification = false, actions = ['approve', 'reject'], mismatch = false, expiredSession = false, detail = {}, hasAdjustment = true, paymentConflict = false, heldEscrow = false, paymentsDown = false }: {
   verification?: boolean
   actions?: string[]
   mismatch?: boolean
@@ -120,7 +120,8 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
   detail?: Partial<ApiInvoice>
   hasAdjustment?: boolean
   paymentConflict?: boolean
-  heldEscrow?: boolean
+  heldEscrow?: boolean | number
+  paymentsDown?: boolean
 } = {}) {
   let cups = { ...INVOICES.inv_cups_0412.invoice, allowed_actions: actions, verification_required: verification, ...detail }
   const milk = { ...INVOICES.inv_milk_1180.invoice, allowed_actions: ['reject', 'open_account_change'] }
@@ -129,8 +130,11 @@ export function decisionFetch({ verification = false, actions = ['approve', 'rej
   return (url: string, init?: RequestInit) => {
     if (url === APPROVAL_API) return reply(200, cups)
     if (url === '/m/invoices/inv_milk_1180') return reply(200, milk)
-    if (url.startsWith('/m/escrows?')) return reply(200, { items: heldEscrow ? [{ escrow_id: 'esc_fixture', status: 'held', amount_vnd: 24_192_000, expires_on: '2026-12-31', purchase_order_id: 'po_fixture' }] : [], next_cursor: null })
+    if (url.startsWith('/m/escrows?')) return reply(200, { items: heldEscrow ? [{ escrow_id: 'esc_fixture', status: 'held', amount_vnd: heldEscrow === true ? 24_192_000 : heldEscrow, expires_on: '2026-12-31', purchase_order_id: 'po_fixture' }] : [], next_cursor: null })
+    if (url === '/m/purchase-orders/po_fixture') return reply(200, { purchase_order_id: 'po_fixture', vendor_id: 'ven_1', vendor_name: 'Bao bì Mẫu', store_id: STORE.store_id, store_name: 'Bếp trung tâm Thủ Đức', lines: [{ sku: 'CUP', name: 'Cốc nhựa 500ml', quantity: '40', unit_price: '604800' }], total_vnd: 24_192_000, status: 'open', created_at: '2026-11-23T02:00:00Z', goods_receipts: [], invoices: [] })
     if (url === `${APPROVAL_API}:link-purchase-order`) { cups = { ...cups, purchase_order_id: JSON.parse(String(init?.body)).purchase_order_id }; return reply(200, cups) }
+    if (url === `${APPROVAL_API}:unlink-purchase-order`) { cups = { ...cups, purchase_order_id: null }; return reply(200, cups) }
+    if (url.startsWith('/m/payments?') && paymentsDown) return reply(503, { code: 'UPSTREAM_UNAVAILABLE', detail: 'Không đọc được lịch sử chi.' })
     if (url.startsWith('/m/payments?')) return reply(200, { payments: cups.payment?.settled_at ? [{ invoice_id: cups.invoice_id, number: cups.number, vendor_name: 'Bao bì Mẫu', amount_vnd: 24_192_000, paid_on: '2026-12-03', settled_at: cups.payment.settled_at, channel: cups.payment.channel, transfer_memo: 'TT HD 00000412', rail_txn_id: null, source: 'gate', source_label: 'PayMatch' }] : [], total_vnd: 0, gate_total_vnd: 0, prior_payables_total_vnd: 0, scope_note: '' })
     if (url === `${APPROVAL_API}/approval-preview`) {
       return reply(200, {
