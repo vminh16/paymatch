@@ -2519,6 +2519,7 @@ def generate_dataset(out_dir: Path, seed: int = 42) -> dict[str, Any]:
                 "auto_pay_per_day_vnd": 50000000,
                 "updated_at": base_clock,
             },
+            "staff_users": staff_users,
             "tool_grants": [
                 {
                     "tenant_id": primary_ten_id,

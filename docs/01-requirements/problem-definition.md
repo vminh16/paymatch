@@ -85,7 +85,7 @@ Quy tắc an toàn của duyệt hàng loạt:
 |---|---|
 | Ingest XML; 6 bot; Gate (3 kênh, mandate, duyệt từng/hàng loạt); sim-world | Ingest ảnh/PDF bằng model đọc tài liệu (v1: nhận file, gắn `NON_XML_SOURCE`, không trích tự động) |
 | Bot người dùng tạo **qua form**, manifest + duyệt, kiến trúc plugin | Tạo bot qua chat; marketplace template; shadow mode |
-| Console MoMo: luồng cảnh báo, case đơn giản, cảnh báo chéo (1 người), kill switch (1 người bật, 2 người gỡ), tra bằng chứng có mã ticket | Gom cụm, chấm điểm, đồ thị thực thể, báo cáo SIMO, RBAC đầy đủ, break-glass |
+| Console MoMo (C1–C3): phiên đăng nhập, luồng cảnh báo (ẩn danh cửa hàng), case & chặn cứng (maker-checker + danh sách chính thức SIMO), cảnh báo chéo (1 người phát, 2 người gỡ qua case), kill switch (1 người bật bởi RA/RL, 2 người gỡ bởi RL khác maker), tra bằng chứng CSKH theo mã ticket `^CS-\d{8}-\d{4}$` (che PII, chứng từ che kèm sha256 trong 1 giờ) và nhật ký truy cập | Quản trị nền tảng (§6), sự cố agent (§7), gom cụm, chấm điểm, đồ thị thực thể, báo cáo SIMO, RBAC đầy đủ, break-glass |
 | Frontend: hàng chờ duyệt + thẻ duyệt 5 dòng; **hỏi đáp cơ bản với trợ lý**; console tối thiểu; nút reset demo | Memory của bot; đối soát ledger với rail (F10) |
 | Hóa đơn điều chỉnh giảm / tổng ≤ 0: không chi (`no_payment_due`), báo chủ chuỗi tự xử lý | Sổ "NCC nợ lại" và tự trừ số điều chỉnh vào hóa đơn gốc / hóa đơn kế tiếp (có duyệt, có biên bản bù trừ công nợ) |
 | Eval 36 ca × 3 cấu hình; `merchant-api`/`console-api`/`internal-api` là ba container cùng image | Scale ngang từng tiến trình theo tải |

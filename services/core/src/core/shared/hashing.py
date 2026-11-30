@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 
 from paymatch_hashing import (
@@ -22,6 +23,7 @@ __all__ = [
     "MAX_SAFE_INT",
     "MIN_SAFE_INT",
     "action_hash",
+    "anonymize_tenant_ref",
     "hash_account_indicator",
     "hash_card_id_indicator",
     "hash_merchant_id_indicator",
@@ -67,6 +69,16 @@ def hash_card_id_indicator(card_id: str) -> str:
 def hash_merchant_id_indicator(merchant_id: str) -> str:
     """Hash merchant_id indicator as 64-char lowercase sha256 hex (I8)."""
     return _sha256_hex(merchant_id.strip())
+
+
+def anonymize_tenant_ref(tenant_id: str, secret: str) -> str:
+    """Keyed HMAC pseudonym for risk alert occurrences (never derivable from tenant_id alone)."""
+    digest = hmac.new(
+        secret.encode("utf-8"),
+        f"alert-occurrence:{tenant_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:16]
+    return f"tref_{digest}"
 
 
 def mask_account_number(account_number: str | None) -> str | None:

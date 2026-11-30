@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from datetime import date, datetime
 from typing import Any
@@ -31,7 +32,14 @@ from core.risk.domain.aggregation import (
 )
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
-from core.shared.hashing import intent_hash_invoice
+from core.shared.hashing import (
+    anonymize_tenant_ref,
+    hash_account_indicator,
+    hash_merchant_id_indicator,
+    hash_phone_indicator,
+    hash_tax_id_indicator,
+    intent_hash_invoice,
+)
 from core.shared.ids import new_id
 from core.tools.adapters.http_gate import HttpGateAdapter
 from core.tools.application.executor import _collect_invoice_indicator_pairs
@@ -93,21 +101,24 @@ def _upsert_payment_intent_link(
     approval_id: str,
     gate_created_at: datetime | None,
     now: datetime,
+    rail_txn_id: str | None = None,
 ) -> None:
     """Upsert Gate-authoritative payment_intent -> approval link, overriding any stale local entry (N2)."""
+    clean_rail = rail_txn_id.strip() if isinstance(rail_txn_id, str) and rail_txn_id.strip() else None
     conn.execute(
         """
         INSERT INTO core.payment_intent_links (
-            payment_intent_id, tenant_id, invoice_id, approval_id, created_at, gate_created_at
+            payment_intent_id, tenant_id, invoice_id, approval_id, created_at, gate_created_at, rail_txn_id
         )
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (payment_intent_id) DO UPDATE
         SET approval_id = EXCLUDED.approval_id,
-            gate_created_at = COALESCE(EXCLUDED.gate_created_at, core.payment_intent_links.gate_created_at)
+            gate_created_at = COALESCE(EXCLUDED.gate_created_at, core.payment_intent_links.gate_created_at),
+            rail_txn_id = COALESCE(EXCLUDED.rail_txn_id, core.payment_intent_links.rail_txn_id)
         WHERE core.payment_intent_links.tenant_id = EXCLUDED.tenant_id
           AND core.payment_intent_links.invoice_id = EXCLUDED.invoice_id
         """,
-        (payment_intent_id, tenant_id, invoice_id, approval_id, now, gate_created_at),
+        (payment_intent_id, tenant_id, invoice_id, approval_id, now, gate_created_at, clean_rail),
     )
 
 
@@ -161,7 +172,7 @@ def _resolve_intent_association(
             if reg is not None and reg["reg"] is not None:
                 row = conn.execute(
                     """
-                    SELECT approval_id, invoice_id, tenant_id, created_at
+                    SELECT approval_id, invoice_id, tenant_id, created_at, rail_txn_id
                     FROM ledger.payment_intents
                     WHERE payment_intent_id = %s
                     """,
@@ -185,6 +196,7 @@ def _resolve_intent_association(
                         approval_id=row_apv.strip(),
                         gate_created_at=gate_ts,
                         now=now,
+                        rail_txn_id=row.get("rail_txn_id"),
                     )
                     return row_apv.strip(), gate_ts
     except (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege):
@@ -217,6 +229,7 @@ def _resolve_intent_association(
                         )
                         return None, None
                     gate_ts = _parse_gate_ts(pi_obj.get("created_at") or event_occurred_at)
+                    rail_info = pi_obj.get("rail") if isinstance(pi_obj.get("rail"), dict) else {}
                     _upsert_payment_intent_link(
                         conn,
                         payment_intent_id=payment_intent_id,
@@ -225,6 +238,7 @@ def _resolve_intent_association(
                         approval_id=pi_resp_apv.strip(),
                         gate_created_at=gate_ts,
                         now=now,
+                        rail_txn_id=rail_info.get("rail_txn_id") or pi_obj.get("rail_txn_id"),
                     )
                     return pi_resp_apv.strip(), gate_ts
             except UpstreamToolError:
@@ -529,7 +543,9 @@ def _handle_job_completed(
         pairs = _collect_invoice_indicator_pairs(conn, inv)
         ind_items = [{"kind": k, "value_hash": v} for k, v in pairs]
         if ind_items:
-            opaque = "srf_" + hashlib.sha256(f"{tid}:{invoice_id}".encode("utf-8")).hexdigest()[:16]
+            # Keyed HMAC pseudonym so occurrences cannot be linked back to tenant_id by staff
+            secret = os.getenv("TENANT_REF_HMAC_SECRET", "dev-tenant-ref-hmac-secret")
+            opaque = anonymize_tenant_ref(tid, secret)
             conn.execute(
                 """
                 INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
@@ -551,9 +567,13 @@ def _handle_job_completed(
             )
 
 
+_HARD_BLOCK_ELIGIBLE = {"pending_approval", "auto_pay_eligible", "approved", "scheduled", "paying"}
+
+
 def _cancel_authorized_intents(
     gate_client: GateClientPort, *, tenant_id: str, invoice_id: str, reason: str,
-) -> None:
+) -> bool:
+    cancelled_any = False
     for intent in gate_client.list_intents(tenant_id=tenant_id, invoice_id=invoice_id, status="authorized"):
         intent_id = intent["payment_intent_id"]
         result = gate_client.cancel_intent(payment_intent_id=intent_id, reason=reason)
@@ -561,6 +581,9 @@ def _cancel_authorized_intents(
             if result.get("code") != "INVALID_STATE":
                 raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"Gate :cancel conflict for {intent_id}")
             logger.warning("Gate intent %s is no longer cancellable", intent_id)
+        else:
+            cancelled_any = True
+    return cancelled_any
 
 
 def _handle_invoice_status_changed(
@@ -694,7 +717,9 @@ def _handle_indicator_flagged(
     ).fetchone()
     src_ref = data.get("source_ref", "")
     rc_new = list(data.get("reason_codes", []))
+    occ_at = event.get("occurred_at") or now
     if existing:
+        alert_id = existing["alert_id"]
         merged_inds = list(dict.fromkeys([*existing["indicator_ids"], *ind_ids]))
         merged_rcs = list(dict.fromkeys([*existing["reason_codes"], *rc_new]))
         refs = list(existing["source_refs"] or [])
@@ -708,9 +733,10 @@ def _handle_indicator_flagged(
             SET indicator_ids = %s, reason_codes = %s, source_refs = %s, source_tenant_count = %s
             WHERE alert_id = %s
             """,
-            (merged_inds, merged_rcs, refs, tenant_cnt, existing["alert_id"]),
+            (merged_inds, merged_rcs, refs, tenant_cnt, alert_id),
         )
     else:
+        alert_id = new_id("alr")
         conn.execute(
             """
             INSERT INTO risk.alerts (
@@ -719,7 +745,7 @@ def _handle_indicator_flagged(
             VALUES (%s, %s, %s, %s, %s, 1, 'open', %s)
             """,
             (
-                new_id("alr"),
+                alert_id,
                 ind_ids,
                 rc_new,
                 data.get("source", "finding"),
@@ -727,6 +753,14 @@ def _handle_indicator_flagged(
                 now,
             ),
         )
+    tenant_ref = src_ref or ("ref_" + hashlib.sha256(f"{alert_id}:{occ_at}".encode("utf-8")).hexdigest()[:12])
+    conn.execute(
+        """
+        INSERT INTO risk.alert_occurrences (occurrence_id, alert_id, tenant_ref, reason_codes, occurred_at)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (new_id("occ"), alert_id, tenant_ref, rc_new, occ_at),
+    )
 
 
 def _handle_cross_alert_published(
@@ -805,7 +839,7 @@ def _handle_cross_alert_published(
             )
             VALUES (
                 %s, %s, NULL, %s, 0, 'system',
-                1, 1, 'cross-alert-reval', 'yellow', 'yellow',
+                1, 1, %s, 'yellow', 'yellow',
                 ARRAY['CROSS_ALERT_HIT'], %s, '[]'::jsonb, 'trusted', %s
             )
             """,
@@ -813,6 +847,7 @@ def _handle_cross_alert_published(
                 new_id("fnd"),
                 tid,
                 invoice_id,
+                f"cross-alert:{cross_alert_id}",
                 Jsonb(
                     {
                         "text": f"Hóa đơn khớp cảnh báo chéo {cross_alert_id} trên mạng lưới MoMo; bắt buộc xác minh gọi lại.",
@@ -961,6 +996,374 @@ def _handle_cross_alert_published(
         (affected_count, cross_alert_id),
     )
 
+def _collect_gate_targeted_indicator_pairs(
+    conn: psycopg.Connection,
+    inv: dict[str, Any],
+    *,
+    gate_client: GateClientPort | None = None,
+) -> list[tuple[str, str]]:
+    """Collect indicators matching what Payment Gate actually targets for this invoice (tax_id, phone, targeted payee)."""
+    tid = inv["tenant_id"]
+    invoice_id = inv["invoice_id"]
+    pairs: list[tuple[str, str]] = []
+    if inv.get("seller_tax_id"):
+        pairs.append(("tax_id", hash_tax_id_indicator(inv["seller_tax_id"])))
+
+    if inv.get("vendor_id"):
+        ven = conn.execute(
+            "SELECT tax_id, phone_on_file FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s",
+            (tid, inv["vendor_id"]),
+        ).fetchone()
+        if ven:
+            if ven.get("tax_id"):
+                pairs.append(("tax_id", hash_tax_id_indicator(ven["tax_id"])))
+            if ven.get("phone_on_file"):
+                pairs.append(("phone", hash_phone_indicator(ven["phone_on_file"])))
+    else:
+        untrusted = inv.get("untrusted") if isinstance(inv.get("untrusted"), dict) else {}
+        seller_phone = (untrusted.get("seller_phone") or {}).get("text")
+        if seller_phone:
+            pairs.append(("phone", hash_phone_indicator(str(seller_phone))))
+
+    # Only a still-active approval binds the payee; otherwise Gate decides (an old intent link may name a replaced account).
+    apv = conn.execute(
+        """
+        SELECT a.payee_account_id
+        FROM core.approvals a
+        WHERE a.tenant_id = %s AND a.invoice_id = %s AND a.status = 'active'
+        ORDER BY a.created_at DESC LIMIT 1
+        """,
+        (tid, invoice_id),
+    ).fetchone()
+    payee_id: str | None = apv["payee_account_id"] if apv else None
+    if payee_id is None and gate_client is not None and hasattr(gate_client, "evaluate_invoice"):
+        gate_eval = gate_client.evaluate_invoice(invoice_id=invoice_id, tenant_id=tid)
+        payee_id = getattr(gate_eval, "payee_account_id", None)
+
+    if payee_id and inv.get("vendor_id"):
+        va = conn.execute(
+            """
+            SELECT kind, bank_code, account_number, merchant_id
+            FROM core.vendor_accounts
+            WHERE tenant_id = %s AND vendor_id = %s AND vendor_account_id = %s
+            """,
+            (tid, inv["vendor_id"], payee_id),
+        ).fetchone()
+        if va:
+            if va["kind"] == "bank_account" and va.get("bank_code") and va.get("account_number"):
+                pairs.append(("account_hash", hash_account_indicator(va["bank_code"], va["account_number"])))
+            elif va["kind"] == "card_merchant" and va.get("merchant_id"):
+                pairs.append(("merchant_id", hash_merchant_id_indicator(va["merchant_id"])))
+
+    return list(dict.fromkeys(pairs))
+
+
+def _handle_hard_block_applied(
+    conn: psycopg.Connection,
+    *,
+    event: dict[str, Any],
+    gate_client: GateClientPort,
+    now: datetime,
+) -> None:
+    """Re-evaluate unpaid invoices matching hard-blocked indicators -> OFFICIAL_FRAUD_LIST + blocked.
+
+    Each invoice runs in its own savepoint: a Gate error on one invoice keeps the others' results
+    (Gate cancels are already durable); the event is then raised for redelivery."""
+    data = event["data"]
+    hard_block_id = data["hard_block_id"]
+    target_pairs = {(i["kind"], str(i["value_hash"]).lower()) for i in data.get("indicators", [])}
+    if not target_pairs:
+        return
+
+    candidate_ids = conn.execute(
+        """
+        SELECT tenant_id, invoice_id FROM core.invoices
+        WHERE status IN ('pending_approval', 'auto_pay_eligible', 'approved', 'scheduled', 'paying')
+        ORDER BY tenant_id ASC, invoice_id ASC
+        """
+    ).fetchall()
+
+    failed: list[str] = []
+    for cand in candidate_ids:
+        try:
+            with conn.transaction():
+                _hard_block_one_invoice(
+                    conn, event=event, tenant_id=cand["tenant_id"], invoice_id=cand["invoice_id"],
+                    target_pairs=target_pairs, gate_client=gate_client, now=now,
+                )
+        except UpstreamToolError:
+            logger.warning("hard_block %s: Gate unavailable for %s; will retry", hard_block_id, cand["invoice_id"])
+            failed.append(cand["invoice_id"])
+    if failed:
+        raise UpstreamToolError("UPSTREAM_UNAVAILABLE", f"hard_block {hard_block_id}: {len(failed)} invoice(s) pending retry")
+
+
+_LIVE_INTENT_STATUSES = {"authorized", "executing", "settled"}
+
+
+def _cancel_and_check_live_intents(gate_client: GateClientPort, *, tenant_id: str, invoice_id: str) -> bool:
+    """Cancel authorized intents, then return True if Gate still holds an intent that can move money.
+
+    Read back from Gate so a redelivery sees the durable result of an earlier cancel."""
+    _cancel_authorized_intents(gate_client, tenant_id=tenant_id, invoice_id=invoice_id, reason="CROSS_ALERT")
+    return any(
+        i.get("status") in _LIVE_INTENT_STATUSES
+        for i in gate_client.list_intents(tenant_id=tenant_id, invoice_id=invoice_id)
+    )
+
+
+def _hard_block_one_invoice(
+    conn: psycopg.Connection,
+    *,
+    event: dict[str, Any],
+    tenant_id: str,
+    invoice_id: str,
+    target_pairs: set[tuple[str, str]],
+    gate_client: GateClientPort,
+    now: datetime,
+) -> None:
+    hard_block_id = event["data"]["hard_block_id"]
+    tid = tenant_id
+    inv = conn.execute(
+        "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE",
+        (tid, invoice_id),
+    ).fetchone()
+    if inv is None or inv["status"] not in _HARD_BLOCK_ELIGIBLE:
+        return
+    inv_pairs = {
+        (k, str(v).lower()) for k, v in _collect_gate_targeted_indicator_pairs(conn, inv, gate_client=gate_client)
+    }
+    if not (inv_pairs & target_pairs):
+        return
+
+    old_status = inv["status"]
+    old_version = int(inv["version"])
+    if old_status in {"approved", "scheduled", "paying"} and _cancel_and_check_live_intents(
+        gate_client, tenant_id=tid, invoice_id=invoice_id,
+    ):
+        # An intent is executing/settled (never touched): the ledger events settle this invoice.
+        return
+
+    _ensure_qt03_suspension(
+        conn,
+        tenant_id=tid,
+        vendor_id=inv.get("vendor_id"),
+        reason_codes=["OFFICIAL_FRAUD_LIST"],
+        source_invoice_id=invoice_id,
+        now=now,
+    )
+    conn.execute(
+        """
+        INSERT INTO core.findings (
+            finding_id, tenant_id, job_id, invoice_id, attempt, bot_id,
+            bot_version, skill_version, prompt_hash, severity, severity_reported,
+            reason_codes, reason, evidence, provenance, created_at
+        )
+        VALUES (
+            %s, %s, NULL, %s, 0, 'system',
+            1, 1, 'hard-block-reval', 'red', 'red',
+            ARRAY['OFFICIAL_FRAUD_LIST'], %s, '[]'::jsonb, 'trusted', %s
+        )
+        """,
+        (
+            new_id("fnd"),
+            tid,
+            invoice_id,
+            Jsonb(
+                {
+                    "text": f"Hóa đơn khớp chỉ báo bị chặn cứng theo danh sách chính thức ({hard_block_id}).",
+                    "provenance": "untrusted",
+                    "source": "bot_reason",
+                }
+            ),
+            now,
+        ),
+    )
+
+    sup_rows = conn.execute(
+        """
+        UPDATE core.approvals
+        SET status = 'superseded', superseded_at = %s, superseded_reason = 'NEW_SYSTEM_FINDING'
+        WHERE tenant_id = %s AND invoice_id = %s AND status = 'active'
+        RETURNING approval_id, purchase_order_id, method
+        """,
+        (now, tid, invoice_id),
+    ).fetchall()
+    for apv in sup_rows:
+        conn.execute(
+            """
+            INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+            VALUES (%s, 'approval.superseded', 1, %s, %s, %s, %s)
+            """,
+            (
+                new_id("evt"),
+                now,
+                tid,
+                event.get("trace_id"),
+                Jsonb(
+                    {
+                        "approval_id": apv["approval_id"],
+                        "invoice_id": invoice_id,
+                        "purchase_order_id": apv["purchase_order_id"],
+                        "method": apv["method"],
+                        "reason": "NEW_SYSTEM_FINDING",
+                    }
+                ),
+            ),
+        )
+
+    new_codes = normalize_reason_codes([*(inv.get("reason_codes") or []), "OFFICIAL_FRAUD_LIST"])
+    updated = conn.execute(
+        """
+        UPDATE core.invoices
+        SET status = 'blocked',
+            severity = 'red',
+            reason_codes = %s,
+            scheduled_for = NULL,
+            version = version + 1,
+            updated_at = %s
+        WHERE tenant_id = %s AND invoice_id = %s AND status = %s AND version = %s
+        RETURNING tenant_id, invoice_id, store_id, status, severity
+        """,
+        (new_codes, now, tid, invoice_id, old_status, old_version),
+    ).fetchone()
+    if updated is None:
+        raise RuntimeError(
+            f"Lost invoice CAS under FOR UPDATE lock for {invoice_id} (expected status={old_status}, version={old_version})"
+        )
+
+    emit_invoice_status_changed(
+        conn, previous_status=old_status, inv=updated, now=now, trace_id=event.get("trace_id"),
+    )
+
+
+def _handle_cross_alert_withdrawn(
+    conn: psycopg.Connection,
+    *,
+    event: dict[str, Any],
+    now: datetime,
+) -> None:
+    """Re-evaluate unpaid invoices affected by a withdrawn cross alert (queue fresh investigation)."""
+    data = event["data"]
+    cross_alert_id = data["cross_alert_id"]
+    ca = conn.execute(
+        """
+        SELECT cross_alert_id, indicator_kind, value_hash, indicator_ids
+        FROM risk.cross_alerts
+        WHERE cross_alert_id = %s
+        """,
+        (cross_alert_id,),
+    ).fetchone()
+    if ca is None:
+        return
+
+    target_pairs: set[tuple[str, str]] = set()
+    if ca.get("indicator_kind") and ca.get("value_hash"):
+        target_pairs.add((str(ca["indicator_kind"]), str(ca["value_hash"]).lower()))
+    if ca.get("indicator_ids"):
+        ind_rows = conn.execute(
+            "SELECT kind, value_hash FROM risk.indicators WHERE indicator_id = ANY(%s)",
+            (list(ca["indicator_ids"]),),
+        ).fetchall()
+        for r in ind_rows:
+            target_pairs.add((str(r["kind"]), str(r["value_hash"]).lower()))
+    if not target_pairs:
+        return
+
+    # Collect indicator pairs of all OTHER still-published cross alerts
+    other_rows = conn.execute(
+        """
+        SELECT ca.indicator_kind, ca.value_hash, ind.kind AS ind_kind, ind.value_hash AS ind_hash
+        FROM risk.cross_alerts ca
+        LEFT JOIN risk.indicators ind ON ind.indicator_id = ANY(ca.indicator_ids)
+        WHERE ca.status = 'published' AND ca.cross_alert_id <> %s
+        """,
+        (cross_alert_id,),
+    ).fetchall()
+    active_other_pairs: set[tuple[str, str]] = set()
+    for r in other_rows:
+        if r.get("indicator_kind") and r.get("value_hash"):
+            active_other_pairs.add((str(r["indicator_kind"]), str(r["value_hash"]).lower()))
+        if r.get("ind_kind") and r.get("ind_hash"):
+            active_other_pairs.add((str(r["ind_kind"]), str(r["ind_hash"]).lower()))
+
+    # Invalidate ALL findings originating from the withdrawn alert, even if another alert still matches.
+    conn.execute(
+        """
+        UPDATE core.findings
+        SET superseded = TRUE
+        WHERE bot_id = 'system'
+          AND 'CROSS_ALERT_HIT' = ANY(reason_codes)
+          AND superseded = FALSE
+          AND (prompt_hash = %s OR (prompt_hash = 'cross-alert-reval' AND reason->>'text' LIKE %s))
+        """,
+        (f"cross-alert:{cross_alert_id}", f"%{cross_alert_id}%"),
+    )
+
+    candidate_ids = conn.execute(
+        """
+        SELECT tenant_id, invoice_id FROM core.invoices
+        WHERE status = 'pending_approval'
+          AND 'CROSS_ALERT_HIT' = ANY(reason_codes)
+        ORDER BY tenant_id ASC, invoice_id ASC
+        """
+    ).fetchall()
+
+    for cand in candidate_ids:
+        tid = cand["tenant_id"]
+        invoice_id = cand["invoice_id"]
+        inv = conn.execute(
+            """
+            SELECT * FROM core.invoices
+            WHERE tenant_id = %s AND invoice_id = %s
+            FOR UPDATE
+            """,
+            (tid, invoice_id),
+        ).fetchone()
+        if inv is None or inv["status"] != "pending_approval":
+            continue
+        if "CROSS_ALERT_HIT" not in (inv.get("reason_codes") or []):
+            continue
+
+        inv_pairs = {(k, str(v).lower()) for k, v in _collect_invoice_indicator_pairs(conn, inv)}
+        if not (inv_pairs & target_pairs):
+            continue
+        if inv_pairs & active_other_pairs:
+            # Still covered by another active cross alert
+            continue
+        has_red = conn.execute(
+            """
+            SELECT 1 FROM core.findings
+            WHERE tenant_id = %s AND invoice_id = %s AND superseded = FALSE AND severity = 'red'
+            LIMIT 1
+            """,
+            (tid, invoice_id),
+        ).fetchone()
+        if has_red is not None:
+            continue
+
+        old_status = inv["status"]
+        old_version = int(inv["version"])
+
+        updated = conn.execute(
+            """
+            UPDATE core.invoices
+            SET status = 'investigating',
+                verification_required = FALSE,
+                reason_codes = array_remove(reason_codes, 'CROSS_ALERT_HIT'),
+                version = version + 1,
+                updated_at = %s
+            WHERE tenant_id = %s AND invoice_id = %s AND status = %s AND version = %s
+            RETURNING tenant_id, invoice_id, store_id, status, severity
+            """,
+            (now, tid, invoice_id, old_status, old_version),
+        ).fetchone()
+        if updated is not None:
+            queue_invoice_investigation(conn, tenant_id=tid, invoice_id=invoice_id, now=now)
+            emit_invoice_status_changed(
+                conn, previous_status=old_status, inv=updated, now=now, trace_id=event.get("trace_id"),
+            )
+
 
 def _handle_vendor_account_changed(conn: psycopg.Connection, *, event: dict[str, Any], now: datetime) -> None:
     data = event["data"]
@@ -1008,6 +1411,24 @@ def _handle_goods_receipt_confirmed(
     )
 
 
+def _process_hard_block_event(
+    conn: psycopg.Connection, *, event: dict[str, Any], gate_client: GateClientPort, now: datetime,
+) -> int:
+    """Per-invoice results commit even when another invoice fails; the receipt waits until all succeed."""
+    already = conn.execute(
+        "SELECT 1 FROM core.outbox_receipts WHERE source = 'core.outbox' AND event_id = %s", (event["event_id"],),
+    ).fetchone()
+    if already:
+        return 0
+    try:
+        _handle_hard_block_applied(conn, event=event, gate_client=gate_client, now=now)
+    except UpstreamToolError:
+        logger.warning("hard_block.applied %s partly pending; leaving unacked for retry", event["event_id"])
+        return 0
+    with conn.transaction():
+        return 1 if record_receipt(conn, source="core.outbox", event_id=event["event_id"]) else 0
+
+
 def process_core_outbox_once(
     conn: psycopg.Connection,
     gate_client: GateClientPort,
@@ -1028,24 +1449,33 @@ def process_core_outbox_once(
 
     processed = 0
     for ev in rows:
-        with conn.transaction():
-            if record_receipt(conn, source="core.outbox", event_id=ev["event_id"]):
-                ev_type = ev["type"]
-                if ev_type == "job.completed":
-                    _handle_job_completed(conn, event=ev, now=now)
-                elif ev_type == "invoice.status_changed":
-                    _handle_invoice_status_changed(conn, event=ev, gate_client=gate_client, now=now)
-                elif ev_type == "vendor_account.changed":
-                    _handle_vendor_account_changed(conn, event=ev, now=now)
-                elif ev_type == "goods_receipt.confirmed":
-                    _handle_goods_receipt_confirmed(conn, event=ev, gate_client=gate_client, now=now)
-                elif ev_type == "approval.created":
-                    handle_approval_created(conn, gate_client, event=ev)
-                elif ev_type == "indicator.flagged":
-                    _handle_indicator_flagged(conn, event=ev, now=now)
-                elif ev_type == "cross_alert.published":
-                    _handle_cross_alert_published(conn, event=ev, gate_client=gate_client, now=now)
-                processed += 1
+        if ev["type"] == "hard_block.applied":
+            processed += _process_hard_block_event(conn, event=ev, gate_client=gate_client, now=now)
+            continue
+        try:
+            with conn.transaction():
+                if record_receipt(conn, source="core.outbox", event_id=ev["event_id"]):
+                    ev_type = ev["type"]
+                    if ev_type == "job.completed":
+                        _handle_job_completed(conn, event=ev, now=now)
+                    elif ev_type == "invoice.status_changed":
+                        _handle_invoice_status_changed(conn, event=ev, gate_client=gate_client, now=now)
+                    elif ev_type == "vendor_account.changed":
+                        _handle_vendor_account_changed(conn, event=ev, now=now)
+                    elif ev_type == "goods_receipt.confirmed":
+                        _handle_goods_receipt_confirmed(conn, event=ev, gate_client=gate_client, now=now)
+                    elif ev_type == "approval.created":
+                        handle_approval_created(conn, gate_client, event=ev)
+                    elif ev_type == "indicator.flagged":
+                        _handle_indicator_flagged(conn, event=ev, now=now)
+                    elif ev_type == "cross_alert.published":
+                        _handle_cross_alert_published(conn, event=ev, gate_client=gate_client, now=now)
+                    elif ev_type == "cross_alert.withdrawn":
+                        _handle_cross_alert_withdrawn(conn, event=ev, now=now)
+                    processed += 1
+        except UpstreamToolError:
+            # Transaction rolled back so record_receipt is NOT committed; event remains unacked for retry.
+            logger.warning("Transient upstream failure processing core.outbox %s; leaving unacked for retry", ev["event_id"])
     return processed
 
 
@@ -1306,6 +1736,19 @@ def process_ledger_outbox_once(
                                     )
 
                         elif ev_type == "payment.executed":
+                            if pi_id:
+                                rail_txn = data.get("rail_txn_id")
+                                if isinstance(rail_txn, str) and rail_txn.strip():
+                                    conn.execute(
+                                        """
+                                        UPDATE core.payment_intent_links
+                                        SET rail_txn_id = %s
+                                        WHERE payment_intent_id = %s
+                                          AND tenant_id = %s
+                                          AND invoice_id = %s
+                                        """,
+                                        (rail_txn.strip(), pi_id, tid, inv_id),
+                                    )
                             if generation_matches:
                                 upd = conn.execute(
                                     """

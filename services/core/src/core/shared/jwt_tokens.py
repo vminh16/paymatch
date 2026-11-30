@@ -133,6 +133,8 @@ class JwksVerifier(Protocol):
 
     def verify_auth_proof(self, token: str) -> dict[str, Any]: ...
 
+    def verify_staff_sso_token(self, token: str) -> dict[str, Any]: ...
+
 
 def _validate_identity_claims(
     claims: dict[str, Any],
@@ -168,7 +170,7 @@ def _validate_identity_claims(
             "JWT bắt buộc phải có iat và exp dạng số nguyên.",
         )
     if exp < now_ts:
-        code = "TOKEN_EXPIRED" if expected_use == "momo_token" else "STEP_UP_INVALID"
+        code = "TOKEN_EXPIRED" if expected_use in {"momo_token", "sso_token"} else "STEP_UP_INVALID"
         raise ProblemError(err_status, code, "Token expired", "Token đã hết hạn.")
     if iat > now_ts + 5:
         raise ProblemError(
@@ -211,7 +213,15 @@ class StaticJwksVerifier:
     def update_jwks(self, jwks: dict[str, Any]) -> None:
         self._keys = _parse_ed25519_jwks(jwks)
 
-    def _verify(self, token: str, *, expected_use: str, err_code_on_fail: str, err_status: int) -> dict[str, Any]:
+    def _verify(
+        self,
+        token: str,
+        *,
+        expected_use: str,
+        err_code_on_fail: str,
+        err_status: int,
+        audience: str = "paymatch",
+    ) -> dict[str, Any]:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.PyJWTError as exc:
@@ -225,7 +235,7 @@ class StaticJwksVerifier:
                 token,
                 pub,
                 algorithms=["EdDSA"],
-                audience="paymatch",
+                audience=audience,
                 options={"verify_exp": False, "verify_iat": False},
             )
         except jwt.PyJWTError as exc:
@@ -244,6 +254,15 @@ class StaticJwksVerifier:
 
     def verify_auth_proof(self, token: str) -> dict[str, Any]:
         return self._verify(token, expected_use="auth_proof", err_code_on_fail="STEP_UP_INVALID", err_status=403)
+
+    def verify_staff_sso_token(self, token: str) -> dict[str, Any]:
+        return self._verify(
+            token,
+            expected_use="sso_token",
+            err_code_on_fail="UNAUTHENTICATED",
+            err_status=401,
+            audience="paymatch-console",
+        )
 
 
 class HttpJwksVerifier:
@@ -289,7 +308,15 @@ class HttpJwksVerifier:
             raise ProblemError(401, "UNAUTHENTICATED", "Unknown key", "Không tìm thấy khóa JWKS phù hợp.")
         return pub
 
-    def _verify(self, token: str, *, expected_use: str, err_code_on_fail: str, err_status: int) -> dict[str, Any]:
+    def _verify(
+        self,
+        token: str,
+        *,
+        expected_use: str,
+        err_code_on_fail: str,
+        err_status: int,
+        audience: str = "paymatch",
+    ) -> dict[str, Any]:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.PyJWTError as exc:
@@ -300,7 +327,7 @@ class HttpJwksVerifier:
                 token,
                 pub,
                 algorithms=["EdDSA"],
-                audience="paymatch",
+                audience=audience,
                 options={"verify_exp": False, "verify_iat": False},
             )
         except jwt.PyJWTError as exc:
@@ -319,6 +346,15 @@ class HttpJwksVerifier:
 
     def verify_auth_proof(self, token: str) -> dict[str, Any]:
         return self._verify(token, expected_use="auth_proof", err_code_on_fail="STEP_UP_INVALID", err_status=403)
+
+    def verify_staff_sso_token(self, token: str) -> dict[str, Any]:
+        return self._verify(
+            token,
+            expected_use="sso_token",
+            err_code_on_fail="UNAUTHENTICATED",
+            err_status=401,
+            audience="paymatch-console",
+        )
 
 
 def _parse_ed25519_jwks(jwks: dict[str, Any]) -> dict[str, Ed25519PublicKey]:

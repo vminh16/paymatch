@@ -11,10 +11,15 @@ const REASONS: Record<string, string> = {
   PAYEE_VERIFICATION_REQUIRED: 'Nghi vấn TK nhận tiền, cần gọi lại',
   OFFICIAL_FRAUD_LIST: 'Trong danh sách lừa đảo',
   TAX_RISK_LIST: 'Doanh nghiệp rủi ro thuế',
+  MST_INACTIVE: 'Mã số thuế ngừng hoạt động',
+  DUPLICATE_INVOICE: 'Hóa đơn trùng lặp',
+  UNKNOWN_VENDOR: 'Nhà cung cấp chưa đăng ký',
   OVER_LIMIT: 'Vượt hạn mức tự chi',
   PRICE_ABOVE_CONTRACT: 'Giá cao hơn hợp đồng',
+  PACK_SIZE_CHANGED: 'Thay đổi quy cách đóng gói',
+  NON_XML_SOURCE: 'Chứng từ không phải XML gốc',
 }
-export const reasonLabel = (code: string) => REASONS[code] ?? code
+export const reasonLabel = (code: string) => REASONS[code] ?? 'Dấu hiệu rủi ro khác'
 
 export const ROLE: Record<StaffRole, { name: string; short: string; does: string }> = {
   risk_analyst: { name: 'Chuyên viên rủi ro', short: 'Rủi ro', does: 'Xử lý cảnh báo, mở case, phát cảnh báo chéo, bật ngắt khẩn cấp' },
@@ -34,10 +39,10 @@ export const alertTitle = (a: { reason_codes: string[]; source: string }) => (a.
 export const SOURCE: Record<'finding' | 'rail' | 'simo', string> = { finding: 'Bot phát hiện', rail: 'Từ kênh thanh toán', simo: 'Danh sách SIMO' }
 export const INDICATOR: Record<IndicatorKind, string> = { account_hash: 'Tài khoản nhận', tax_id: 'Mã số thuế', phone: 'Số điện thoại', card_id: 'Thẻ ảo', merchant_id: 'Merchant' }
 export const SCOPE: Record<KillSwitchScope, { label: string; effect: string }> = {
-  indicator: { label: 'Dấu hiệu', effect: 'Gate từ chối mọi khoản chi tới dấu hiệu này' },
-  tenant: { label: 'Cửa hàng', effect: 'Gate dừng mọi khoản chi của cửa hàng này' },
+  indicator: { label: 'Dấu hiệu', effect: 'Cổng thanh toán từ chối mọi khoản chi tới dấu hiệu này' },
+  tenant: { label: 'Cửa hàng', effect: 'Cổng thanh toán dừng mọi khoản chi của cửa hàng này' },
   bot: { label: 'Bot', effect: 'Bot không nhận việc mới; hóa đơn cần bot này sẽ ra vàng' },
-  tool: { label: 'Tool', effect: 'Không bot nào gọi được tool này' },
+  tool: { label: 'Tool', effect: 'Không bot nào gọi được công cụ này' },
   auto_pay_global: { label: 'Tự chi toàn mạng', effect: 'Mọi cửa hàng chuyển sang hỏi trước khi chi' },
 }
 export const MANDATE: Record<MandateMode, string> = { review_only: 'Chỉ đối soát', ask_first: 'Hỏi trước khi chi', auto_pay: 'Tự chi' }
@@ -81,9 +86,55 @@ export const PLAYBOOK: Record<PlaybookStep, { title: string; why: string; action
 }
 export const BOT_ERROR: Record<BotErrorKind, string> = { timeout: 'Quá thời gian', invalid_output: 'Kết quả sai định dạng', tool_error: 'Tool trả lỗi', guardrail_block: 'Bị rào an toàn chặn' }
 
+export const BOT_LABEL: Record<string, string> = {
+  'chief-accountant': 'Kế toán trưởng',
+  procurement: 'Thu mua',
+  'accounts-payable': 'Công nợ phải trả',
+  'fraud-control': 'Chống gian lận',
+  tax: 'Thuế',
+  'branch-operations': 'Vận hành chi nhánh',
+  treasury: 'Thủ quỹ',
+  system: 'Kiểm tra hệ thống',
+}
+export const botLabel = (id: string) => BOT_LABEL[id] ?? 'Trợ lý kiểm tra'
+
+export const TOOL_LABEL: Record<string, string> = {
+  invoices: 'Đọc hóa đơn',
+  invoice_search: 'Tìm kiếm hóa đơn',
+  invoice_explain: 'Giải thích hóa đơn',
+  vendor_registry: 'Danh bạ nhà cung cấp',
+  vendor_contracts: 'Hợp đồng khung',
+  vendor_stats: 'Thống kê nhà cung cấp',
+  price_check: 'So giá hợp đồng',
+  price_history: 'Lịch sử đơn giá',
+  price_trend: 'Xu hướng biến động giá',
+  purchase_orders: 'Đơn đặt hàng',
+  goods_receipts: 'Phiếu nhập kho',
+  three_way_match: 'Đối chiếu 3 chiều',
+  einvoice_portal: 'Cổng hóa đơn điện tử',
+  tax_id_lookup: 'Tra cứu mã số thuế',
+  tax_risk_list: 'Danh sách rủi ro thuế',
+  official_fraud_list: 'Danh sách lừa đảo SIMO',
+  cross_alerts: 'Cảnh báo chéo mạng lưới',
+  inbox: 'Hộp thư chứng từ',
+  chat_messages: 'Tin nhắn trao đổi',
+  utility_baseline: 'Lịch sử điện nước',
+  utility_bills: 'Hóa đơn điện nước',
+  utility_summary: 'Tổng hợp điện nước',
+  momo_revenue: 'Doanh thu cửa hàng',
+  account_balance: 'Số dư ví',
+  payment_policy_preview: 'Xem trước chính sách chi',
+  payment_history: 'Lịch sử thanh toán',
+  payables_ledger: 'Sổ công nợ phải trả',
+  queue_status: 'Tình trạng hàng chờ duyệt',
+  spending_limits: 'Hạn mức tự chi',
+  spending_summary: 'Tổng hợp chi tiêu',
+}
+export const toolLabel = (id: string) => TOOL_LABEL[id] ?? 'Công cụ kiểm tra'
+
 // The two demo accounts as people read them: who does the work, who is the second pair of eyes.
 export function persona(roles: StaffRole[]): { title: string; does: string } {
-  if (roles.length > 1) return { title: 'Vận hành', does: 'Xử lý cảnh báo và sự cố, tra bằng chứng cho CSKH, quản trị đội bot' }
-  if (roles[0] === 'risk_lead') return { title: 'Kiểm soát', does: 'Người thứ hai duyệt: gỡ ngắt khẩn cấp, chặn cứng, đóng sự cố; xem nhật ký truy cập' }
+  if (roles.length > 1) return { title: 'Vận hành', does: 'Xử lý cảnh báo, mở hồ sơ, phát cảnh báo chéo, bật/đề xuất gỡ ngắt khẩn cấp, tra bằng chứng CSKH và xem nhật ký truy cập' }
+  if (roles[0] === 'risk_lead') return { title: 'Kiểm soát', does: 'Người thứ hai duyệt chặn cứng, gỡ cảnh báo chéo và gỡ ngắt khẩn cấp; xử lý cảnh báo, tra bằng chứng và nhật ký truy cập' }
   return { title: ROLE[roles[0]].name, does: ROLE[roles[0]].does }
 }

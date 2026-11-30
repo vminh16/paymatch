@@ -21,6 +21,8 @@ def publish_cross_alert(
     indicators: Sequence[dict[str, str]],
     reason_codes: Sequence[str],
     published_by: str,
+    alert_id: str | None = None,
+    note: str = "",
     trace_id: str | None = None,
     clock: Clock | None = None,
 ) -> dict[str, Any]:
@@ -71,6 +73,18 @@ def publish_cross_alert(
             ),
         )
 
+        if alert_id is not None or note:
+            conn.execute(
+                """
+                INSERT INTO risk.cross_alert_metadata (cross_alert_id, alert_id, note)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (cross_alert_id) DO UPDATE SET
+                    alert_id = EXCLUDED.alert_id,
+                    note = EXCLUDED.note
+                """,
+                (cross_alert_id, alert_id, note),
+            )
+
         conn.execute(
             """
             INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
@@ -92,9 +106,13 @@ def publish_cross_alert(
 
     return {
         "cross_alert_id": cross_alert_id,
+        "alert_id": alert_id,
+        "note": note,
         "indicator_ids": indicator_ids,
         "reason_codes": list(reason_codes),
         "published_by": published_by,
         "status": "published",
+        "affected_invoice_count": 0,
         "published_at": now.isoformat(timespec="seconds"),
+        "withdrawn_at": None,
     }

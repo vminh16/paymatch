@@ -31,11 +31,13 @@ class CoreSettings:
     gate_core_service_key: str = ""
     internal_agent_service_key: str = ""
     internal_sim_webhook_key: str = ""
+    tenant_ref_hmac_secret: str = "dev-tenant-ref-hmac-secret"
     identity_jwt_issuer: str = "sim-world"
     seed_dir: Path = DEFAULT_SEED_DIR
     capability_signing_key_pem: str | None = None
     session_signing_key_pem: str | None = None
     merchant_port: int = 8001
+    console_port: int = 8002
     internal_port: int = 8003
     worker_poll_interval_s: float = 2.0
     job_lease_seconds: int = 120
@@ -81,11 +83,13 @@ class CoreSettings:
             gate_core_service_key=os.getenv("GATE_CORE_SERVICE_KEY", ""),
             internal_agent_service_key=os.getenv("INTERNAL_AGENT_SERVICE_KEY", ""),
             internal_sim_webhook_key=os.getenv("SIM_WEBHOOK_SERVICE_KEY", ""),
+            tenant_ref_hmac_secret=os.getenv("TENANT_REF_HMAC_SECRET", "dev-tenant-ref-hmac-secret"),
             identity_jwt_issuer=os.getenv("IDENTITY_JWT_ISSUER", "sim-world"),
             seed_dir=seed_dir,
             capability_signing_key_pem=os.getenv("CAPABILITY_SIGNING_KEY_PEM") or None,
             session_signing_key_pem=os.getenv("SESSION_SIGNING_KEY_PEM") or None,
             merchant_port=int(os.getenv("MERCHANT_PORT", "8001")),
+            console_port=int(os.getenv("CONSOLE_PORT", "8002")),
             internal_port=int(os.getenv("INTERNAL_PORT", "8003")),
             worker_poll_interval_s=float(os.getenv("WORKER_POLL_INTERVAL_S", "2.0")),
             job_lease_seconds=int(os.getenv("JOB_LEASE_SECONDS", "120")),

@@ -1,29 +1,68 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  approveCaseAction,
+  assignAlert,
+  closeCase,
+  ConsoleApiError,
+  createCase,
+  createCaseAction,
+  createCrossAlert,
+  dismissAlert,
+  getAlert,
+  getCase,
+  newIdempotencyKey,
+  rejectCaseAction,
+  withdrawCaseAction,
+} from '../api/client'
+import { useConsoleData } from '../api/store'
+import {
+  ENFORCED_INDICATOR_KINDS,
+  hasRole,
+  type Alert,
+  type AlertDetail,
+  type AlertStatus,
+  type Case,
+  type CaseAction,
+  type CaseDetail,
+  type CaseStatus,
+  type CrossAlert,
+  type Indicator,
+} from '../api/types'
 import { cn } from '../lib/cn'
 import { when } from '../lib/format'
-import { NEXT_STEP, nextStep, type NextStep } from '../lib/guide'
 import { ALERT_STATUS, alertTitle, INDICATOR, reasonLabel, SOURCE } from '../lib/labels'
-import { Button, Card, Dialog, Empty, PageHead, Pill, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
-import {
-  activeKillSwitch, addCaseAction, approveCaseAction, assignAlert, can, closeCase, dismissAlert, openCase, publishCrossAlert, rejectCaseAction, staffName,
-} from '../sandbox/core'
-import type { Alert, AlertStatus, CaseAction } from '../sandbox/model'
-import { useConsole } from '../sandbox/view'
-import { useNav, useStaff } from '../Shell'
+import { Button, Card, Dialog, Empty, LoadError, PageHead, Pill, ReasonDialog, Section, Table, Td, useAct } from '../lib/ui'
+import { useNav, useSession } from '../Shell'
 import { EngageDialog } from './KillSwitches'
 
-// ---------- alerts: a short queue on the left, one alert explained on the right ----------
 const FILTERS: { id: string; label: string; match: (s: AlertStatus) => boolean }[] = [
   { id: 'todo', label: 'Cần xử lý', match: (s) => s === 'open' || s === 'assigned' },
   { id: 'escalated', label: 'Đã chuyển xử lý', match: (s) => s === 'escalated' },
   { id: 'dismissed', label: 'Đã bỏ qua', match: (s) => s === 'dismissed' },
 ]
 
-export function Tabs<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; n?: number }[]; label: string }) {
+export function Tabs<T extends string>({
+  value,
+  onChange,
+  items,
+  label,
+}: {
+  value: T
+  onChange: (v: T) => void
+  items: { id: T; label: string; n?: number }[]
+  label: string
+}) {
   return (
     <div role="tablist" aria-label={label} className="mb-3 flex gap-4 border-b border-line text-[13.5px]">
       {items.map((f) => (
-        <button key={f.id} role="tab" aria-selected={value === f.id} onClick={() => onChange(f.id)} className={cn('-mb-px border-b-2 pb-2', value === f.id ? 'border-momo font-medium text-ink' : 'border-transparent text-muted hover:text-ink')}>
+        <button
+          type="button"
+          key={f.id}
+          role="tab"
+          aria-selected={value === f.id}
+          onClick={() => onChange(f.id)}
+          className={cn('-mb-px border-b-2 pb-2', value === f.id ? 'border-momo font-medium text-ink' : 'border-transparent text-muted hover:text-ink')}
+        >
           {f.label}{f.n !== undefined && <span className="ml-1 text-muted">{f.n}</span>}
         </button>
       ))}
@@ -32,303 +71,1035 @@ export function Tabs<T extends string>({ value, onChange, items, label }: { valu
 }
 
 export function Alerts({ id }: { id?: string }) {
-  const s = useConsole()
-  const [filter, setFilter] = useState(id ? (FILTERS.find((f) => f.match(s.alerts.find((a) => a.alert_id === id)?.status ?? 'open'))?.id ?? 'todo') : 'todo')
-  const list = s.alerts.filter((a) => FILTERS.find((f) => f.id === filter)!.match(a.status))
+  const { alerts, refreshAlerts } = useConsoleData()
+  const all = alerts.data ?? []
+  const initialFilter = id
+    ? (FILTERS.find((f) => f.match(all.find((a) => a.alert_id === id)?.status ?? 'open'))?.id ?? 'todo')
+    : 'todo'
+  const [filter, setFilter] = useState(initialFilter)
   const [picked, setPicked] = useState<string | undefined>(id)
+
+  const list = all.filter((a) => FILTERS.find((f) => f.id === filter)!.match(a.status))
   const current = list.find((a) => a.alert_id === picked) ?? list[0]
+
   return (
     <div>
-      <PageHead title="Cảnh báo" sub="Dấu hiệu gian lận từ bot, kênh thanh toán và SIMO trên toàn mạng. Cửa hàng chỉ hiện bằng mã ẩn danh." />
-      <Tabs label="Lọc cảnh báo" value={filter} onChange={(v) => { setFilter(v); setPicked(undefined) }} items={FILTERS.map((f) => ({ id: f.id, label: f.label, n: s.alerts.filter((a) => f.match(a.status)).length }))} />
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-        <Card className="divide-y divide-line self-start">
-          {list.map((a) => (
-            <button key={a.alert_id} onClick={() => setPicked(a.alert_id)} aria-current={current?.alert_id === a.alert_id} className={cn('block w-full px-3 py-2.5 text-left', current?.alert_id === a.alert_id ? 'bg-soft' : 'hover:bg-hover')}>
-              <span className="flex items-center gap-2 text-[12.5px] text-muted">
-                <span className={cn('font-medium', `text-${ALERT_STATUS[a.status].tone === 'muted' ? 'muted' : ALERT_STATUS[a.status].tone}`)}>{ALERT_STATUS[a.status].label}</span>
-                <span className="ml-auto">{when(a.created_at)}</span>
-              </span>
-              <span className="mt-0.5 block text-[13.5px] font-medium">{alertTitle(a)}</span>
-              <span className="block text-[12.5px] text-muted">{SOURCE[a.source]} · {a.source_tenant_count} cửa hàng{a.assignee ? ` · ${staffName(a.assignee)}` : ''}</span>
-            </button>
-          ))}
-          {!list.length && <Empty title="Hết việc ở đây" />}
-        </Card>
-        {current ? <AlertDetail key={current.alert_id} alert={current} /> : <span />}
-      </div>
+      <PageHead
+        title="Cảnh báo"
+        sub="Dấu hiệu gian lận từ bot, kênh thanh toán và SIMO trên toàn mạng. Cửa hàng chỉ hiện bằng mã ẩn danh."
+      />
+
+      {alerts.error && (
+        <div className="mb-4">
+          <LoadError message={alerts.error} onRetry={() => void refreshAlerts()} />
+        </div>
+      )}
+
+      {alerts.loading && alerts.data === null ? (
+        <Card className="px-4 py-6 text-[13.5px] text-muted">Đang tải danh sách cảnh báo…</Card>
+      ) : alerts.data !== null ? (
+        <>
+          <Tabs
+            label="Lọc cảnh báo"
+            value={filter}
+            onChange={(v) => {
+              setFilter(v)
+              setPicked(undefined)
+            }}
+            items={FILTERS.map((f) => ({
+              id: f.id,
+              label: f.label,
+              n: all.filter((a) => f.match(a.status)).length,
+            }))}
+          />
+          <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+            <Card className="divide-y divide-line self-start">
+              {list.map((a) => (
+                <button
+                  type="button"
+                  key={a.alert_id}
+                  onClick={() => setPicked(a.alert_id)}
+                  aria-current={current?.alert_id === a.alert_id}
+                  className={cn('block w-full px-3 py-2.5 text-left', current?.alert_id === a.alert_id ? 'bg-soft' : 'hover:bg-hover')}
+                >
+                  <span className="flex items-center gap-2 text-[12.5px] text-muted">
+                    <span className={cn('font-medium', ALERT_STATUS[a.status].tone === 'red' ? 'text-red' : ALERT_STATUS[a.status].tone === 'amber' ? 'text-amber' : ALERT_STATUS[a.status].tone === 'violet' ? 'text-violet' : 'text-muted')}>
+                      {ALERT_STATUS[a.status].label}
+                    </span>
+                    <span className="ml-auto">{when(a.created_at)}</span>
+                  </span>
+                  <span className="mt-0.5 block text-[13.5px] font-medium">{alertTitle(a)}</span>
+                  <span className="block text-[12.5px] text-muted">
+                    {SOURCE[a.source]} · {a.source_tenant_count} cửa hàng
+                    {a.assignee_name ? ` · ${a.assignee_name}` : ''}
+                  </span>
+                </button>
+              ))}
+              {!list.length && <Empty title="Hết việc ở đây" />}
+            </Card>
+            {current ? <AlertDetailPane key={current.alert_id} summary={current} /> : <span />}
+          </div>
+        </>
+      ) : null}
     </div>
   )
 }
 
-type AlertDialog = NextStep | 'dismiss' | null
+type AlertDialog = 'cross_alert' | 'kill_indicator' | 'open_case' | 'dismiss' | null
 
-function AlertDetail({ alert }: { alert: Alert }) {
-  const s = useConsole()
-  const me = useStaff()
-  const act = useAct()
+function AlertDetailPane({ summary }: { summary: Alert }) {
+  const { crossAlerts, killSwitches, refreshAlerts, refreshCases, refreshCrossAlerts } = useConsoleData()
+  const session = useSession()
   const go = useNav()
+  const me = session.staff
+  const act = useAct()
+
+  const [detail, setDetail] = useState<AlertDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [assigning, setAssigning] = useState(false)
   const [dialog, setDialog] = useState<AlertDialog>(null)
-  const killed = alert.indicator_ids.every((i) => activeKillSwitch('indicator', i))
-  const step = nextStep(alert, killed)
+  const assignIdemRef = useRef<{ alertId: string; key: string } | null>(null)
+
+  const loadDetail = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading((prev) => (detail === null ? true : prev))
+      setError(null)
+      try {
+        const d = await getAlert(session.staff_jwt, summary.alert_id, signal)
+        if (!signal?.aborted) {
+          setDetail(d)
+          setLoading(false)
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (!signal?.aborted) {
+          setError(err instanceof ConsoleApiError ? err.message : 'Không tải được chi tiết cảnh báo.')
+          setLoading(false)
+        }
+      }
+    },
+    [session.staff_jwt, summary.alert_id, detail],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setDetail(null)
+    setLoading(true)
+    setError(null)
+    void getAlert(session.staff_jwt, summary.alert_id, controller.signal)
+      .then((d) => {
+        if (!controller.signal.aborted) {
+          setDetail(d)
+          setLoading(false)
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (!controller.signal.aborted) {
+          setError(err instanceof ConsoleApiError ? err.message : 'Không tải được chi tiết cảnh báo.')
+          setLoading(false)
+        }
+      })
+    return () => controller.abort()
+  }, [session.staff_jwt, summary.alert_id, summary.status, summary.assignee, summary.source_tenant_count])
+
+  const alert = detail ?? summary
   const closed = alert.status === 'dismissed' || alert.status === 'escalated'
-  const occurrences = s.occurrences[alert.alert_id] ?? []
-  const caseOf = s.cases.find((c) => c.alert_ids.includes(alert.alert_id))
-  const crossOf = s.cross_alerts.find((x) => x.status === 'published' && x.indicator_ids.some((i) => alert.indicator_ids.includes(i)))
-  const open = (d: AlertDialog) => (d === 'review' ? act(() => assignAlert(me, alert.alert_id, me.staff_id), 'Bạn đang xử lý cảnh báo này') : setDialog(d))
-  const others = (['review', 'cross_alert', 'case_hard_block', 'kill_indicator'] as NextStep[]).filter((x) => x !== step && !(x === 'review' && alert.assignee === me.staff_id) && !(x === 'kill_indicator' && killed))
-  const shortLabel = (x: NextStep) => (x === 'review' ? 'Nhận xử lý' : x === 'case_hard_block' ? 'Mở case' : x === 'kill_indicator' ? 'Ngắt khẩn cấp' : 'Cảnh báo chéo')
+  const ksList = killSwitches.data ?? []
+  const killedIndicatorIds = new Set(
+    ksList
+      .filter((k) => k.status === 'engaged' && k.scope === 'indicator' && k.target_id)
+      .map((k) => k.target_id!),
+  )
+  const anyKilled = alert.indicator_ids.some((iid) => killedIndicatorIds.has(iid))
+  const allKilled =
+    alert.indicator_ids.length > 0 && alert.indicator_ids.every((iid) => killedIndicatorIds.has(iid))
+  const crossOf = (crossAlerts.data ?? []).find(
+    (x) => x.status === 'published' && x.indicator_ids.some((iid) => alert.indicator_ids.includes(iid)),
+  )
+
+  const enforceableIndicators = (detail?.indicators ?? []).filter((ind) => ENFORCED_INDICATOR_KINDS.has(ind.kind))
+  const killableIndicators = enforceableIndicators.filter((ind) => !killedIndicatorIds.has(ind.indicator_id))
+
+  const handleAssignToMe = async () => {
+    if (assigning) return
+    if (!assignIdemRef.current || assignIdemRef.current.alertId !== alert.alert_id) {
+      assignIdemRef.current = { alertId: alert.alert_id, key: newIdempotencyKey() }
+    }
+    setAssigning(true)
+    try {
+      const res = await act(async () => {
+        await assignAlert(session.staff_jwt, alert.alert_id, me.staff_id, assignIdemRef.current!.key)
+        await refreshAlerts()
+      }, 'Bạn đang xử lý cảnh báo này')
+      if (res.ok) assignIdemRef.current = null
+    } finally {
+      setAssigning(false)
+    }
+  }
 
   return (
     <Card className="p-4">
-      <p className="text-[12.5px] text-muted"><span className="font-mono">{alert.alert_id}</span> · {ALERT_STATUS[alert.status].label} · người xử lý: {staffName(alert.assignee)}</p>
+      <p className="text-[12.5px] text-muted">
+        {ALERT_STATUS[alert.status].label} · người xử lý: {alert.assignee_name ?? 'Chưa giao'}
+      </p>
       <h2 className="mt-1 text-[17px] font-semibold">{alertTitle(alert)}</h2>
-      <p className="text-[13.5px] text-muted">{SOURCE[alert.source]} · thấy ở {alert.source_tenant_count} cửa hàng</p>
+      <p className="text-[13.5px] text-muted">
+        {SOURCE[alert.source]} · thấy ở {alert.source_tenant_count} cửa hàng
+      </p>
 
       {!closed && (
         <div className="mt-4 rounded-md border border-line p-3">
-          <p className="text-[13.5px]"><span className="font-semibold">Nên làm:</span> {NEXT_STEP[step].title}. <span className="text-muted">{NEXT_STEP[step].why}</span></p>
+          <p className="text-[13.5px]">
+            <span className="font-semibold">Thao tác nhanh:</span>{' '}
+            {alert.source === 'rail' && !allKilled
+              ? 'Dấu hiệu từ kênh thanh toán nên ngắt khẩn cấp ngay; gỡ cần Trưởng nhóm Rủi ro khác duyệt.'
+              : 'Phát cảnh báo chéo kéo hóa đơn chưa chi ở cửa hàng khác về vàng để bắt buộc xác minh.'}
+          </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant={step === 'kill_indicator' ? 'danger' : 'primary'} onClick={() => open(step)}>{NEXT_STEP[step].title}</Button>
-            {others.map((x) => <Button key={x} onClick={() => open(x)}>{shortLabel(x)}</Button>)}
+            <Button
+              variant="primary"
+              disabled={!detail || detail.indicators.length === 0}
+              onClick={() => setDialog('cross_alert')}
+            >
+              Phát cảnh báo chéo
+            </Button>
+            {alert.assignee !== me.staff_id && (
+              <Button disabled={assigning} onClick={() => void handleAssignToMe()}>
+                {assigning ? 'Đang nhận…' : 'Nhận xử lý'}
+              </Button>
+            )}
+            {!allKilled && (
+              <Button
+                variant={alert.source === 'rail' ? 'danger' : 'outline'}
+                disabled={!detail || killableIndicators.length === 0}
+                title={
+                  detail && killableIndicators.length === 0
+                    ? enforceableIndicators.length === 0
+                      ? 'Loại dấu hiệu này chưa được cổng thanh toán hỗ trợ ngắt khẩn cấp'
+                      : 'Mọi dấu hiệu hỗ trợ đều đã bị ngắt khẩn cấp'
+                    : undefined
+                }
+                onClick={() => setDialog('kill_indicator')}
+              >
+                Ngắt khẩn cấp
+              </Button>
+            )}
+            <Button onClick={() => setDialog('open_case')}>Mở hồ sơ</Button>
             <Button variant="ghost" onClick={() => setDialog('dismiss')}>Bỏ qua</Button>
           </div>
         </div>
       )}
-      {killed && !closed && <p className="mt-3 text-[13.5px] text-red">Dấu hiệu này đang bị ngắt khẩn cấp: Gate đã chặn mọi khoản chi tới nó. Việc còn lại là xác minh rồi bỏ qua hoặc mở case.</p>}
-      {crossOf && <p className="mt-3 text-[13.5px]">Đã phát cảnh báo chéo <span className="font-mono">{crossOf.cross_alert_id}</span> ({staffName(crossOf.published_by)}, {when(crossOf.published_at)}): {crossOf.affected_invoice_count} hóa đơn bị kéo về vàng.</p>}
-      {caseOf && <p className="mt-3 text-[13.5px]">Thuộc <button className="font-medium text-momo hover:underline" onClick={() => go({ page: 'cases', id: caseOf.case_id })}>{caseOf.case_id}</button>.</p>}
 
-      <Section title="Dấu hiệu">
-        <Table head={['Loại', 'Giá trị (đã băm)', 'Số lần bị báo', '']}>
-          {alert.indicator_ids.map((id) => {
-            const ind = s.indicators.find((x) => x.indicator_id === id)!
-            return (
-              <tr key={id}>
-                <Td>{INDICATOR[ind.kind]}</Td>
-                <Td className="font-mono text-[12.5px] text-muted">{ind.value_hash}</Td>
-                <Td>{ind.flags_count}</Td>
-                <Td>{s.official_list[id] && <Pill tone="red">DS chính thức {s.official_list[id]}</Pill>}</Td>
-              </tr>
-            )
-          })}
-        </Table>
-      </Section>
+      {anyKilled && !closed && (
+        <p className="mt-3 text-[13.5px] text-red">
+          Dấu hiệu này đang bị ngắt khẩn cấp: cổng thanh toán đã chặn mọi khoản chi tới nó.
+        </p>
+      )}
+      {crossOf && (
+        <p className="mt-3 text-[13.5px]">
+          Đã phát cảnh báo chéo ({crossOf.published_by_name ?? 'Nhân viên rủi ro'}, {when(crossOf.published_at)}):{' '}
+          <span className="font-medium tabular-nums">{crossOf.affected_invoice_count}</span> hóa đơn bị kéo về vàng.
+        </p>
+      )}
+      {alert.status === 'dismissed' && alert.dismiss_note && (
+        <p className="mt-3 text-[13.5px] text-muted">Ghi chú bỏ qua: “{alert.dismiss_note}”</p>
+      )}
 
-      <Section title="Đã thấy ở">
-        <Table head={['Cửa hàng (ẩn danh)', 'Lúc', 'Lý do']}>
-          {occurrences.map((o, i) => (
-            <tr key={i}>
-              <Td className="font-mono text-[12.5px]">{o.tenant_ref}</Td>
-              <Td className="whitespace-nowrap text-muted">{when(o.at)}</Td>
-              <Td>{o.reason_codes.map(reasonLabel).join(', ') || '—'}</Td>
-            </tr>
-          ))}
-        </Table>
-      </Section>
+      {error && (
+        <div className="mt-4">
+          <LoadError message={error} onRetry={() => void loadDetail()} />
+        </div>
+      )}
 
-      {dialog === 'cross_alert' && <CrossAlertDialog alert={alert} onClose={() => setDialog(null)} />}
-      {dialog === 'case_hard_block' && (
-        <ReasonDialog title="Mở case" label="Tóm tắt case" confirm="Mở case" effect="Cảnh báo chuyển sang case để ghi chú, đề xuất chặn cứng hoặc gỡ cảnh báo chéo." onClose={() => setDialog(null)}
-          onConfirm={(sum) => act(() => go({ page: 'cases', id: openCase(me, [alert.alert_id], sum).case_id }), 'Đã mở case')} />
+      {loading && !detail ? (
+        <p className="mt-6 text-[13.5px] text-muted">Đang tải chi tiết dấu hiệu và lịch sử xuất hiện…</p>
+      ) : detail ? (
+        <>
+          <Section title="Dấu hiệu">
+            <Table head={['Loại', 'Giá trị (đã băm)', 'Số lần bị báo', 'Trạng thái']}>
+              {detail.indicators.map((ind) => {
+                const isKilled = killedIndicatorIds.has(ind.indicator_id)
+                return (
+                  <tr key={ind.indicator_id}>
+                    <Td className="whitespace-nowrap">{INDICATOR[ind.kind]}</Td>
+                    <Td className="max-w-[320px] break-all font-mono text-[12.5px] text-muted">{ind.value_hash}</Td>
+                    <Td className="tabular-nums">{ind.flags_count}</Td>
+                    <Td className="whitespace-nowrap">
+                      {isKilled ? (
+                        <Pill tone="red">Dấu hiệu này đang bị ngắt khẩn cấp</Pill>
+                      ) : (
+                        <span className="text-[12.5px] text-muted">Bình thường</span>
+                      )}
+                    </Td>
+                  </tr>
+                )
+              })}
+            </Table>
+          </Section>
+
+          <Section title="Đã thấy ở (ẩn danh cửa hàng)">
+            {detail.occurrences.length ? (
+              <Table head={['Mã cửa hàng ẩn danh', 'Lúc', 'Lý do']}>
+                {detail.occurrences.map((o, i) => (
+                  <tr key={`${o.tenant_ref}-${i}`}>
+                    <Td className="font-mono text-[12.5px]">{o.tenant_ref}</Td>
+                    <Td className="whitespace-nowrap text-muted">{when(o.at)}</Td>
+                    <Td>{o.reason_codes.map(reasonLabel).join(', ') || '—'}</Td>
+                  </tr>
+                ))}
+              </Table>
+            ) : (
+              <Card className="px-4 py-3 text-[13.5px] text-muted">Chưa ghi nhận chi tiết lượt xuất hiện.</Card>
+            )}
+          </Section>
+        </>
+      ) : null}
+
+      {dialog === 'cross_alert' && detail && (
+        <CrossAlertDialog
+          alert={detail}
+          onClose={() => setDialog(null)}
+          onDone={async () => {
+            await Promise.all([refreshAlerts(), refreshCrossAlerts()])
+          }}
+        />
       )}
       {dialog === 'dismiss' && (
-        <ReasonDialog title="Bỏ qua cảnh báo" label="Vì sao bỏ qua?" confirm="Bỏ qua" onClose={() => setDialog(null)} onConfirm={(n) => act(() => dismissAlert(me, alert.alert_id, n), 'Đã bỏ qua cảnh báo')} />
+        <ReasonDialog
+          title="Bỏ qua cảnh báo"
+          label="Vì sao bỏ qua?"
+          confirm="Bỏ qua"
+          onClose={() => setDialog(null)}
+          onConfirm={async (note, idemKey) => {
+            const res = await act(async () => {
+              await dismissAlert(session.staff_jwt, alert.alert_id, note, idemKey)
+              await refreshAlerts()
+            }, 'Đã bỏ qua cảnh báo')
+            return res.ok
+          }}
+        />
       )}
-      {dialog === 'kill_indicator' && <PickIndicatorKill alert={alert} onClose={() => setDialog(null)} />}
+      {dialog === 'open_case' && (
+        <ReasonDialog
+          title="Mở hồ sơ xử lý rủi ro"
+          effect="Tạo hồ sơ điều tra gắn với cảnh báo này để ghi chú hoặc gửi đề xuất chặn cứng theo danh sách SIMO (cần Trưởng nhóm Rủi ro khác duyệt)."
+          label="Tóm tắt hồ sơ"
+          confirm="Mở hồ sơ"
+          onClose={() => setDialog(null)}
+          onConfirm={async (summaryText, idemKey) => {
+            let createdId: string | null = null
+            const res = await act(async () => {
+              const c = await createCase(
+                session.staff_jwt,
+                { alert_ids: [alert.alert_id], summary: summaryText },
+                idemKey,
+              )
+              createdId = c.case_id
+              await Promise.all([refreshAlerts(), refreshCases()])
+            }, 'Đã mở hồ sơ rủi ro mới')
+            if (res.ok && createdId) go({ page: 'cases', id: createdId })
+            return res.ok
+          }}
+        />
+      )}
+      {dialog === 'kill_indicator' && detail && (
+        <PickIndicatorKill indicators={killableIndicators} onClose={() => setDialog(null)} />
+      )}
     </Card>
   )
 }
 
-function PickIndicatorKill({ alert, onClose }: { alert: Alert; onClose: () => void }) {
-  const [id, setId] = useState(alert.indicator_ids.length === 1 ? alert.indicator_ids[0] : null)
-  const s = useConsole()
-  if (id) return <EngageDialog preset={{ scope: 'indicator', target_id: id }} onClose={onClose} />
+function PickIndicatorKill({ indicators, onClose }: { indicators: Indicator[]; onClose: () => void }) {
+  const [picked, setPicked] = useState<Indicator | null>(indicators.length === 1 ? indicators[0] : null)
+  if (picked) {
+    return (
+      <EngageDialog
+        preset={{
+          scope: 'indicator',
+          target_id: picked.indicator_id,
+          target_label: `${INDICATOR[picked.kind]} · ${picked.value_hash.slice(0, 12)}…`,
+        }}
+        onClose={onClose}
+      />
+    )
+  }
   return (
     <Dialog title="Ngắt dấu hiệu nào?" onClose={onClose}>
       <div className="mt-3 space-y-2">
-        {alert.indicator_ids.map((x) => {
-          const ind = s.indicators.find((i) => i.indicator_id === x)!
-          return <Button key={x} className="w-full justify-start" onClick={() => setId(x)}>{INDICATOR[ind.kind]} · <span className="font-mono text-[12.5px]">{ind.value_hash}</span></Button>
-        })}
+        {indicators.map((ind) => (
+          <Button key={ind.indicator_id} className="w-full justify-start" onClick={() => setPicked(ind)}>
+            {INDICATOR[ind.kind]} · <span className="truncate font-mono text-[12.5px]">{ind.value_hash}</span>
+          </Button>
+        ))}
       </div>
     </Dialog>
   )
 }
 
-function CrossAlertDialog({ alert, onClose }: { alert: Alert; onClose: () => void }) {
-  const s = useConsole()
-  const me = useStaff()
+function CrossAlertDialog({
+  alert,
+  onClose,
+  onDone,
+}: {
+  alert: AlertDetail
+  onClose: () => void
+  onDone: () => Promise<void>
+}) {
+  const session = useSession()
   const act = useAct()
-  const [picked, setPicked] = useState<string[]>(alert.indicator_ids)
+  const [picked, setPicked] = useState<string[]>(alert.indicators.map((i) => i.indicator_id))
+  const reasons = alert.reason_codes.length ? alert.reason_codes : ['CROSS_ALERT_HIT']
+
   return (
     <ReasonDialog
       title="Phát cảnh báo chéo"
-      effect="Hóa đơn chưa chi ở mọi cửa hàng khác khớp dấu hiệu sẽ chuyển vàng, bắt buộc gọi xác minh trước khi trả. Không chặn tiền. Gỡ cần hai người."
+      effect="Hóa đơn chưa chi ở mọi cửa hàng khác khớp dấu hiệu sẽ chuyển vàng, bắt buộc gọi xác minh trước khi trả. Không chặn tiền."
       label="Ghi chú cho đồng nghiệp"
       confirm="Phát cảnh báo"
       ready={picked.length > 0}
+      payloadKey={picked.join(',')}
       onClose={onClose}
-      onConfirm={(note) => act(() => publishCrossAlert(me, alert.alert_id, picked, alert.reason_codes, note), 'Đã phát cảnh báo chéo')}
+      onConfirm={async (note, idemKey) => {
+        const res = await act(async () => {
+          await createCrossAlert(
+            session.staff_jwt,
+            {
+              alert_id: alert.alert_id,
+              indicator_ids: picked,
+              reason_codes: reasons,
+              note,
+            },
+            idemKey,
+          )
+          await onDone()
+        }, 'Đã phát cảnh báo chéo toàn mạng')
+        return res.ok
+      }}
     >
       <fieldset className="mt-4">
         <legend className="text-[13px] font-medium">Dấu hiệu đưa vào cảnh báo</legend>
-        {alert.indicator_ids.map((id) => {
-          const ind = s.indicators.find((x) => x.indicator_id === id)!
-          return (
-            <label key={id} className="mt-1.5 flex items-center gap-2 text-[13.5px]">
-              <input type="checkbox" checked={picked.includes(id)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, id] : p.filter((x) => x !== id)))} className="accent-momo" />
-              {INDICATOR[ind.kind]} <span className="font-mono text-[12.5px] text-muted">{ind.value_hash}</span>
-            </label>
-          )
-        })}
+        {alert.indicators.map((ind) => (
+          <label key={ind.indicator_id} className="mt-1.5 flex items-center gap-2 text-[13.5px]">
+            <input
+              type="checkbox"
+              checked={picked.includes(ind.indicator_id)}
+              onChange={(e) =>
+                setPicked((p) => (e.target.checked ? [...p, ind.indicator_id] : p.filter((x) => x !== ind.indicator_id)))
+              }
+              className="accent-momo"
+            />
+            <span>{INDICATOR[ind.kind]}</span>
+            <span className="truncate font-mono text-[12.5px] text-muted">{ind.value_hash}</span>
+          </label>
+        ))}
       </fieldset>
     </ReasonDialog>
   )
 }
 
-// ---------- cases ----------
+const CASE_FILTERS: { id: CaseStatus; label: string }[] = [
+  { id: 'open', label: 'Đang mở' },
+  { id: 'closed', label: 'Đã đóng' },
+]
+
+const CASE_ACTION_STATUS: Record<CaseAction['status'], { label: string; tone: 'amber' | 'green' | 'red' | 'muted' }> = {
+  proposed: { label: 'Chờ duyệt', tone: 'amber' },
+  approved: { label: 'Đã duyệt', tone: 'green' },
+  applied: { label: 'Đã áp dụng', tone: 'green' },
+  rejected: { label: 'Bị từ chối', tone: 'red' },
+  withdrawn: { label: 'Đã rút', tone: 'muted' },
+}
+
 export function Cases({ id }: { id?: string }) {
-  const s = useConsole()
-  const [picked, setPicked] = useState(id ?? s.cases.find((c) => c.status === 'open')?.case_id)
+  const { cases, refreshCases } = useConsoleData()
+  const session = useSession()
+  const act = useAct()
+  const all = cases.data ?? []
+  const initialFilter: CaseStatus = id
+    ? (all.find((c) => c.case_id === id)?.status ?? 'open')
+    : 'open'
+  const [filter, setFilter] = useState<CaseStatus>(initialFilter)
+  const [picked, setPicked] = useState<string | undefined>(id)
+  const [creating, setCreating] = useState(false)
+
+  const list = all.filter((c) => c.status === filter)
+  const current = list.find((c) => c.case_id === picked) ?? list[0]
+
   return (
     <div>
-      <PageHead title="Case" sub="Gom cảnh báo, ghi chú, và các đề xuất cần người thứ hai duyệt (chặn cứng, gỡ cảnh báo chéo)." />
-      <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
-        <Card className="divide-y divide-line self-start">
-          {s.cases.map((c) => {
-            const waiting = s.case_actions.filter((a) => a.case_id === c.case_id && a.status === 'proposed').length
-            return (
-              <button key={c.case_id} onClick={() => setPicked(c.case_id)} className={cn('block w-full px-3 py-2.5 text-left', picked === c.case_id ? 'bg-soft' : 'hover:bg-hover')}>
-                <span className="flex gap-2 text-[12.5px] text-muted">
-                  <span className="font-mono">{c.case_id}</span>
-                  <span>{c.status === 'open' ? 'Đang mở' : 'Đã đóng'}</span>
-                  {waiting > 0 && <span className="ml-auto font-medium text-amber">{waiting} chờ duyệt</span>}
-                </span>
-                <span className="mt-0.5 line-clamp-2 block text-[13.5px]">{c.summary}</span>
-              </button>
-            )
-          })}
-          {!s.cases.length && <Empty title="Chưa có case" hint="Mở case từ một cảnh báo." />}
-        </Card>
-        {picked && s.cases.some((c) => c.case_id === picked) ? <CaseDetail key={picked} caseId={picked} /> : <span />}
-      </div>
+      <PageHead
+        title="Hồ sơ rủi ro"
+        sub="Theo dõi điều tra rủi ro, đề xuất chặn cứng theo danh sách chính thức SIMO và gỡ cảnh báo chéo (bắt buộc 2 người duyệt)."
+        right={
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            Mở hồ sơ mới
+          </Button>
+        }
+      />
+
+      {cases.error && (
+        <div className="mb-4">
+          <LoadError message={cases.error} onRetry={() => void refreshCases()} />
+        </div>
+      )}
+
+      {cases.loading && cases.data === null ? (
+        <Card className="px-4 py-6 text-[13.5px] text-muted">Đang tải danh sách hồ sơ rủi ro…</Card>
+      ) : cases.data !== null ? (
+        <>
+          <Tabs
+            label="Lọc hồ sơ"
+            value={filter}
+            onChange={(v) => {
+              setFilter(v)
+              setPicked(undefined)
+            }}
+            items={CASE_FILTERS.map((f) => ({
+              id: f.id,
+              label: f.label,
+              n: all.filter((c) => c.status === f.id).length,
+            }))}
+          />
+          <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+            <Card className="divide-y divide-line self-start">
+              {list.map((c) => (
+                <button
+                  type="button"
+                  key={c.case_id}
+                  onClick={() => setPicked(c.case_id)}
+                  aria-current={current?.case_id === c.case_id}
+                  className={cn(
+                    'block w-full px-3 py-2.5 text-left',
+                    current?.case_id === c.case_id ? 'bg-soft' : 'hover:bg-hover',
+                  )}
+                >
+                  <span className="flex items-center gap-2 text-[12.5px] text-muted">
+                    <span className={c.status === 'open' ? 'font-medium text-momo' : 'text-muted'}>
+                      {c.status === 'open' ? 'Đang mở' : 'Đã đóng'}
+                    </span>
+                    {(c.pending_action_count ?? 0) > 0 && (
+                      <Pill tone="amber">{c.pending_action_count} chờ duyệt</Pill>
+                    )}
+                    <span className="ml-auto">{when(c.created_at)}</span>
+                  </span>
+                  <span className="mt-0.5 block text-[13.5px] font-medium">{c.summary}</span>
+                  <span className="block text-[12.5px] text-muted">
+                    {c.created_by_name ?? 'Nhân viên rủi ro'} · {c.alert_ids.length} cảnh báo
+                  </span>
+                </button>
+              ))}
+              {!list.length && <Empty title="Không có hồ sơ nào" />}
+            </Card>
+            {current ? <CaseDetailPane key={current.case_id} summary={current} /> : <span />}
+          </div>
+        </>
+      ) : null}
+
+      {creating && (
+        <ReasonDialog
+          title="Mở hồ sơ rủi ro mới"
+          label="Tóm tắt nội dung điều tra"
+          confirm="Mở hồ sơ"
+          onClose={() => setCreating(false)}
+          onConfirm={async (summaryText, idemKey) => {
+            let newId: string | null = null
+            const res = await act(async () => {
+              const c = await createCase(session.staff_jwt, { alert_ids: [], summary: summaryText }, idemKey)
+              newId = c.case_id
+              await refreshCases()
+            }, 'Đã mở hồ sơ rủi ro mới')
+            if (res.ok && newId) {
+              setFilter('open')
+              setPicked(newId)
+            }
+            return res.ok
+          }}
+        />
+      )}
     </div>
   )
 }
 
-function CaseDetail({ caseId }: { caseId: string }) {
-  const s = useConsole()
-  const me = useStaff()
-  const act = useAct()
+function CaseDetailPane({ summary }: { summary: Case }) {
+  const { refreshCases, refreshCrossAlerts } = useConsoleData()
+  const session = useSession()
   const go = useNav()
-  const c = s.cases.find((x) => x.case_id === caseId)!
-  const actions = s.case_actions.filter((a) => a.case_id === caseId)
-  const [dialog, setDialog] = useState<'note' | 'block' | 'close' | null>(null)
-  const indicators = [...new Set(c.alert_ids.flatMap((id) => s.alerts.find((a) => a.alert_id === id)?.indicator_ids ?? []))]
-  const onList = indicators.filter((i) => s.official_list[i])
-  const open = c.status === 'open'
+  const act = useAct()
+
+  const [detail, setDetail] = useState<CaseDetail | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<'note' | 'hard_block' | 'close' | null>(null)
+
+  const reloadDetail = useCallback(
+    async (signal?: AbortSignal) => {
+      setError(null)
+      try {
+        const d = await getCase(session.staff_jwt, summary.case_id, signal)
+        if (!signal?.aborted) {
+          setDetail(d)
+          setLoading(false)
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (!signal?.aborted) {
+          setError(err instanceof ConsoleApiError ? err.message : 'Không tải được chi tiết hồ sơ.')
+          setLoading(false)
+        }
+      }
+    },
+    [session.staff_jwt, summary.case_id],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setDetail(null)
+    setLoading(true)
+    setError(null)
+    void reloadDetail(controller.signal)
+    return () => controller.abort()
+  }, [reloadDetail])
+
+  const c = detail ?? summary
+  const isOpen = c.status === 'open'
+  const hasPendingProposals = detail
+    ? detail.actions.some((a) => a.status === 'proposed')
+    : (c.pending_action_count ?? 0) > 0
+
   return (
     <Card className="p-4">
-      <p className="text-[12.5px] text-muted"><span className="font-mono">{c.case_id}</span> · {open ? 'Đang mở' : 'Đã đóng'} · {staffName(c.created_by)} mở {when(c.created_at)}</p>
+      <p className="text-[12.5px] text-muted">
+        {isOpen ? 'Đang mở' : 'Đã đóng'} · {c.created_by_name ?? 'Nhân viên rủi ro'} mở lúc {when(c.created_at)}
+      </p>
       <h2 className="mt-1 text-[17px] font-semibold">{c.summary}</h2>
       {c.alert_ids.length > 0 && (
-        <p className="mt-1 text-[13px] text-muted">Cảnh báo: {c.alert_ids.map((id, i) => <span key={id}>{i > 0 && ', '}<button className="font-mono text-momo hover:underline" onClick={() => go({ page: 'alerts', id })}>{id}</button></span>)}</p>
+        <p className="mt-1 text-[13px] text-muted">
+          Gắn với {c.alert_ids.length} cảnh báo:{' '}
+          {c.alert_ids.map((aid, idx) => (
+            <span key={aid}>
+              {idx > 0 && ', '}
+              <button
+                type="button"
+                className="text-momo hover:underline"
+                onClick={() => go({ page: 'alerts', id: aid })}
+              >
+                Cảnh báo #{idx + 1}
+              </button>
+            </span>
+          ))}
+        </p>
       )}
-      {open && (
+      {!isOpen && c.close_note && (
+        <p className="mt-2 text-[13px] text-muted">
+          Kết luận đóng hồ sơ ({c.closed_by_name ?? 'Nhân viên rủi ro'}): “{c.close_note}”
+        </p>
+      )}
+
+      {isOpen && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button onClick={() => setDialog('note')}>Ghi chú</Button>
-          <Button onClick={() => setDialog('block')} disabled={!onList.length}>Đề xuất chặn cứng</Button>
-          <Button variant="ghost" className="ml-auto" onClick={() => setDialog('close')}>Đóng case</Button>
+          <Button onClick={() => setDialog('note')}>Thêm ghi chú</Button>
+          <Button
+            variant="primary"
+            disabled={!detail || detail.indicators.length === 0}
+            title={
+              detail && detail.indicators.length === 0
+                ? 'Hồ sơ chưa gắn cảnh báo có dấu hiệu để chặn cứng'
+                : undefined
+            }
+            onClick={() => setDialog('hard_block')}
+          >
+            Đề xuất chặn cứng
+          </Button>
+          <Button
+            variant="ghost"
+            className="ml-auto"
+            disabled={hasPendingProposals}
+            title={
+              hasPendingProposals
+                ? 'Cần duyệt hoặc từ chối hết đề xuất đang chờ trước khi đóng hồ sơ.'
+                : undefined
+            }
+            onClick={() => setDialog('close')}
+          >
+            Đóng hồ sơ
+          </Button>
         </div>
       )}
-      {open && !onList.length && <p className="mt-2 text-[12.5px] text-muted">Không dấu hiệu nào nằm trong danh sách chính thức, nên không chặn cứng được; dùng cảnh báo chéo hoặc ngắt khẩn cấp.</p>}
 
-      <Section title="Diễn biến">
-        <Table head={['Lúc', 'Người', 'Nội dung', 'Trạng thái', '']}>
-          {actions.map((a) => <ActionRow key={a.action_id} a={a} />)}
-        </Table>
-      </Section>
-
-      {dialog === 'note' && <ReasonDialog title="Ghi chú" label="Nội dung" confirm="Lưu" onClose={() => setDialog(null)} onConfirm={(t) => act(() => addCaseAction(me, caseId, 'note', { text: t }), 'Đã ghi chú')} />}
-      {dialog === 'block' && (
-        <ReasonDialog title="Đề xuất chặn cứng" label="Ghi chú cho người duyệt" confirm="Gửi đề xuất" onClose={() => setDialog(null)}
-          effect={<>Chặn cứng {onList.length} dấu hiệu theo {s.official_list[onList[0]]}. Gate từ chối mọi khoản chi khớp. Chỉ áp dụng sau khi một trưởng nhóm khác duyệt.</>}
-          onConfirm={(t) => act(() => { addCaseAction(me, caseId, 'propose_hard_block', { indicator_ids: onList, list_ref: s.official_list[onList[0]] }); addCaseAction(me, caseId, 'note', { text: t }) }, 'Đã gửi đề xuất chặn cứng')} />
+      {error && (
+        <div className="mt-4">
+          <LoadError message={error} onRetry={() => void reloadDetail()} />
+        </div>
       )}
-      {dialog === 'close' && <ReasonDialog title="Đóng case" label="Kết luận" confirm="Đóng case" onClose={() => setDialog(null)} onConfirm={(t) => act(() => closeCase(me, caseId, t), 'Đã đóng case')} />}
+
+      {loading && !detail ? (
+        <p className="mt-6 text-[13.5px] text-muted">Đang tải diễn biến hồ sơ…</p>
+      ) : detail ? (
+        <Section title="Diễn biến & phê duyệt">
+          {detail.actions.length ? (
+            <Table head={['Lúc', 'Người tạo', 'Nội dung', 'Trạng thái', '']}>
+              {detail.actions.map((a) => (
+                <CaseActionRow
+                  key={a.action_id}
+                  action={a}
+                  caseOpen={isOpen}
+                  onUpdated={async () => {
+                    await Promise.all([reloadDetail(), refreshCases(), refreshCrossAlerts()])
+                  }}
+                />
+              ))}
+            </Table>
+          ) : (
+            <Card className="px-4 py-4 text-[13.5px] text-muted">Chưa có ghi chú hay đề xuất nào trong hồ sơ này.</Card>
+          )}
+        </Section>
+      ) : null}
+
+      {dialog === 'note' && (
+        <ReasonDialog
+          title="Thêm ghi chú"
+          label="Nội dung ghi chú"
+          confirm="Lưu ghi chú"
+          onClose={() => setDialog(null)}
+          onConfirm={async (text, idemKey) => {
+            const res = await act(async () => {
+              await createCaseAction(
+                session.staff_jwt,
+                c.case_id,
+                { type: 'note', payload: { text } },
+                idemKey,
+              )
+              await reloadDetail()
+            }, 'Đã lưu ghi chú')
+            return res.ok
+          }}
+        />
+      )}
+
+      {dialog === 'hard_block' && detail && (
+        <ProposeHardBlockDialog
+          caseId={c.case_id}
+          indicators={detail.indicators}
+          onClose={() => setDialog(null)}
+          onDone={async () => {
+            await Promise.all([reloadDetail(), refreshCases()])
+          }}
+        />
+      )}
+
+      {dialog === 'close' && (
+        <ReasonDialog
+          title="Đóng hồ sơ rủi ro"
+          label="Kết luận"
+          confirm="Đóng hồ sơ"
+          onClose={() => setDialog(null)}
+          onConfirm={async (note, idemKey) => {
+            const res = await act(async () => {
+              await closeCase(session.staff_jwt, c.case_id, note, idemKey)
+              await Promise.all([reloadDetail(), refreshCases()])
+            }, 'Đã đóng hồ sơ rủi ro')
+            return res.ok
+          }}
+        />
+      )}
     </Card>
   )
 }
 
-const ACTION_STATUS = { proposed: 'Chờ duyệt', approved: 'Đã duyệt', applied: 'Đã áp dụng', rejected: 'Bị từ chối' } as const
-
-function ActionRow({ a }: { a: CaseAction }) {
-  const me = useStaff()
+function ProposeHardBlockDialog({
+  caseId,
+  indicators,
+  onClose,
+  onDone,
+}: {
+  caseId: string
+  indicators: Indicator[]
+  onClose: () => void
+  onDone: () => Promise<void>
+}) {
+  const session = useSession()
   const act = useAct()
-  const [rejecting, setRejecting] = useState(false)
-  const canCheck = a.status === 'proposed' && can(me, ['risk_lead']) && a.maker !== me.staff_id
-  const text = a.type === 'note' ? (a.payload as { text: string }).text
-    : a.type === 'propose_hard_block' ? `Đề xuất chặn cứng theo ${(a.payload as { list_ref: string }).list_ref}`
-    : `Đề xuất gỡ cảnh báo chéo ${(a.payload as { cross_alert_id: string }).cross_alert_id}`
+  const [picked, setPicked] = useState<string[]>(indicators.map((i) => i.indicator_id))
+
   return (
-    <tr className={cn(canCheck && 'bg-violet-soft/60')}>
+    <ReasonDialog
+      title="Đề xuất chặn cứng theo danh sách chính thức"
+      effect="Hệ thống kiểm tra dấu hiệu trên danh sách chính thức (SIMO). Nếu hợp lệ và được Trưởng nhóm Rủi ro khác phê duyệt, cổng thanh toán sẽ từ chối mọi khoản chi khớp dấu hiệu."
+      label="Mã tham chiếu danh sách chính thức (ví dụ SIMO-2026-001)"
+      confirm="Gửi đề xuất chặn cứng"
+      danger
+      ready={picked.length > 0}
+      payloadKey={picked.join(',')}
+      onClose={onClose}
+      onConfirm={async (listRef, idemKey) => {
+        const res = await act(async () => {
+          await createCaseAction(
+            session.staff_jwt,
+            caseId,
+            { type: 'propose_hard_block', payload: { indicator_ids: picked, list_ref: listRef } },
+            idemKey,
+          )
+          await onDone()
+        }, 'Đã gửi đề xuất chặn cứng (chờ Trưởng nhóm Rủi ro khác duyệt)')
+        return res.ok
+      }}
+    >
+      <fieldset className="mt-4">
+        <legend className="text-[13px] font-medium">Dấu hiệu áp dụng chặn cứng</legend>
+        {indicators.map((ind) => (
+          <label key={ind.indicator_id} className="mt-1.5 flex items-center gap-2 text-[13.5px]">
+            <input
+              type="checkbox"
+              checked={picked.includes(ind.indicator_id)}
+              onChange={(e) =>
+                setPicked((prev) =>
+                  e.target.checked ? [...prev, ind.indicator_id] : prev.filter((x) => x !== ind.indicator_id),
+                )
+              }
+              className="accent-momo"
+            />
+            <span>{INDICATOR[ind.kind]}</span>
+            <span className="truncate font-mono text-[12.5px] text-muted">{ind.value_hash}</span>
+          </label>
+        ))}
+      </fieldset>
+    </ReasonDialog>
+  )
+}
+
+function CaseActionRow({
+  action: a,
+  caseOpen,
+  onUpdated,
+}: {
+  action: CaseAction
+  caseOpen: boolean
+  onUpdated: () => Promise<void>
+}) {
+  const session = useSession()
+  const me = session.staff
+  const act = useAct()
+  const [approving, setApproving] = useState(false)
+  const [rejecting, setRejecting] = useState(false)
+  const [withdrawing, setWithdrawing] = useState(false)
+  const approveIdemRef = useRef<{ actionId: string; key: string } | null>(null)
+  const withdrawIdemRef = useRef<{ actionId: string; key: string } | null>(null)
+
+  const isLead = hasRole(me, ['risk_lead'])
+  const isMaker = a.maker === me.staff_id
+  const canDecide = caseOpen && a.status === 'proposed' && isLead && !isMaker
+  const disabledReason = !isLead
+    ? 'Chỉ Trưởng nhóm Rủi ro mới có quyền phê duyệt.'
+    : isMaker
+      ? 'Bạn là người đề xuất; cần Trưởng nhóm Rủi ro khác phê duyệt.'
+      : undefined
+
+  const text =
+    a.type === 'note'
+      ? String(a.payload.text ?? '')
+      : a.type === 'propose_hard_block'
+        ? `Đề xuất chặn cứng theo ${String(a.payload.list_ref ?? 'danh sách chính thức')}`
+        : 'Đề xuất gỡ cảnh báo chéo toàn mạng'
+
+  const handleApprove = async () => {
+    if (approving || !canDecide) return
+    if (!approveIdemRef.current || approveIdemRef.current.actionId !== a.action_id) {
+      approveIdemRef.current = { actionId: a.action_id, key: newIdempotencyKey() }
+    }
+    setApproving(true)
+    try {
+      const res = await act(async () => {
+        await approveCaseAction(session.staff_jwt, a.action_id, approveIdemRef.current!.key)
+        await onUpdated()
+      }, 'Đã duyệt và áp dụng đề xuất')
+      if (res.ok) approveIdemRef.current = null
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  const handleWithdraw = async () => {
+    if (withdrawing || !isMaker || !caseOpen || a.status !== 'proposed') return
+    if (!withdrawIdemRef.current || withdrawIdemRef.current.actionId !== a.action_id) {
+      withdrawIdemRef.current = { actionId: a.action_id, key: newIdempotencyKey() }
+    }
+    setWithdrawing(true)
+    try {
+      const res = await act(async () => {
+        await withdrawCaseAction(session.staff_jwt, a.action_id, withdrawIdemRef.current!.key)
+        await onUpdated()
+      }, 'Đã rút đề xuất')
+      if (res.ok) withdrawIdemRef.current = null
+    } finally {
+      setWithdrawing(false)
+    }
+  }
+
+  const st = CASE_ACTION_STATUS[a.status]
+
+  return (
+    <tr className={cn(canDecide && 'bg-violet-soft/40')}>
       <Td className="whitespace-nowrap text-muted">{when(a.created_at)}</Td>
-      <Td className="whitespace-nowrap">{staffName(a.maker)}</Td>
+      <Td className="whitespace-nowrap">{a.maker_name ?? 'Nhân viên rủi ro'}</Td>
       <Td className={cn(a.type !== 'note' && 'font-medium')}>
         {text}
-        {a.checker && <span className="block text-[12.5px] font-normal text-muted">{staffName(a.checker)} {a.status === 'rejected' ? 'từ chối' : 'duyệt'} {a.decided_at && when(a.decided_at)}</span>}
-        {a.status === 'proposed' && !canCheck && <span className="block text-[12.5px] font-normal text-muted">{a.maker === me.staff_id ? 'Chờ một trưởng nhóm khác duyệt' : 'Chờ trưởng nhóm rủi ro duyệt'}</span>}
-      </Td>
-      <Td className={cn('whitespace-nowrap', a.status === 'proposed' ? 'text-amber' : 'text-muted')}>{a.type === 'note' ? '' : ACTION_STATUS[a.status]}</Td>
-      <Td className="text-right whitespace-nowrap">
-        {canCheck && (
-          <span className="inline-flex gap-1.5">
-            <Button variant="ghost" onClick={() => setRejecting(true)}>Từ chối</Button>
-            <Button variant="primary" onClick={() => act(() => approveCaseAction(me, a.action_id), 'Đã duyệt và áp dụng')}>Duyệt</Button>
+        {a.checker && (
+          <span className="block text-[12.5px] font-normal text-muted">
+            {a.checker_name ?? 'Trưởng nhóm rủi ro'} {a.status === 'rejected' ? 'từ chối' : 'duyệt'}
+            {a.decided_at ? ` · ${when(a.decided_at)}` : ''}
+            {a.decision_note ? ` — “${a.decision_note}”` : ''}
           </span>
         )}
-        {rejecting && <ReasonDialog title="Từ chối đề xuất" label="Vì sao?" confirm="Từ chối" onClose={() => setRejecting(false)} onConfirm={(n) => act(() => rejectCaseAction(me, a.action_id, n), 'Đã từ chối đề xuất')} />}
+        {a.status === 'proposed' && disabledReason && (
+          <span className="block text-[12.5px] font-normal text-muted">{disabledReason}</span>
+        )}
+      </Td>
+      <Td className="whitespace-nowrap">
+        {a.type !== 'note' && <Pill tone={st.tone}>{st.label}</Pill>}
+      </Td>
+      <Td className="text-right whitespace-nowrap">
+        {caseOpen && a.status === 'proposed' && (
+          <span className="inline-flex gap-1.5">
+            {isMaker && (
+              <Button
+                variant="ghost"
+                disabled={withdrawing}
+                onClick={() => void handleWithdraw()}
+              >
+                {withdrawing ? 'Đang rút…' : 'Rút đề xuất'}
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              disabled={!canDecide}
+              title={disabledReason}
+              onClick={() => setRejecting(true)}
+            >
+              Từ chối
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!canDecide || approving}
+              title={disabledReason}
+              onClick={() => void handleApprove()}
+            >
+              {approving ? 'Đang duyệt…' : 'Duyệt'}
+            </Button>
+          </span>
+        )}
+        {rejecting && (
+          <ReasonDialog
+            title="Từ chối đề xuất"
+            label="Lý do từ chối"
+            confirm="Từ chối"
+            onClose={() => setRejecting(false)}
+            onConfirm={async (note, idemKey) => {
+              const res = await act(async () => {
+                await rejectCaseAction(session.staff_jwt, a.action_id, note, idemKey)
+                await onUpdated()
+              }, 'Đã từ chối đề xuất')
+              return res.ok
+            }}
+          />
+        )}
       </Td>
     </tr>
   )
 }
 
-// ---------- cross-alerts ----------
 export function CrossAlerts() {
-  const s = useConsole()
-  const me = useStaff()
-  const act = useAct()
+  const { crossAlerts, refreshCrossAlerts, refreshCases } = useConsoleData()
+  const session = useSession()
   const go = useNav()
-  const [withdrawing, setWithdrawing] = useState<string | null>(null)
-  const pendingWithdrawal = (id: string) => s.case_actions.some((a) => a.type === 'propose_cross_alert_withdrawal' && a.status === 'proposed' && (a.payload as { cross_alert_id: string }).cross_alert_id === id)
+  const act = useAct()
+  const list = crossAlerts.data ?? []
+  const [withdrawing, setWithdrawing] = useState<CrossAlert | null>(null)
+
   return (
     <div>
-      <PageHead title="Cảnh báo chéo" sub="Một người phát được ngay. Gỡ (nới lỏng) đi qua case và cần trưởng nhóm thứ hai duyệt." />
-      <Table head={['Mã', 'Lý do', 'Dấu hiệu', 'Hóa đơn bị kéo về vàng', 'Phát bởi', 'Trạng thái', '']}>
-        {s.cross_alerts.map((x) => (
-          <tr key={x.cross_alert_id}>
-            <Td className="font-mono text-[12.5px]">{x.cross_alert_id}</Td>
-            <Td>{x.reason_codes.map(reasonLabel).join(', ') || '—'}</Td>
-            <Td className="text-muted">{x.indicator_ids.map((id) => { const i = s.indicators.find((y) => y.indicator_id === id); return i ? INDICATOR[i.kind] : id }).join(', ')}</Td>
-            <Td className="tabular-nums">{x.affected_invoice_count}</Td>
-            <Td className="whitespace-nowrap text-muted">{staffName(x.published_by)} · {when(x.published_at)}</Td>
-            <Td className={x.status === 'withdrawn' ? 'text-muted' : pendingWithdrawal(x.cross_alert_id) ? 'text-amber' : 'text-momo'}>{x.status === 'withdrawn' ? 'Đã gỡ' : pendingWithdrawal(x.cross_alert_id) ? 'Chờ duyệt gỡ' : 'Hiệu lực'}</Td>
-            <Td className="text-right">{x.status === 'published' && !pendingWithdrawal(x.cross_alert_id) && <Button onClick={() => setWithdrawing(x.cross_alert_id)}>Đề xuất gỡ</Button>}</Td>
-          </tr>
-        ))}
-      </Table>
-      {!s.cross_alerts.length && <Empty title="Chưa có cảnh báo chéo" />}
+      <PageHead
+        title="Cảnh báo chéo"
+        sub="Một người (Chuyên viên/Trưởng nhóm Rủi ro) phát được ngay từ màn Cảnh báo. Gỡ cảnh báo chéo đi qua hồ sơ và cần Trưởng nhóm Rủi ro khác phê duyệt."
+      />
+
+      {crossAlerts.error && (
+        <div className="mb-4">
+          <LoadError message={crossAlerts.error} onRetry={() => void refreshCrossAlerts()} />
+        </div>
+      )}
+
+      {crossAlerts.loading && crossAlerts.data === null ? (
+        <Card className="px-4 py-6 text-[13.5px] text-muted">Đang tải danh sách cảnh báo chéo…</Card>
+      ) : crossAlerts.data !== null ? (
+        list.length ? (
+          <Table head={['Lý do', 'Dấu hiệu', 'Ghi chú', 'Hóa đơn bị kéo về vàng', 'Phát bởi', 'Trạng thái', '']}>
+            {list.map((x) => (
+              <tr key={x.cross_alert_id}>
+                <Td className="min-w-[160px] font-medium">{x.reason_codes.map(reasonLabel).join(', ') || '—'}</Td>
+                <Td className="min-w-[160px] text-muted">
+                  {(x.indicators ?? []).length
+                    ? x.indicators!.map((ind) => `${INDICATOR[ind.kind]} (${ind.value_hash.slice(0, 8)}…)`).join(', ')
+                    : `${x.indicator_ids.length} dấu hiệu`}
+                </Td>
+                <Td className="min-w-[180px] max-w-[280px] text-muted">{x.note || '—'}</Td>
+                <Td className="whitespace-nowrap tabular-nums">{x.affected_invoice_count}</Td>
+                <Td className="whitespace-nowrap text-muted">
+                  {x.published_by_name ?? 'Nhân viên rủi ro'} · {when(x.published_at)}
+                </Td>
+                <Td className={cn('whitespace-nowrap', x.status === 'withdrawn' ? 'text-muted' : 'font-medium text-momo')}>
+                  {x.status === 'withdrawn' ? 'Đã gỡ' : 'Hiệu lực'}
+                </Td>
+                <Td className="text-right whitespace-nowrap">
+                  {x.status === 'published' && (
+                    <Button onClick={() => setWithdrawing(x)}>Đề xuất gỡ</Button>
+                  )}
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        ) : (
+          <Card>
+            <Empty title="Chưa có cảnh báo chéo" hint="Chọn một cảnh báo ở mục Cảnh báo để phát cảnh báo chéo toàn mạng." />
+          </Card>
+        )
+      ) : null}
+
       {withdrawing && (
-        <ReasonDialog title="Đề xuất gỡ cảnh báo chéo" label="Vì sao gỡ?" confirm="Mở case và gửi đề xuất" onClose={() => setWithdrawing(null)}
-          effect="Mở một case mới với đề xuất gỡ. Cảnh báo vẫn hiệu lực cho tới khi một trưởng nhóm khác duyệt."
-          onConfirm={(why) => act(() => {
-            const x = s.cross_alerts.find((c) => c.cross_alert_id === withdrawing)!
-            const alerts = s.alerts.filter((a) => a.indicator_ids.some((i) => x.indicator_ids.includes(i))).map((a) => a.alert_id)
-            const c = openCase(me, alerts, `Gỡ cảnh báo chéo ${withdrawing}: ${why}`)
-            addCaseAction(me, c.case_id, 'propose_cross_alert_withdrawal', { cross_alert_id: withdrawing })
-            go({ page: 'cases', id: c.case_id })
-          }, 'Đã gửi đề xuất gỡ')} />
+        <ReasonDialog
+          title="Đề xuất gỡ cảnh báo chéo"
+          effect="Mở một hồ sơ mới kèm đề xuất gỡ cảnh báo chéo. Cảnh báo vẫn hiệu lực cho tới khi Trưởng nhóm Rủi ro khác phê duyệt."
+          label="Vì sao cần gỡ?"
+          confirm="Mở hồ sơ và gửi đề xuất"
+          onClose={() => setWithdrawing(null)}
+          onConfirm={async (why, idemKey) => {
+            let createdCaseId: string | null = null
+            const res = await act(async () => {
+              const c = await createCase(
+                session.staff_jwt,
+                {
+                  alert_ids: withdrawing.alert_id ? [withdrawing.alert_id] : [],
+                  summary: `Đề xuất gỡ cảnh báo chéo: ${why}`,
+                },
+                `${idemKey}-case`,
+              )
+              createdCaseId = c.case_id
+              await createCaseAction(
+                session.staff_jwt,
+                c.case_id,
+                {
+                  type: 'propose_cross_alert_withdrawal',
+                  payload: { cross_alert_id: withdrawing.cross_alert_id },
+                },
+                `${idemKey}-act`,
+              )
+              await Promise.all([refreshCases(), refreshCrossAlerts()])
+            }, 'Đã gửi đề xuất gỡ cảnh báo chéo')
+            if (res.ok && createdCaseId) go({ page: 'cases', id: createdCaseId })
+            return res.ok
+          }}
+        />
       )}
     </div>
   )

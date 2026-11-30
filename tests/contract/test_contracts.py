@@ -21,6 +21,7 @@ SCHEMAS_DIR = ROOT / "contracts" / "schemas"
 EVENTS_DIR = ROOT / "contracts" / "events"
 OPENAPI_DIR = ROOT / "contracts" / "openapi"
 MERCHANT_SPEC_PATH = OPENAPI_DIR / "core-merchant.yaml"
+CONSOLE_SPEC_PATH = OPENAPI_DIR / "core-console.yaml"
 INTERNAL_SPEC_PATH = OPENAPI_DIR / "core-internal.yaml"
 GATE_SPEC_PATH = OPENAPI_DIR / "gate.yaml"
 SIM_SPEC_PATH = OPENAPI_DIR / "sim-world.yaml"
@@ -99,6 +100,34 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/conversations/{conversation_id}",
     "/m/conversations/{conversation_id}/messages",
     "/m/conversations/{conversation_id}:archive",
+}
+
+EXPECTED_CONSOLE_PATHS = {
+    "/console/healthz",
+    "/console/readyz",
+    "/console/auth/session",
+    "/console/me",
+    "/console/alerts",
+    "/console/alerts/{alert_id}",
+    "/console/alerts/{alert_id}:assign",
+    "/console/alerts/{alert_id}:dismiss",
+    "/console/cases",
+    "/console/cases/{case_id}",
+    "/console/cases/{case_id}/actions",
+    "/console/case-actions/{action_id}:approve",
+    "/console/case-actions/{action_id}:reject",
+    "/console/case-actions/{action_id}:withdraw",
+    "/console/cases/{case_id}:close",
+    "/console/cross-alerts",
+    "/console/cross-alerts/{cross_alert_id}",
+    "/console/kill-switches",
+    "/console/kill-switches/targets",
+    "/console/kill-switches/{kill_switch_id}/release-requests",
+    "/console/kill-switch-release-requests/{request_id}:approve",
+    "/console/kill-switch-release-requests/{request_id}:reject",
+    "/console/evidence",
+    "/console/evidence/documents/{document_id}",
+    "/console/access-log",
 }
 
 EXPECTED_INTERNAL_PATHS = {
@@ -244,6 +273,17 @@ def test_openapi_scopes_metadata_and_auth_boundaries():
     assert merchant_spec["info"]["version"] == "0.1.0"
     assert set(merchant_spec["paths"].keys()) == EXPECTED_MERCHANT_PATHS
 
+    console_spec = yaml.safe_load(CONSOLE_SPEC_PATH.read_text(encoding="utf-8"))
+    assert console_spec["openapi"] == "3.1.0"
+    assert console_spec["info"]["version"] == "0.1.0"
+    assert console_spec["servers"][0]["url"] == "http://localhost:8002"
+    assert set(console_spec["paths"].keys()) == EXPECTED_CONSOLE_PATHS
+    assert all(p.startswith("/console/") for p in console_spec["paths"])
+    assert console_spec["security"] == [{"staffBearerAuth": []}]
+    assert console_spec["paths"]["/console/auth/session"]["post"].get("security") == []
+    # Console C1-C2 must never expose tenant invoice listing
+    assert not any("/invoices" in p for p in console_spec["paths"])
+
     internal_spec = yaml.safe_load(INTERNAL_SPEC_PATH.read_text(encoding="utf-8"))
     assert internal_spec["openapi"] == "3.1.0"
     assert internal_spec["info"]["version"] == "0.1.0"
@@ -303,6 +343,7 @@ def test_openapi_scopes_metadata_and_auth_boundaries():
 def test_healthz_and_readyz_have_empty_security_in_all_openapi_specs():
     expected_prefixes = {
         "core-merchant.yaml": "/m",
+        "core-console.yaml": "/console",
         "core-internal.yaml": "/internal",
         "gate.yaml": "/gate",
         "sim-world.yaml": "/sim",
@@ -397,7 +438,13 @@ def test_every_event_schema_matches_events_doc_and_validates_examples():
 def test_every_openapi_example_validates_against_its_schema():
     registry = _build_registry()
     format_checker = jsonschema.Draft202012Validator.FORMAT_CHECKER
-    spec_paths = [MERCHANT_SPEC_PATH, INTERNAL_SPEC_PATH, GATE_SPEC_PATH, SIM_SPEC_PATH]
+    spec_paths = [
+        MERCHANT_SPEC_PATH,
+        CONSOLE_SPEC_PATH,
+        INTERNAL_SPEC_PATH,
+        GATE_SPEC_PATH,
+        SIM_SPEC_PATH,
+    ]
 
     total_validated = 0
     for spec_path in spec_paths:
@@ -578,7 +625,12 @@ def test_generated_files_have_header_comment():
 
 def test_generated_models_import_and_roundtrip_examples():
     import paymatch_contracts as pc
-    from paymatch_contracts import events, gate, internal, merchant
+    from paymatch_contracts import console, events, gate, internal, merchant
+
+    assert hasattr(console, "AlertDetail")
+    assert hasattr(console, "CrossAlert")
+    assert hasattr(console, "KillSwitch")
+    assert hasattr(console, "KillSwitchReleaseRequest")
 
     merchant_spec = yaml.safe_load(MERCHANT_SPEC_PATH.read_text(encoding="utf-8"))
     internal_spec = yaml.safe_load(INTERNAL_SPEC_PATH.read_text(encoding="utf-8"))
