@@ -1,6 +1,6 @@
 # Task T11c1 — invoice trace on the real backend (wiring step 11, part 3a)
 
-Repo root of PayMatch, branch feat/web-merchant-ui. Read AGENTS.md (docs are the spec, contract first; never hand-edit packages/contracts-py).
+Repo: repo root, branch feat/web-merchant-ui. Read AGENTS.md (docs are the spec, contract first; never hand-edit packages/contracts-py).
 
 ## Skills
 `codebase-design` and `tdd`; seams agreed, do not ask: merchant-api HTTP with fake DB/ports plus db-marked tests the reviewer runs; web: rendered components with fake fetch. Self-review, no sub-agents, do not commit.
@@ -28,6 +28,7 @@ Repo root of PayMatch, branch feat/web-merchant-ui. Read AGENTS.md (docs are the
 - Before changing a shared function or component (display-text filter, formatters, App, RightPane, Sidebar, api clients), grep every caller, list them in the report, and add a test proving an unaffected caller still behaves the same.
 - Never delete or loosen an existing assertion to make a test pass. Every removed or weakened assertion (unit, db, e2e) goes in the report with the reason; the reviewer reads each one.
 - Report a "touched but not intended to change" list: screens and modules you edited outside the task, and how you checked them.
+- Changing a shared file in contracts/schemas (used by internal-api and agent-runtime) changes what agents receive and breaks replay cassettes: run `uv run --all-packages pytest -q services/agent-runtime/tests/test_replay_brd14.py` and keep the internal payload unchanged unless the task says otherwise.
 
 ## Gates (report with output tail)
-Failing-then-passing test per item; make contracts clean; pytest tests/contract and non-db core tests; cd apps/web && npx tsc -b --noEmit && npx vitest run --maxWorkers=6 && npm run lint (no new warnings); update affected e2e specs (you cannot run them; intercept every business write in them); git diff --check. No new dependencies, no docker, no network, leave untracked drafts alone. Report under 400 words: item -> file:line -> test; checklist results; decisions to confirm.
+Failing-then-passing test per item; make contracts clean; pytest tests/contract, non-db core tests and services/agent-runtime/tests/test_replay_brd14.py; cd apps/web && npx tsc -b --noEmit && npx vitest run --maxWorkers=6 && npm run lint (no new warnings); update affected e2e specs (you cannot run them; intercept every business write in them); git diff --check. No new dependencies, no docker, no network, leave untracked drafts alone. Report under 400 words: item -> file:line -> test; checklist results; decisions to confirm.

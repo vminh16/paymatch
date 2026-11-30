@@ -1,4 +1,4 @@
-# Bàn giao: nối web vào backend thật (viết 30/11/2026)
+# Bàn giao: nối web vào backend thật (cập nhật 30/11/2026, sau bước 11c1)
 
 Hạn: **03/12/2026**, demo chạy đúng quan trọng hơn nhiều tính năng. Nhánh: `feat/web-merchant-ui`. Đọc [AGENTS.md](../../AGENTS.md) trước.
 
@@ -8,7 +8,7 @@ Yêu cầu gốc của chủ dự án (28/11):
 
 > "sửa toàn diện hết để UI khớp với backend theo đúng lộ trình đã vạch ra, chưa tối ưu prompt hay v2 gì cả, tập trung hoàn thiện nốt cho tôi phần nối, đảm bảo agent chạy thật, không mock, xóa hết data mock, gội lại thành 1 hoặc 2 account sau khi nối xong."
 
-Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
+Đang làm v1 (nối web). Sau v1: kế hoạch ở [mục 4a](#4a-kế-hoạch-sau-khi-nối-xong-eval--prompt--memory--v2).
 
 ## 2. Trạng thái
 
@@ -18,8 +18,9 @@ Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
 | 10a–10d | Hội thoại, job hỏi đáp chạy model thật, giao diện chat, công cụ thống kê trung thực | Đã commit (đến `32f63d1`) |
 | **11a** | Các màn tiền: ví, chi ngoài hóa đơn, tóm tắt ngày, thống kê, lịch sử, dòng tiền | Đã commit 30/11 (sau 3 vòng Sonnet) |
 | 11b | Xem chứng từ gốc + nhập tay cho PDF/ảnh | Đã commit 30/11 (3 vòng Sonnet, 9 lượt Codex: lỗi chủ yếu chỉ lộ với DB thật và test kịch bản agent) |
-| 11c | Truy vết hóa đơn, mua hàng, bỏ nốt dữ liệu giả ở màn thật | Đề sẵn: [T11c1 truy vết](tasks/T11c1-trace.md), [T11c2 mua hàng](tasks/T11c2-purchasing.md) |
-| 12 | Bảng demo → sim-world, xóa sandbox, reset | Chưa viết đề (mục 4) |
+| 11c1 | Truy vết hóa đơn (`GET /m/invoices/{id}/trace`, do code dựng) | Đã commit 30/11 (2 vòng Sonnet; sửa tận gốc giờ bắt đầu điều tra lấy theo đồng hồ DB thay vì đồng hồ nghiệp vụ, migration 015) |
+| **11c2** | Mua hàng, bỏ nốt chỗ đọc sandbox ở màn thật | **Việc tiếp theo.** Đề sẵn: [T11c2](tasks/T11c2-purchasing.md) |
+| 12 | Bảng demo → sim-world, xóa sandbox, reset | Đề sẵn: [T12a bảng demo + reset](tasks/T12a-demo-dock.md), [T12b xóa sandbox](tasks/T12b-delete-sandbox.md) |
 | Console | Console MoMo bản tối thiểu | Chưa viết đề (mục 4) |
 | Kiểm cuối | Backlog + so toàn bộ baseline | Chưa làm |
 
@@ -39,7 +40,9 @@ Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
 > 3. Với task có đụng UI, Sonnet đối chiếu độc lập trên trình duyệt.
 > 4. Đạt hết mới commit.
 
-("Tôi" là người điều phối.) Không đạt thì quay lại bước 1; người điều phối không tự sửa, không bỏ bước 3.
+("Tôi" là người điều phối.) Không đạt thì quay lại bước 1; không bỏ bước 3. Việc nhỏ người điều phối tự sửa được (xem dưới), nhưng vẫn đi đủ bước 2–4.
+
+**Luôn có một agent dùng thử app sau mỗi thay đổi** (chủ dự án, 30/11). Test đạt chưa đủ: agent kiểm (Sonnet, chỉ đọc, đề theo [verifier-brief.md](verifier-brief.md)) phải mở app thật trên trình duyệt, đăng nhập đủ vai, bấm như người dùng, so hai mốc (mục dưới), rồi mới commit. Áp dụng cho cả việc prompt và agent về sau: sửa prompt thì agent kiểm hỏi thật trên app và đọc câu trả lời.
 
 - **Codex sửa code** (29/11: "Tạm dừng đi, giờ chỉ dùng codex sửa code th"). Không giao subagent khác, kể cả khi hết quota. Model `gpt-6.1-sol`, suy luận `medium` (sửa test nhỏ: `low`). Không dùng `gpt-6.1-terra`.
 - **Việc nhỏ người điều phối tự sửa** (30/11: "Cái nào nhỏ thì bạn tự sửa luôn để tăng tốc độ triển khai"): sửa chỉ ở test, hoặc vài dòng trong một file với nguyên nhân rõ (nhãn, điều kiện, locator, import). Việc lớn hay xuyên tầng (route mới, contract, migration, UI nhiều file) vẫn giao Codex. Bản tự sửa vẫn qua đủ cổng, test Postgres, e2e và Sonnet (nếu đụng UI). Không sửa khi Codex đang chạy trên cùng cây làm việc.
@@ -51,13 +54,28 @@ Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
 
 Một lỗi do agent kiểm tìm ra chỉ chặn commit nếu: hiện nội dung **sai hoặc gây hiểu nhầm**, đụng **tiền hoặc bảo mật**, làm người dùng **kẹt** (hoặc không xem/khôi phục được kết quả), hoặc là thứ **thay đổi này vừa làm hỏng**. Lỗi thẩm mỹ, góc hẹp vào backlog, sửa một lượt ở cuối. **Tối đa 2 vòng** Sonnet mỗi đợt; vòng 2 chỉ kiểm lại lỗi đã báo.
 
-### Luật giao diện
+### Luật trải nghiệm (quan trọng nhất)
 
-- "Giao diện thật, backend thật", agent chạy model thật, không mock. Chấp nhận agent chậm; quan trọng là **đúng** và hiểu luồng.
-- **Nghiêm cấm hiện tag, mã, id, enum** trên UI, kể cả trong câu trả lời của model, bảng, tooltip, file xuất, thông báo lỗi. Chặn bằng code, không chỉ bằng prompt.
-- Không viết lại dữ liệu nghiệp vụ hay chữ người dùng gõ khi lọc mã.
-- Mọi khẳng định có bằng chứng đọc được. Ưu tiên rõ ràng, minh bạch, tiện nhất cho người dùng.
+Nguyên tắc chung của chủ dự án: **"làm người dùng thấy rõ ràng, minh bạch và tiện nhất có thể"**. Dùng nó để chốt các lựa chọn nhỏ.
+
+| Luật | Cụ thể | Đã từng vỡ ở |
+|---|---|---|
+| **Không hiện mã** | Nghiêm cấm tag, mã lý do, id (ULID), tên tool/bot nội bộ, enum, mã lỗi, thẻ XML trên màn hình, kể cả trong câu trả lời của model, bảng, tooltip, CSV, thông báo lỗi. Chặn bằng code, không chỉ bằng prompt | `invoice_account_match`, "mức độ green", "NBan", tên file `bill_01M88…xml` |
+| **Không viết lại dữ liệu thật** | Bộ lọc mã không được đổi tên công ty, email, tên file, tên hàng, chữ người dùng gõ, thư, ô CSV. Không đoán theo hình dạng chữ | bộ lọc đổi "Gate Foods", ẩn tên file người dùng đặt |
+| **Số và câu chữ phải đúng** | Mọi con số, trạng thái, câu chữ lấy từ backend. Đang tải hay lỗi không bao giờ hiện 0 hay "không có". "Hôm nay" theo đồng hồ backend | tự chi 0đ, "bị chặn 0đ", ngày theo máy |
+| **Không làm hỏng UI** | Không xóa, ẩn, đổi tên phần tử đang có nếu đề không yêu cầu. Mất phần tử có nguồn dữ liệu thật là hỏng. Màn không định đổi phải giống hệt bản trước | mất biểu đồ, thanh hạn mức, nút Thủ quỹ |
+| **Giữ hiệu ứng** | Giữ JSX và Motion của baseline (trượt pane, rail, dòng thời gian điều tra, "Đang chi" → "Đã chi", spotlight). Không để màn trắng khi tải lại nền | màn tiền trắng mỗi lần refetch |
+| **Không để người dùng kẹt** | Lỗi có nút thử lại; ghi không rõ kết quả thì nói thật và thử lại cùng Idempotency-Key; chữ đang gõ không mất; bước tiếp theo luôn cách một cú bấm | form chi khóa cứng khi 5xx, nháp bị mất |
+| **Có bằng chứng** | Mọi khẳng định kèm nguồn đọc được (chứng từ nào, nguồn nào, lúc nào); bấm vào mở đúng chỗ | |
+| **Bố cục** | 900–1920 px, pane phải mở: không cuộn ngang, tiền và nhãn không vỡ, chỉ vùng định sẵn được cuộn (không dùng `scrollIntoView`) | |
+| **Phân quyền** | Nút chỉ hiện cho vai docs cho phép (chủ chuỗi, kế toán, quản lý quán); thử đủ ba vai | kế toán thấy nút duyệt |
+| **Agent thật** | "Giao diện thật, backend thật", agent chạy model thật, không mock. Chấp nhận agent chậm; quan trọng là **đúng** và hiểu luồng | |
+
 - Checklist cho mỗi màn: [UI-checklist.md](tasks/UI-checklist.md) (dán vào mọi đề có UI).
+
+### Không chắc thì hỏi lại
+
+Chủ dự án muốn được hỏi thay vì đoán. Hỏi khi: docs và code lệch nhau; một lựa chọn đổi nghiệp vụ, tiền, quyền, dữ liệu hiển thị; cần thêm dependency; sắp reset, xóa dữ liệu, push; định bỏ hay đổi một phần tử UI; định vượt một luật ở đây (ví dụ thêm vòng kiểm thứ 3). Cách hỏi: nêu bối cảnh ngắn, 2–3 phương án rõ ràng, mỗi cái kèm hệ quả, ghi phương án đề xuất; giải thích vì sao không tự quyết được. Câu trả lời ghi vào docs (bảng quyết định) để khỏi hỏi lại. Lựa chọn nhỏ có mặc định rõ thì tự chốt theo nguyên tắc chung và **báo lại** cho chủ dự án biết.
 
 ### Hai mốc so sánh cho mọi lần kiểm (30/11: "sonnet kiểm nhưng phải có mốc để so")
 
@@ -95,24 +113,39 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 - Spec là docs; contract trước (`contracts/` → `make contracts`); đổi quyết định thì thêm dòng vào bảng trong [architecture.md](../02-architecture/architecture.md). Code và docs lệch nhau thì dừng và hỏi.
 - Hỏi trước khi thêm dependency. Hỏi trước khi reset hay nạp lại dữ liệu.
 - Không in `LLM_API_KEY`, không đọc/in `.env`; không gửi thông tin cá nhân của chủ dự án ra dịch vụ ngoài. **Repo này công khai.**
-- Không thêm dòng attribution vào commit/PR. Chỉ commit trên máy; push thì hỏi trước.
-- Không commit bản nháp: `plugins/bots/*/role.md`, `services/agent-runtime/prompts/business_context.md`, `docs/03-agents/prompt-architecture-draft.md`, `docs/01-requirements/v2-plan.md` (chỉ có trên máy chủ dự án).
+- Không thêm dòng attribution vào commit/PR. Push thì hỏi trước (lần push 30/11 do chủ dự án yêu cầu).
+- Bản nháp **chưa duyệt**, đã đưa lên repo để làm phần prompt và v2 (30/11), không được dùng như spec: `docs/03-agents/prompt-architecture-draft.md`, `services/agent-runtime/prompts/business_context.md`, `plugins/bots/*/role.md`, `docs/01-requirements/v2-plan.md`. Runtime chưa đọc `business_context.md` và `role.md`.
 - Lệnh nặng giới hạn RAM 8 GB (máy 15 GB, không swap, đã từng crash); kiểm RAM trống, không để tiến trình rác; không tắt phiên/daemon khác của chủ dự án.
 - Trả lời chủ dự án bằng tiếng Việt, nói rõ cái gì chưa kiểm.
 
 ## 4. Kế hoạch còn lại (theo thứ tự)
 
-1. **11c1**, rồi **11c2**: giao đề đã soạn.
+1. **11c2**: giao đề đã soạn (bản sao ở `docs/handoff/tasks`; đề nằm trong repo nên đường dẫn tương đối).
 2. **Bước 12**:
    - Bảng demo (`apps/web/src/demo/DemoDock.tsx`) gọi sim-world thật. Sau reset hộp thư trống, kịch bản gửi từng cái, agent xử lý trực tiếp (quyết định 5A).
    - Xóa `apps/web/src/sandbox` và mọi import: `main.tsx`, `api/{decisions,invoices,operations,queries}.ts`, `components/{Decision,DocumentView,Evidence,RightPane,Sidebar,StepUp}.tsx`, `demo/DemoDock.tsx`. `Decision.tsx` có cặp `Sandbox*`/`Real*`; hai nơi đang gọi đều truyền `remoteOnly`.
    - Bật lại test `fixme`/`skip` trong `apps/web/e2e`.
    - Màn đăng nhập chỉ hiện Lan (0901000001) và Cường (0901000020), giữ nguyên tài khoản seed (6C).
-   - Reset đầy đủ (**hỏi trước**): dọn 8 lệnh Gate mồ côi (46.199.395đ, "Chưa biết nhà cung cấp"), hội thoại thử, khoản chi thử "Cô Ba 150.000đ".
+   - Reset đầy đủ (**hỏi trước**; đã hỏi 30/11, chủ dự án chưa trả lời): dọn 8 lệnh Gate mồ côi (46.199.395đ, "Chưa biết nhà cung cấp"), hội thoại thử, khoản chi thử "Cô Ba 150.000đ".
    - Ký/gỡ quy tắc chi và duyệt lô **thật** trên stack.
    - Agent kiểm so **toàn bộ** baseline F1–F13.
 3. **Console MoMo** (4A, [problem-definition §6c](../01-requirements/problem-definition.md), [console-api.md](../05-api/console-api.md)): luồng cảnh báo, case đơn giản, cảnh báo chéo (1 người), kill switch (1 người bật, 2 người gỡ), tra bằng chứng có mã ticket. **Chưa có** service `console-api` trong compose, chưa có `contracts/openapi/core-console.yaml`; `apps/console` đang chạy sandbox. Thiếu thời gian thì làm cảnh báo chéo trước.
 4. **Kiểm cuối** + backlog (mục 6).
+
+## 4a. Kế hoạch sau khi nối xong: eval → prompt → memory → v2
+
+Thứ tự do người điều phối đề xuất, **chưa được chủ dự án duyệt**: hỏi lại trước khi bắt đầu mỗi giai đoạn. Mỗi giai đoạn vẫn theo vòng lặp và luật ở mục 3: docs trước, test đi kèm, agent dùng thử app, đạt mới commit.
+
+| # | Giai đoạn | Làm gì | Đầu vào | Cần chủ dự án chốt | Xong khi |
+|---|---|---|---|---|---|
+| E | **Eval làm thước đo** (thuộc phạm vi v1) | Dựng `make eval` (đang là `TODO`; `eval/cases`, `eval/cassettes` trống): 36 ca điều tra × 3 cấu hình (1 agent / + khóa cứng / đầy đủ) + khoảng 20 câu hỏi đáp có đáp án số. Báo đúng/sai theo từng ca, từng bot. Đưa script ghi lại cassette vào repo | [repo-and-testing.md](../02-architecture/repo-and-testing.md) (MT1–MT6), `services/sim-world/data/demo/demo_scenarios.json` (`expected_severity`, `expected_reason_codes`) | Có làm trước demo 03/12 không, hay để sau | Có điểm số gốc trước khi sửa prompt |
+| P | **Tối ưu prompt** | Theo bản nháp [prompt-architecture-draft.md](../03-agents/prompt-architecture-draft.md) §6: (1) lớp kiểm tất định trong code (trùng hóa đơn theo id tin cậy, VAT, hạn mức, khớp tài khoản), (2) contract + DB + seed (`role_md`, metadata skill, `skills_used`), (3) runtime ghép 4 lớp prompt: khung an toàn → bối cảnh nghiệp vụ → vai → danh mục skill, skill nạp khi cần (`load_skill`), (4) viết lại 11 skill, dọn `safety_frame.md` §3b, (5) ghi lại cassette, `make test`, `make eval` | Bản nháp, `business_context.md`, `plugins/bots/*/role.md`; ghi nhớ của chủ dự án: system prompt mang hiểu biết nghiệp vụ của từng vai, skill chỉ phụ trợ, kiểm tất định để trong code | Duyệt bản nháp; Q1 (mua ít hơn tháng trước là ý định người mua, không phải bất thường); Q2 (luật tự chi chi tiết) trong [problem-definition §8](../01-requirements/problem-definition.md) | Điểm eval không tụt ở ca nào, tăng ở ca sai; agent kiểm hỏi thật trên app thấy câu trả lời đúng, không lộ mã |
+| T | **Đọc chữ hóa đơn** | Thay regex rải rác (`parse_pack_qty` trong `core/tools/domain/calculations.py`, đang đánh dấu `shortcut:`) bằng một thiết kế chung: trường XML trước (`DVTinh`, mã hàng ↔ SKU hợp đồng), `pack_spec` có cấu trúc, một bộ tách chữ duy nhất có test trên mọi dòng demo | [tools.md](../03-agents/tools.md) ("chưa chốt") | Duyệt thiết kế trước khi code; dòng chỉ ghi "Thùng" không có số thì xử lý sao | Không còn cảnh báo sai giá/quy cách trên dữ liệu demo |
+| M | **Memory** | Ngữ cảnh phiên trước (v2 P5: lịch sử hội thoại + kết quả điều tra). Sau đó memory dài hạn theo [agent-lifecycle-and-memory.md §2](../03-agents/agent-lifecycle-and-memory.md): bảng `bot_memories`, bot chỉ đề xuất qua `Finding.memory_proposals`, **người xác nhận** mới lưu (chống đầu độc), đọc qua tool chỉ-đọc theo bot + tenant; memory chỉ được tăng mức nghi ngờ hay thêm ngữ cảnh, không bao giờ là nguồn của tài khoản, giá, lý do hạ màu | Docs memory (lộ trình) | Phạm vi memory cho demo; ai xác nhận đề xuất | Test bất biến: memory không hạ màu, không đổi tài khoản |
+| V | **v2: đội kế toán làm cùng người dùng** | Luồng một ngày dẫn bằng chat: thu thập → điều phối "N hóa đơn, phân tích nhé?" → phân tích có tiến trình → tự chi phần an toàn (code chọn, Gate kiểm lại) → báo cáo kèm biểu đồ → duyệt phần còn lại → điều tra. Thứ tự đề xuất trong [v2-plan.md §7](../01-requirements/v2-plan.md) | v2-plan.md (bản nháp ghi nhận 28/11) | P1–P5 (chủ dự án đã chọn "cần bàn lại"); vạch cắt khi hết giờ | Từng phần có contract, docs và dòng quyết định riêng |
+| Q | **Đội kế toán đầy đủ** (sau v2) | Kiểm toán định kỳ (đối soát cuối tháng, VAT đầu vào), lập kế hoạch chi theo dòng tiền, kế hoạch nhập hàng, chấm điểm nhà cung cấp | Q3 trong problem-definition §8 | Có làm không, thứ tự | |
+
+Gợi ý: làm E trước P, vì không có điểm eval thì không biết sửa prompt làm tốt lên hay tệ đi. Agent chạy chậm không sao; quan trọng là kết luận đúng và hiểu luồng.
 
 ### Quyết định đã chốt cho phần nối (29/11)
 
@@ -163,7 +196,8 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_co
 - Panel thanh bên có thể không mở lại nếu rê chuột ngay lúc đang đóng.
 - Câu trả lời treo "đang chờ" nếu mọi worker chết; job `report` còn là stub.
 - Công nợ cũ hiện giờ "15:00:00" vô nghĩa; "Email · ·"; công nợ cũ không có trang chi tiết.
-- e2e báo cáo (`baseline-09`) chập chờn khi chạy 2 worker, chạy riêng thì đạt.
+- e2e chập chờn khi chạy 2 worker, chạy riêng thì đạt: báo cáo (`baseline-09`), tải PDF (`baseline-07`, 412 khi agent cập nhật hóa đơn đúng lúc lưu).
+- Từ 11c1: tờ trình hóa đơn PDF còn hiện tên bot dạng mã "Fraud-control"; chữ "(shrinkflation)"; lỗi 404 `adjustment-request` trên màn hóa đơn (có từ trước); các lần điều tra chạy trước migration 015 lưu giờ bắt đầu theo giờ máy (hết sau reset demo).
 - Từ 11b: "đ" sau số tiền dòng hàng; thẻ HTML trong XML độc hại bị bỏ; bot còn viết mã thô (`BLOCKED_INVOICE`, `amount_vnd`); hai hóa đơn thử của Sonnet và e2e còn trong DB (dọn khi reset).
 - Test web thỉnh thoảng lỗi do thời gian khi máy thiếu RAM; manifest plugin lệch `default_bots`.
 - Chưa có nguồn thật nên đã bỏ: con số tiết kiệm, "số dư sau" từng khoản, doanh thu dự báo.
@@ -172,6 +206,6 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_co
 ## 7. Việc còn mở
 
 - Eval 36 ca × 3 cấu hình thuộc phạm vi v1 nhưng **không** nằm trong kế hoạch nối.
-- v2 (chat dẫn dắt ngày làm việc), câu hỏi nghiệp vụ Q1–Q3 ([problem-definition §8](../01-requirements/problem-definition.md)), thiết kế lại phần đọc chữ hóa đơn bằng regex (`parse_pack_qty`), kiến trúc prompt: chờ sau v1.
+- v2, Q1–Q3, đọc chữ hóa đơn, kiến trúc prompt, memory: xem kế hoạch mục 4a.
 - `GET /m/bots` đang mở cho quản lý quán (đã báo chủ dự án).
 - Nhánh này chưa gộp `origin/main` (main mới hơn một PR chỉ sửa BRD).
