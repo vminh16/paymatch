@@ -5,6 +5,8 @@ import { http } from './http'
 // Wire shapes from contracts/schemas (only the fields the UI reads).
 type Untrusted = { text: string }
 export type ApiInvoiceSummary = {
+  source?: 'upload' | 'email' | 'bill_pay' | 'scenario'
+  original_filename?: string | null; received_at?: string | null
   invoice_id: string; store_id: string | null; vendor_id: string | null; vendor_name: string | null
   seller_tax_id: string; symbol: string; number: string; issued_on: string; invoice_type: Invoice['invoice_type']
   total_vnd: number | null; status: InvoiceStatus; severity: Severity | null; reason_codes: string[]
@@ -67,6 +69,7 @@ export function toSummary(i: ApiInvoiceSummary, stores: Store[]): InvoiceSummary
     invoice_id: i.invoice_id, store_name: stores.find((s) => s.store_id === i.store_id)?.name ?? (i.store_id ? 'Chưa tải được tên quán' : 'Chưa gắn quán'), vendor_name: i.vendor_name,
     symbol: i.symbol, number: i.number, total_vnd: i.total_vnd, status: i.status, severity: i.severity, reason_codes: i.reason_codes,
     due_on: i.scheduled_for ?? i.due_on, updated_at: i.updated_at,
+    source: i.source, original_filename: i.original_filename, received_at: i.received_at,
   }
 }
 
@@ -88,9 +91,9 @@ function evidenceOf(e: ApiEvidence, inv: ApiInvoice, codes: string[]): Evidence 
     if (m) return { kind: e.kind, where: `${m.channel === 'email' ? 'Email' : 'Tin nhắn'} ${m.received_at.slice(8, 10)}/${m.received_at.slice(5, 7)}`, text: m.body.text, quote: true }
   }
   const bank = inv.untrusted.seller_bank_account
-  // shortcut: a doc_ ref does not say which field it means; payee codes point at the bank account. Upgrade with origin_path (docs/06-ui gap B7).
+  // A document pointer supports the account text, but does not locate a field highlight.
   if (e.kind === 'invoice_document' && bank && codes.some((c) => PAYEE_CODES.has(c)))
-    return { kind: e.kind, where: 'Tài khoản nhận tiền ghi trên hóa đơn', text: `${bank.number} · ${bank.bank_name}`, anchor: { field: 'seller_bank_account' } }
+    return { kind: e.kind, where: 'Tài khoản nhận tiền ghi trên hóa đơn', text: `${bank.number} · ${bank.bank_name}` }
   return { kind: e.kind, where: KIND_LABEL[e.kind], text: '' }
 }
 

@@ -19,7 +19,7 @@ test.describe.configure({ timeout: 120_000 })
 
 // Invoice read path (wiring step 2): every invoice the merchant API lists shows the colour, status and amount the API gives.
 // The data is whatever the live stack holds (seed plus agent runs), so the test reads the API itself rather than a fixed table.
-type ApiSummary = { vendor_name: string | null; number: string; total_vnd: number | null; status: keyof typeof STATUS_LABEL; severity: 'green' | 'yellow' | 'red' | null }
+type ApiSummary = { invoice_id: string; vendor_name: string | null; number: string; total_vnd: number | null; status: keyof typeof STATUS_LABEL; severity: 'green' | 'yellow' | 'red' | null }
 const COLOUR = { green: 'Xanh', yellow: 'Vàng', red: 'Đỏ' } as const
 const money = (n: number) => `${n.toLocaleString('vi-VN')}đ`
 
@@ -29,7 +29,7 @@ test('every invoice from the merchant API shows its colour, status and amount', 
   const { items } = await apiGet<{ items: ApiSummary[] }>(page, '/m/invoices?limit=200')
   expect(items.length).toBeGreaterThan(0)
   for (const [n, i] of items.entries()) {
-    const pane = await openInvoice(page, i.vendor_name ?? 'Người bán chưa có trong danh bạ', i.number)
+    const pane = await openInvoice(page, i.vendor_name ?? 'Người bán chưa có trong danh bạ', i.number, i.invoice_id)
     const head = pane.locator('div.flex-1 > div').first() // colour pill, status, vendor, amount block
     if (i.severity) await expect(head.getByText(COLOUR[i.severity], { exact: true })).toBeVisible()
     await expect(head.getByText(STATUS_LABEL[i.status], { exact: true })).toBeVisible()

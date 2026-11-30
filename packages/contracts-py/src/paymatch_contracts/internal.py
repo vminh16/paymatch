@@ -9,6 +9,92 @@ from typing import Annotated, Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from typing_extensions import TypeAliasType
 
+type LocalDate = Annotated[
+    date_aliased,
+    Field(
+        description='Ngày theo giờ Việt Nam, định dạng YYYY-MM-DD.', title='LocalDate'
+    ),
+]
+
+
+class InvoiceType(StrEnum):
+    goods = 'goods'
+    utility = 'utility'
+    software = 'software'
+
+
+type SignedMoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND có dấu (integer trong khoảng safe integer [-9007199254740991, 9007199254740991], đơn vị đồng; có thể âm trên hóa đơn điều chỉnh TCHDon 2/4).',
+        ge=-9007199254740991,
+        le=9007199254740991,
+        title='SignedMoneyVnd',
+    ),
+]
+
+
+class InvoiceStatus(StrEnum):
+    new = 'new'
+    investigating = 'investigating'
+    auto_pay_eligible = 'auto_pay_eligible'
+    pending_approval = 'pending_approval'
+    blocked = 'blocked'
+    approved = 'approved'
+    scheduled = 'scheduled'
+    paying = 'paying'
+    paid = 'paid'
+    payment_failed = 'payment_failed'
+    escrow_held = 'escrow_held'
+    no_payment_due = 'no_payment_due'
+    rejected = 'rejected'
+
+
+class Severity(StrEnum):
+    green = 'green'
+    yellow = 'yellow'
+    red = 'red'
+
+
+class ReasonCode(StrEnum):
+    OK = 'OK'
+    PRICE_ABOVE_CONTRACT = 'PRICE_ABOVE_CONTRACT'
+    PACK_SIZE_CHANGED = 'PACK_SIZE_CHANGED'
+    QUANTITY_ABOVE_NORM = 'QUANTITY_ABOVE_NORM'
+    NO_GOODS_RECEIPT = 'NO_GOODS_RECEIPT'
+    DUPLICATE_INVOICE = 'DUPLICATE_INVOICE'
+    PAYEE_CHANGE_REQUEST = 'PAYEE_CHANGE_REQUEST'
+    PERSONAL_ACCOUNT = 'PERSONAL_ACCOUNT'
+    HIDDEN_INSTRUCTION = 'HIDDEN_INSTRUCTION'
+    URGENCY_PRESSURE = 'URGENCY_PRESSURE'
+    CROSS_ALERT_HIT = 'CROSS_ALERT_HIT'
+    PAYEE_VERIFICATION_REQUIRED = 'PAYEE_VERIFICATION_REQUIRED'
+    OFFICIAL_FRAUD_LIST = 'OFFICIAL_FRAUD_LIST'
+    TAX_RISK_LIST = 'TAX_RISK_LIST'
+    MST_INACTIVE = 'MST_INACTIVE'
+    INVOICE_NOT_FOUND_ON_PORTAL = 'INVOICE_NOT_FOUND_ON_PORTAL'
+    VAT_DEDUCTION_RISK = 'VAT_DEDUCTION_RISK'
+    UTILITY_OUT_OF_RANGE = 'UTILITY_OUT_OF_RANGE'
+    OVER_LIMIT = 'OVER_LIMIT'
+    LOW_BALANCE = 'LOW_BALANCE'
+    NON_XML_SOURCE = 'NON_XML_SOURCE'
+    AMOUNT_MISMATCH = 'AMOUNT_MISMATCH'
+    UNKNOWN_VENDOR = 'UNKNOWN_VENDOR'
+    BOT_TIMEOUT = 'BOT_TIMEOUT'
+    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
+    BOT_NOT_RUN = 'BOT_NOT_RUN'
+    BOT_DISABLED = 'BOT_DISABLED'
+    CUSTOM = 'CUSTOM'
+
+
+type Timestamp = Annotated[
+    AwareDatetime,
+    Field(
+        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
+        title='Timestamp',
+    ),
+]
+
 
 class HealthResponse(BaseModel):
     model_config = ConfigDict(
@@ -90,13 +176,17 @@ class ClaimedReportSubject(BaseModel):
     report_id: Annotated[str, Field(pattern='^rpt_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
-type Timestamp = Annotated[
-    AwareDatetime,
-    Field(
-        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
-        title='Timestamp',
-    ),
-]
+class ClaimedJobResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+    task_type: TaskType
+    tenant_id: Annotated[str, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')]
+    attempt: Annotated[int, Field(ge=1)]
+    lease_expires_at: Timestamp
+    subject: ClaimedInvoiceSubject | ClaimedQuestionSubject | ClaimedReportSubject
 
 
 class OpenJobSessionRequest(BaseModel):
@@ -141,10 +231,27 @@ type Skill = Annotated[str, Field(min_length=1)]
 type Tool = Annotated[str, Field(pattern='^[a-z][a-z0-9_]*$')]
 
 
-class InvoiceType(StrEnum):
-    goods = 'goods'
-    utility = 'utility'
-    software = 'software'
+class BotManifestTriggers(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_types: list[InvoiceType]
+
+
+class BotManifest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern='^[a-z][a-z0-9-]*$')]
+    name: Annotated[str, Field(min_length=1)]
+    description: Annotated[str, Field(min_length=1)]
+    skills: Annotated[list[Skill], Field(min_length=1)]
+    tools: list[Tool]
+    task_types: Annotated[list[TaskType] | None, Field(min_length=1)] = None
+    triggers: Annotated[BotManifestTriggers, Field(title='BotManifestTriggers')]
+    required_for: list[InvoiceType] | None = None
 
 
 class Reason(StrEnum):
@@ -195,14 +302,6 @@ class QuestionHistoryUserMessage(BaseModel):
     )
     role: Literal['user']
     text_trusted: str
-
-
-type LocalDate = Annotated[
-    date_aliased,
-    Field(
-        description='Ngày theo giờ Việt Nam, định dạng YYYY-MM-DD.', title='LocalDate'
-    ),
-]
 
 
 class Kind(StrEnum):
@@ -263,41 +362,34 @@ class Type(StrEnum):
     answer_delta = 'answer.delta'
 
 
-class Severity(StrEnum):
-    green = 'green'
-    yellow = 'yellow'
-    red = 'red'
+class JobProgressEventItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    type: Type
+    step: Annotated[int | None, Field(ge=1)] = None
+    bot_id: str | None = None
+    tool_id: str | None = None
+    severity: Severity | None = None
+    reason_code: ReasonCode | None = None
+    text_delta: Annotated[
+        str | None,
+        Field(
+            description='Chỉ được phép (và bắt buộc dạng chuỗi) khi `type = answer.delta`.'
+        ),
+    ] = None
+    at: Timestamp
 
 
-class ReasonCode(StrEnum):
-    OK = 'OK'
-    PRICE_ABOVE_CONTRACT = 'PRICE_ABOVE_CONTRACT'
-    PACK_SIZE_CHANGED = 'PACK_SIZE_CHANGED'
-    QUANTITY_ABOVE_NORM = 'QUANTITY_ABOVE_NORM'
-    NO_GOODS_RECEIPT = 'NO_GOODS_RECEIPT'
-    DUPLICATE_INVOICE = 'DUPLICATE_INVOICE'
-    PAYEE_CHANGE_REQUEST = 'PAYEE_CHANGE_REQUEST'
-    PERSONAL_ACCOUNT = 'PERSONAL_ACCOUNT'
-    HIDDEN_INSTRUCTION = 'HIDDEN_INSTRUCTION'
-    URGENCY_PRESSURE = 'URGENCY_PRESSURE'
-    CROSS_ALERT_HIT = 'CROSS_ALERT_HIT'
-    PAYEE_VERIFICATION_REQUIRED = 'PAYEE_VERIFICATION_REQUIRED'
-    OFFICIAL_FRAUD_LIST = 'OFFICIAL_FRAUD_LIST'
-    TAX_RISK_LIST = 'TAX_RISK_LIST'
-    MST_INACTIVE = 'MST_INACTIVE'
-    INVOICE_NOT_FOUND_ON_PORTAL = 'INVOICE_NOT_FOUND_ON_PORTAL'
-    VAT_DEDUCTION_RISK = 'VAT_DEDUCTION_RISK'
-    UTILITY_OUT_OF_RANGE = 'UTILITY_OUT_OF_RANGE'
-    OVER_LIMIT = 'OVER_LIMIT'
-    LOW_BALANCE = 'LOW_BALANCE'
-    NON_XML_SOURCE = 'NON_XML_SOURCE'
-    AMOUNT_MISMATCH = 'AMOUNT_MISMATCH'
-    UNKNOWN_VENDOR = 'UNKNOWN_VENDOR'
-    BOT_TIMEOUT = 'BOT_TIMEOUT'
-    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
-    BOT_NOT_RUN = 'BOT_NOT_RUN'
-    BOT_DISABLED = 'BOT_DISABLED'
-    CUSTOM = 'CUSTOM'
+class JobProgressRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    worker_id: Annotated[str, Field(min_length=1)]
+    attempt: Annotated[int, Field(ge=1)]
+    events: Annotated[list[JobProgressEventItem], Field(min_length=1)]
 
 
 class FactKey(StrEnum):
@@ -404,20 +496,14 @@ class ProposedAction(BaseModel):
     label: Annotated[str, Field(min_length=1)]
 
 
-class InvoiceStatus(StrEnum):
-    new = 'new'
-    investigating = 'investigating'
-    auto_pay_eligible = 'auto_pay_eligible'
-    pending_approval = 'pending_approval'
-    blocked = 'blocked'
-    approved = 'approved'
-    scheduled = 'scheduled'
-    paying = 'paying'
-    paid = 'paid'
-    payment_failed = 'payment_failed'
-    escrow_held = 'escrow_held'
-    no_payment_due = 'no_payment_due'
-    rejected = 'rejected'
+class CompleteInvestigateResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    status: Literal['completed']
+    final_severity: Severity
+    invoice_status: InvoiceStatus
 
 
 class CompleteAnswerResponse(BaseModel):
@@ -428,6 +514,12 @@ class CompleteAnswerResponse(BaseModel):
     status: Literal['completed']
     message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
     unverified_values: list[str]
+
+
+type CompleteJobResponse = Annotated[
+    CompleteInvestigateResponse | CompleteAnswerResponse,
+    Field(title='CompleteJobResponse'),
+]
 
 
 class FailJobRequest(BaseModel):
@@ -580,6 +672,16 @@ class InvoiceDocumentMeta(BaseModel):
     received_at: Timestamp
 
 
+class VatBreakdownItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    vat_rate: str
+    taxable_vnd: SignedMoneyVnd
+    vat_vnd: SignedMoneyVnd
+
+
 class Relation(StrEnum):
     replace = 'replace'
     adjust = 'adjust'
@@ -633,17 +735,6 @@ class AllowedAction(StrEnum):
     enter_manual_fields = 'enter_manual_fields'
     create_escrow = 'create_escrow'
     open_account_change = 'open_account_change'
-
-
-type SignedMoneyVnd = Annotated[
-    int,
-    Field(
-        description='Số tiền VND có dấu (integer trong khoảng safe integer [-9007199254740991, 9007199254740991], đơn vị đồng; có thể âm trên hóa đơn điều chỉnh TCHDon 2/4).',
-        ge=-9007199254740991,
-        le=9007199254740991,
-        title='SignedMoneyVnd',
-    ),
-]
 
 
 class InvoiceSource(StrEnum):
@@ -1584,40 +1675,6 @@ class InvoiceSearchStatusTotal(BaseModel):
     total_vnd: SignedMoneyVnd
 
 
-class InvoiceSummary(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
-    store_id: Annotated[str | None, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
-    vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
-    vendor_name: Annotated[
-        str | None,
-        Field(
-            description='Chỉ từ vendor registry; null khi NCC chưa có (UI hiển thị untrusted.seller_name).'
-        ),
-    ]
-    seller_tax_id: str
-    symbol: Annotated[str, Field(description='KHMSHDon + KHHDon, ví dụ 1C26TTN.')]
-    number: Annotated[str, Field(description='SHDon.')]
-    issued_on: LocalDate | None
-    invoice_type: InvoiceType
-    total_vnd: Annotated[
-        SignedMoneyVnd | None,
-        Field(
-            description='Null với PDF/ảnh chưa nhập tay; có thể âm trên hóa đơn điều chỉnh (TCHDon 2/4).'
-        ),
-    ]
-    status: InvoiceStatus
-    severity: Severity | None
-    reason_codes: list[ReasonCode]
-    verification_required: bool
-    due_on: LocalDate | None
-    scheduled_for: LocalDate | None
-    updated_at: Timestamp
-
-
 class InvoiceExplainInput(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1646,15 +1703,6 @@ class QuestionFinding(BaseModel):
     reason_codes: list[ReasonCode]
     reason_labels: list[QuestionReasonLabel]
     evidence: list[EvidenceRef]
-
-
-class InvoiceExplainOutput(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    invoice: InvoiceSummary
-    findings: list[QuestionFinding]
 
 
 class GroupBy(StrEnum):
@@ -2081,6 +2129,40 @@ class FindingForSupervisor(BaseModel):
     evidence: list[EvidenceRef]
 
 
+class InvoiceSummary(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    store_id: Annotated[str | None, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_id: Annotated[str | None, Field(pattern='^ven_[0-9A-HJKMNP-TV-Z]{26}$')]
+    vendor_name: Annotated[
+        str | None,
+        Field(
+            description='Chỉ từ vendor registry; null khi NCC chưa có (UI hiển thị untrusted.seller_name).'
+        ),
+    ]
+    seller_tax_id: str
+    symbol: Annotated[str, Field(description='KHMSHDon + KHHDon, ví dụ 1C26TTN.')]
+    number: Annotated[str, Field(description='SHDon.')]
+    issued_on: LocalDate | None
+    invoice_type: InvoiceType
+    total_vnd: Annotated[
+        SignedMoneyVnd | None,
+        Field(
+            description='Null với PDF/ảnh chưa nhập tay; có thể âm trên hóa đơn điều chỉnh (TCHDon 2/4).'
+        ),
+    ]
+    status: InvoiceStatus
+    severity: Severity | None
+    reason_codes: list[ReasonCode]
+    verification_required: bool
+    due_on: LocalDate | None
+    scheduled_for: LocalDate | None
+    updated_at: Timestamp
+
+
 class ClaimJobRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2088,19 +2170,6 @@ class ClaimJobRequest(BaseModel):
     )
     worker_id: Annotated[str, Field(min_length=1)]
     task_types: Annotated[list[TaskType] | None, Field(min_length=1)] = None
-
-
-class ClaimedJobResponse(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    job_id: Annotated[str, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
-    task_type: TaskType
-    tenant_id: Annotated[str, Field(pattern='^ten_[0-9A-HJKMNP-TV-Z]{26}$')]
-    attempt: Annotated[int, Field(ge=1)]
-    lease_expires_at: Timestamp
-    subject: ClaimedInvoiceSubject | ClaimedQuestionSubject | ClaimedReportSubject
 
 
 class ToolDefinition(BaseModel):
@@ -2116,27 +2185,19 @@ class ToolDefinition(BaseModel):
     scope: Literal['tenant']
 
 
-class BotManifestTriggers(BaseModel):
+class BotSessionGrant(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    invoice_types: list[InvoiceType]
-
-
-class BotManifest(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern='^[a-z][a-z0-9-]*$')]
-    name: Annotated[str, Field(min_length=1)]
-    description: Annotated[str, Field(min_length=1)]
-    skills: Annotated[list[Skill], Field(min_length=1)]
-    tools: list[Tool]
-    task_types: Annotated[list[TaskType] | None, Field(min_length=1)] = None
-    triggers: Annotated[BotManifestTriggers, Field(title='BotManifestTriggers')]
-    required_for: list[InvoiceType] | None = None
+    bot_id: Annotated[str, Field(min_length=1)]
+    bot_version: Annotated[int, Field(ge=1)]
+    description: str
+    manifest: BotManifest
+    skills: list[BotSkillContent]
+    prefetch: list[PrefetchItem]
+    capability_token: Annotated[str, Field(min_length=1)]
+    token_exp: Timestamp
 
 
 class QuestionHistoryAssistantMessage(BaseModel):
@@ -2175,36 +2236,6 @@ class QuestionSessionContext(BaseModel):
             pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
-
-
-class JobProgressEventItem(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    type: Type
-    step: Annotated[int | None, Field(ge=1)] = None
-    bot_id: str | None = None
-    tool_id: str | None = None
-    severity: Severity | None = None
-    reason_code: ReasonCode | None = None
-    text_delta: Annotated[
-        str | None,
-        Field(
-            description='Chỉ được phép (và bắt buộc dạng chuỗi) khi `type = answer.delta`.'
-        ),
-    ] = None
-    at: Timestamp
-
-
-class JobProgressRequest(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    worker_id: Annotated[str, Field(min_length=1)]
-    attempt: Annotated[int, Field(ge=1)]
-    events: Annotated[list[JobProgressEventItem], Field(min_length=1)]
 
 
 class BotAnswerFactInput(BaseModel):
@@ -2273,32 +2304,6 @@ class CompleteJobRequest(BaseModel):
     worker_id: Annotated[str, Field(min_length=1)]
     attempt: Annotated[int, Field(ge=1)]
     result: CompleteInvestigateResult | CompleteAnswerResult
-
-
-class CompleteInvestigateResponse(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    status: Literal['completed']
-    final_severity: Severity
-    invoice_status: InvoiceStatus
-
-
-type CompleteJobResponse = Annotated[
-    CompleteInvestigateResponse | CompleteAnswerResponse,
-    Field(title='CompleteJobResponse'),
-]
-
-
-class VatBreakdownItem(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    vat_rate: str
-    taxable_vnd: SignedMoneyVnd
-    vat_vnd: SignedMoneyVnd
 
 
 class UntrustedOtherInfoItem(BaseModel):
@@ -2542,6 +2547,15 @@ class InvoiceSearchOutput(BaseModel):
     by_status: list[InvoiceSearchStatusTotal]
 
 
+class InvoiceExplainOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice: InvoiceSummary
+    findings: list[QuestionFinding]
+
+
 class SupervisorSessionGrant(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2550,21 +2564,6 @@ class SupervisorSessionGrant(BaseModel):
     capability_token: Annotated[str, Field(min_length=1)]
     token_exp: Timestamp
     tools: list[ToolDefinition]
-
-
-class BotSessionGrant(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    bot_id: Annotated[str, Field(min_length=1)]
-    bot_version: Annotated[int, Field(ge=1)]
-    description: str
-    manifest: BotManifest
-    skills: list[BotSkillContent]
-    prefetch: list[PrefetchItem]
-    capability_token: Annotated[str, Field(min_length=1)]
-    token_exp: Timestamp
 
 
 class JobSessionResponse(BaseModel):

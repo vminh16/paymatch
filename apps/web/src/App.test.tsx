@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { INVOICES } from './test/api-fixtures'
 
 // Stand-in for sim-world identity + merchant-api auth, shaped like contracts/openapi.
 const ACCOUNTS = [
@@ -14,6 +15,9 @@ function fakeBackend(url: string, init?: RequestInit) {
   if (url === '/m/invoices:upload' && init?.method === 'POST' && init.body instanceof FormData) {
     return reply(202, { invoice_id: 'inv_uploaded', job_id: 'job_uploaded', status: 'investigating' })
   }
+  if (url === '/m/invoices/inv_uploaded') return reply(200, {...INVOICES.inv_cups_0412.invoice, invoice_id:'inv_uploaded', reason_codes:['NON_XML_SOURCE'], total_vnd:null, etag:'"v1"', document:{...INVOICES.inv_cups_0412.invoice.document,format:'pdf'}})
+  if (url === '/m/invoices/inv_uploaded/findings' || url === '/m/invoices/inv_uploaded/jobs') return reply(200, [])
+  if (url === '/m/invoices/inv_uploaded/document') return Promise.resolve(new Response('%PDF-file',{headers:{'Content-Type':'application/pdf'}}))
   const body = init?.body ? JSON.parse(String(init.body)) : {}
   if (url === '/sim/identity/demo-accounts') return reply(200, { accounts: ACCOUNTS })
   if (url === '/sim/identity/merchant-logins') {
@@ -58,7 +62,11 @@ describe('account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Đóng cài đặt' }))
 
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản' }))
+    sessionStorage.setItem('paymatch.manual.usr_lan.inv_test', 'private invoice fields')
+    sessionStorage.setItem('unrelated', 'keep')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đăng xuất' }))
+    expect(sessionStorage.getItem('paymatch.manual.usr_lan.inv_test')).toBeNull()
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
     expect(await screen.findByRole('heading', { level: 1, name: /Check every invoice/i })).toBeInTheDocument()
     expect(sessionStorage.getItem('paymatch.session')).toBeNull()
   })
@@ -106,7 +114,7 @@ it('opens a conversation with a note after the backend accepts the invoice', asy
   renderApp()
   fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Tải hóa đơn XML' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' }))
   fireEvent.click(screen.getByRole('button', { name: /1C26TSV_00005511\.xml/ }))
 
   expect(await screen.findByText(/Tải lên 1C26TSV_00005511.xml.*Chỉ hiển thị/)).toBeInTheDocument()
@@ -123,10 +131,10 @@ it.each(ACCOUNTS)('offers composer upload only when allowed for $role', async (a
   await screen.findByRole('navigation', { name: 'Điều hướng chính' })
   expect(screen.getByRole('textbox', { name: /Nhắn/ })).toBeEnabled()
   if (account.role === 'store_manager') {
-    expect(screen.queryByRole('button', { name: 'Tải hóa đơn XML' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' })).toBeNull()
     expect(screen.queryByText(/1C26TSV_00005511/)).toBeNull()
   } else {
-    fireEvent.click(screen.getByRole('button', { name: 'Tải hóa đơn XML' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Tải hóa đơn XML, PDF hoặc ảnh' }))
     expect(screen.getByRole('button', { name: /1C26TSV_00005511/ })).toBeEnabled()
   }
 })
@@ -182,8 +190,10 @@ it('T10c5 expires on a send 401 and restores only the same user’s question and
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
   fireEvent.change(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' }), { target: { value: 'Câu hỏi riêng tư' } })
+  sessionStorage.setItem('paymatch.manual.usr_lan.inv_test', 'keep through expiry')
   fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Phiên đăng nhập đã hết hạn')
+  expect(sessionStorage.getItem('paymatch.manual.usr_lan.inv_test')).toBe('keep through expiry')
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
   expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Câu hỏi riêng tư')
   fireEvent.click(screen.getByRole('button', { name: 'Làm mới hội thoại' }))
@@ -214,6 +224,7 @@ it.each(['clock', 'query', 'SSE'])('T10c5 detects expiry from %s while open and 
   }))
   renderApp()
   fireEvent.change(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' }), { target: { value: 'Chưa gửi' } })
+  sessionStorage.setItem('paymatch.manual.usr_lan.inv_test', 'keep through expiry')
   if (source === 'clock') {
     const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2100-01-01'))
     fireEvent(window, new Event('focus'))
@@ -226,6 +237,7 @@ it.each(['clock', 'query', 'SSE'])('T10c5 detects expiry from %s while open and 
     expireStream(new Response('{}', { status: 401 }))
   }
   expect(await screen.findByRole('alert')).toHaveTextContent('Phiên đăng nhập đã hết hạn')
+  expect(sessionStorage.getItem('paymatch.manual.usr_lan.inv_test')).toBe('keep through expiry')
   failReads = false
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
   expect(await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Chưa gửi')
@@ -260,3 +272,18 @@ it('opens the selected statistics period as an unsent chief accountant question'
   fireEvent.click(screen.getByRole('button',{name:/Quay lại bản nháp: Câu hỏi đang viết dở/}))
   expect(screen.getByRole('textbox', {name:'Nhắn Kế toán trưởng'})).toHaveValue('Câu hỏi đang viết dở')
  })
+
+it('T11b opens the original document pane for a PDF upload and retains the local upload note', async () => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn(() => 'blob:original')
+    static revokeObjectURL = vi.fn()
+  })
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button',{name:/Sign in to your store/})[0])
+  fireEvent.click(await screen.findByRole('button',{name:'Sign in as Nguyễn Thị Lan'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Tải hóa đơn XML, PDF hoặc ảnh'}))
+  expect(document.querySelector('input[type=file]')).toHaveAttribute('accept', '.xml,.pdf,.png,.jpg,.jpeg,.webp,.gif,application/xml,text/xml,application/pdf,image/*')
+  fireEvent.change(document.querySelector('input[type=file]')!,{target:{files:[new File(['%PDF-original'],'chung-tu.pdf',{type:'application/pdf'})]}})
+  expect(await screen.findByRole('heading',{name:'Nhập số liệu từ ảnh hoặc PDF'})).toBeVisible()
+  expect(await screen.findByText(/Tải lên chung-tu.pdf.*Chỉ hiển thị/)).toBeVisible()
+})

@@ -1,3 +1,4 @@
+import { buildInvoiceXml } from '../sandbox/xml'
 import { BOTS } from '../bots'
 import type { ApiFinding, ApiInvoice, ApiInvoiceSummary, Store } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
@@ -89,6 +90,12 @@ export function fakeMerchantApi(url: string, init?: RequestInit): Promise<Respon
   }
   if (init?.method === 'POST' && NOTIFICATIONS.some((n) => url === `/m/notifications/${n.notification_id}:read`)) {
     return Promise.resolve(new Response(null, { status: 204 }))
+  }
+  const doc = url.match(/^\/m\/invoices\/([^/?]+)\/document$/)
+  if (doc) {
+    const i = (INVOICES[doc[1]] ?? INVOICES.inv_cups_0412).invoice
+    const xml = buildInvoiceXml({symbol_form:'',symbol:i.symbol,number:i.number,issued_on:i.issued_on,seller:{name:i.untrusted.seller_name.text,tax_id:i.seller_tax_id,address:i.untrusted.seller_address.text,bank:i.untrusted.seller_bank_account??undefined},buyer:{name:'Người mua',tax_id:i.buyer_tax_id,address:''},payment_terms:'',lines:i.lines.map(l=>({sku:l.item_code?.text??null,name:l.name.text,unit:l.unit?.text??'',quantity:Number(l.quantity),unit_price:Number(l.unit_price),vat_rate:l.vat_rate??''}))})
+    return Promise.resolve(new Response(xml,{headers:{'Content-Type':'application/xml'}}))
   }
   const m = url.match(/^\/m\/invoices\/([^/?]+)(\/findings)?$/)
   if (m && INVOICES[m[1]]) return reply(200, m[2] ? INVOICES[m[1]].findings : INVOICES[m[1]].invoice)

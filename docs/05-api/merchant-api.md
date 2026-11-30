@@ -223,3 +223,15 @@ T10d6: Khoảng ngày/tháng với dấu gạch ngang được chuẩn hóa thà
 Duyệt trong ngày gồm active/consumed theo created_at, loại revoked/superseded; tự chi theo thời điểm thực trả và phương thức ledger. Mỗi thẻ dòng tiền nêu phạm vi. Bản nháp chat được giữ khi chuẩn bị câu hỏi; khoản ghi sổ chưa rõ kết quả cho phép dừng khôi phục, giữ yêu cầu cũ để đối chiếu bảng kê trước khi tạo khoản mới.
 
 Payment history includes nullable `rail_txn_id` and `transfer_memo` from the owning ledger/intent. Missing historical metadata remains null; CSV exports empty cells.
+
+### T11b — nhập tay và file gốc
+
+`manual-fields` yêu cầu `Idempotency-Key`, replay trước kiểm `If-Match`; thiếu/sai ETag trả `412 PRECONDITION_FAILED`. Không sửa hóa đơn đã chi, đang chi, đã từ chối, giữ cọc hoặc có job queued/running (`409 INVALID_STATE`). Chặn trùng khóa MST/ký hiệu/số trong tenant (`409 DUPLICATE_INVOICE`). Tra lại danh bạ NCC theo MST người bán trong tenant (không có thì vendor_id null), chuẩn hóa ký hiệu như ingest. Giữ `NON_XML_SOURCE`, ghi người và thời điểm nhập, xóa lịch chi, thay approval và tạo job mới trong cùng transaction. Mỗi lần nhập ghi audit `invoice.manual_fields_updated` với người nhập, snapshot hóa đơn/dòng trước, payload nhập và version mới; replay không thêm audit, lỗi rollback cả lịch sử. `lines` theo schema ManualInvoiceFields: bỏ qua giữ nguyên, [] xóa dòng, server cấp mã dòng. Form 3A cạnh chứng từ, giữ bản nháp riêng từng người/tenant/hóa đơn, tải lại khi xung đột rồi xác nhận gửi; tiến độ đọc từ jobs. `Digest` dùng SHA-256 base64. Viewer chỉ nhận XML/PDF/ảnh được hỗ trợ, không chạy HTML hoặc SVG; ảnh/PDF không suy diễn điểm tô.
+
+T11b5: `:approve`, `:schedule` và `:pay-now` từ chối `total_vnd = null` bằng 409 `INVALID_STATE`, lý do “Nhập số liệu từ ảnh hoặc PDF trước khi duyệt hoặc chi tiền.”; không gọi Gate hay tạo approval/lịch chi.
+
+T11b5: danh sách và chi tiết hóa đơn trả `original_filename`, `received_at` từ `invoice_documents` (nullable nếu không có metadata). UI bổ sung tên file và thời gian nhận khi chưa nhập số liệu (`total_vnd = null`); không dùng thời gian tải trang hoặc `updated_at`.
+
+T11b6: GET chi tiết và PATCH manual-fields trả `MerchantInvoice` trong core-merchant.yaml; metadata file chỉ thuộc phản hồi merchant (`InvoiceSummary`, `MerchantInvoice`), không thuộc `Invoice` dùng chung hoặc internal-api. Tên file là chữ không tin cậy: UI escape, không chuyển cho agent hay dùng làm chỉ dẫn.
+
+T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (ingest). Khi chưa có số hóa đơn: `upload` giữ nguyên tên file; `bill_pay` hiển thị “Hóa đơn MoMo”, `email` là “Chứng từ qua email”, `scenario` là “Chứng từ mô phỏng”, thiếu nguồn là “Chứng từ tải lên”. Không suy đoán nguồn từ tên file. Không nối phần ký hiệu/số trống. Invoice/internal payload giữ nguyên.

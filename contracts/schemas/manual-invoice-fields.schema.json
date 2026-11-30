@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/manual-invoice-fields.schema.json",
+  "title": "ManualInvoiceFields",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "seller_tax_id",
+    "symbol",
+    "number",
+    "issued_on",
+    "total_vnd",
+    "vat_total_vnd"
+  ],
+  "properties": {
+    "seller_tax_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "number": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "issued_on": {
+      "$ref": "./local-date.schema.json"
+    },
+    "total_vnd": {
+      "$ref": "./signed-money-vnd.schema.json"
+    },
+    "vat_total_vnd": {
+      "$ref": "./signed-money-vnd.schema.json"
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "title": "ManualInvoiceLine",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "position",
+          "kind",
+          "item_code",
+          "name",
+          "unit",
+          "quantity",
+          "unit_price",
+          "discount_vnd",
+          "amount_vnd",
+          "vat_rate"
+        ],
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "goods_service",
+              "promotion",
+              "trade_discount",
+              "note",
+              "special_goods"
+            ]
+          },
+          "item_code": {
+            "anyOf": [
+              {
+                "$ref": "./untrusted-text.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "$ref": "./untrusted-text.schema.json"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "$ref": "./untrusted-text.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "$ref": "./decimal.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "$ref": "./decimal.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "discount_vnd": {
+            "anyOf": [
+              {
+                "$ref": "./signed-money-vnd.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_vnd": {
+            "anyOf": [
+              {
+                "$ref": "./signed-money-vnd.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vat_rate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

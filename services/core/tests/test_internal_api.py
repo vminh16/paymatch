@@ -289,6 +289,9 @@ def test_invariant_1_4_6_capability_boundaries_no_bot_to_bot_supervisor_no_untru
         headers={"Authorization": f"Bearer {proc_tok}"},
     )
     assert tc_inv.status_code == 200
+    internal_invoice = tc_inv.json()["data"]["invoices"][0]
+    assert "original_filename" not in internal_invoice
+    assert "received_at" not in internal_invoice
     tc_vc = client.post(
         "/internal/tools/vendor_contracts:invoke",
         json={"input": {}},

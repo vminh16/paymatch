@@ -32,6 +32,8 @@ SCHEMAS_DOC = ROOT / "docs" / "05-api" / "schemas.md"
 CONTRACTS_PY_SRC = ROOT / "packages" / "contracts-py" / "src" / "paymatch_contracts"
 
 EXPECTED_MERCHANT_PATHS = {
+    "/m/invoices/{invoice_id}/document",
+    "/m/invoices/{invoice_id}/manual-fields",
     "/m/business-clock",
     "/m/cash-flow",
     "/m/auto-pay-budget",
@@ -906,6 +908,12 @@ def test_generated_models_import_and_roundtrip_examples():
             "job_id": "job_01M8805YK9HV0SN8KFN95Y0RPC", "created_at": "2026-11-26T09:10:12+07:00",
         }),
     )
+
+    schema_samples["ManualInvoiceFields"] = (pc.ManualInvoiceFields, {
+        "seller_tax_id": "0999010001", "symbol": "C26", "number": "0012",
+        "issued_on": "2026-11-30", "total_vnd": 110000, "vat_total_vnd": 10000,
+        "lines": None,
+    })
 
     # Ensure every schema file in contracts/schemas/ is covered by schema_samples
     all_titles = {

@@ -1,3 +1,4 @@
+import { uploadSourceLabel } from '../lib/upload-metadata'
 import { listStores, listInvoices, toSummary } from '../api/invoices'
 import { AnimatePresence, motion } from 'motion/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -162,10 +163,10 @@ function PanelHeader({ title, pinned, onPin }: { title: string; pinned: boolean;
   )
 }
 
-function Row({ onClick, active, leading, title, meta, sub, children, label }: { label?: string; onClick: () => void; active?: boolean; leading?: ReactNode; title: ReactNode; meta?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+function Row({ invoiceId, onClick, active, leading, title, meta, sub, children, label }: { invoiceId?: string; label?: string; onClick: () => void; active?: boolean; leading?: ReactNode; title: ReactNode; meta?: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   return (
     <li>
-      <button onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} className={cn('flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-hover', active && 'bg-hover')}>
+      <button data-invoice-id={invoiceId} onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} className={cn('flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-hover', active && 'bg-hover')}>
         {leading}
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
@@ -276,7 +277,9 @@ function InvoicesPanel({ onOpen }: { onOpen: (t: ChatTarget) => void }) {
   return (
     <ul className="pt-1">
       {useInvoiceSummaries().map((i) => (
-        <Row key={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={`${i.symbol} · ${i.number} · ${STATUS_LABEL[i.status]}`} />
+        <Row key={i.invoice_id} invoiceId={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={[i.symbol, i.number, STATUS_LABEL[i.status]].filter((part) => part.trim()).join(' · ')} >
+          {!i.number.trim() && i.original_filename && <span className="block text-xs break-words">{uploadSourceLabel(i.original_filename, i.source)}{i.received_at && ` · ${new Date(i.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`}</span>}
+        </Row>
       ))}
     </ul>
   )

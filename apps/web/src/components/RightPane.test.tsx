@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as core from '../sandbox/core'
 import { saveSession } from '../lib/session'
 import { APPROVAL_API, CHALLENGE_API, ESCROW_INVOICE_ID, PO_API, VERIFY_API, decisionFetch, escrowFetch, fakeFetch, storeManagerFetch } from '../test/api-fixtures'
-import { RightPane, type Pane } from './RightPane'
+import { RightPane, Section, Stat, invoiceTitle, type Pane } from './RightPane'
 
 beforeEach(() => {
   core.resetDemo()
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01', user: { user_id: 'usr_fixture', name: 'Demo', role: 'owner', store_ids: [] } })
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
 afterEach(() => {
@@ -504,7 +505,17 @@ describe('RightPane', () => {
   })
 
   it('points at the problem field on the original invoice', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const response = await fakeFetch(url, init)
+      if (url === '/m/invoices/inv_syrup_0007/findings') {
+        const findings = await response.json()
+        findings[0].evidence.push({ kind: 'invoice_line', ref_id: 'lin_1', tool_call_id: 'tc_3' })
+        return new Response(JSON.stringify(findings))
+      }
+      return response
+    }))
     await showInvoice('inv_syrup_0007')
+    await screen.findByText('HÓA ĐƠN GIÁ TRỊ GIA TĂNG')
     fireEvent.click(screen.getAllByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc' })[0])
     expect(document.querySelector('[data-anchor="seller_bank_account"], [data-anchor^="other_info"]')).toBeTruthy()
     expect(document.querySelector('.ring-2')).toBeTruthy()
@@ -554,4 +565,87 @@ it('shows invoice numbers and Vietnamese reason labels in the brief', async () =
   await showDecisionInvoice('inv_cups_0412', { detail: { brief: { job_id: 'job_1', lines: [{ text: 'inv_cups_0412 PRICE_ABOVE_CONTRACT' }] } }, actions: [] })
   expect(await screen.findByText(/00000412.*giá cao hơn hợp đồng/)).toBeInTheDocument()
   expect(screen.queryByText(/inv_cups_0412/)).toBeNull()
+})
+
+it('T11b retries a failed invoice read without changing the existing queue pane', async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,retryDelay:0}}})
+  let failed = true
+  vi.stubGlobal('fetch', vi.fn((url:string,init?:RequestInit) => failed && url === '/m/invoices/inv_cups_0412'
+    ? Promise.resolve(new Response(JSON.stringify({code:'UPSTREAM_UNAVAILABLE'}),{status:503})) : fakeFetch(url,init)))
+  render(<QueryClientProvider client={client}><RightPane pane={{kind:'invoice',invoiceId:'inv_cups_0412'}} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()}/></QueryClientProvider>)
+  expect(await screen.findByRole('alert', {}, { timeout: 15000 })).toHaveTextContent('Không tải được hóa đơn.')
+  failed=false;fireEvent.click(screen.getByRole('button',{name:'Thử tải lại hóa đơn'}))
+  expect(await screen.findByText('Hóa đơn gốc')).toBeVisible()
+})
+
+it('offers manual entry instead of approving an unknown PDF amount', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/invoices/inv_cups_0412'
+    ? Promise.resolve(new Response(JSON.stringify({...original, allowed_actions:['approve','reject'], total_vnd:null, symbol:'', number:'', source:'upload', original_filename:'receipt.pdf', received_at:'2026-11-30T02:03:00Z', reason_codes:['NON_XML_SOURCE'], document:{...original.document,format:'pdf'}}))) : url.endsWith('/jobs') ? Promise.resolve(new Response('[]')) : fakeFetch(url, init)))
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+  await showInvoice('inv_cups_0412')
+  expect(screen.queryByRole('button', {name:/^Duyệt /})).toBeNull()
+  expect(screen.getByText(/receipt.pdf/)).toHaveTextContent('09:03:00 30/11/2026')
+  expect(screen.getByText(/^Lá Xanh Quán 01 - Đồng Khởi · hạn/)).toBeVisible()
+  expect(screen.getByRole('button', {name:/^Từ chối$/})).toBeVisible()
+  await screen.findByRole('heading', {name:'Nhập số liệu từ ảnh hoặc PDF'})
+  fireEvent.click(screen.getByRole('button', {name:/^Nhập số liệu$/}))
+  expect(scroll).toHaveBeenCalled()
+  scroll.mockRestore()
+})
+
+it('keeps a numbered invoice header and known approval amount unchanged', async () => {
+  await showDecisionInvoice('inv_cups_0412')
+  expect(await screen.findByRole('button', {name:'Duyệt 24.192.000đ'})).toBeVisible()
+  expect(screen.getByText(/^1C26TAA · 00000412 · Lá Xanh Quán 01 - Đồng Khởi/)).toBeVisible()
+  expect(screen.queryByText(/receipt.pdf/)).toBeNull()
+})
+
+it.each(['receipt.pdf', 'bill_01M88CMHND5A2ET0YSWY4D3S90.xml'])('hides metadata on numbered details: %s', async (filename) => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/invoices/inv_cups_0412'
+    ? Promise.resolve(new Response(JSON.stringify({...original,original_filename:filename,received_at:'2026-11-30T02:03:00Z'}))) : fakeFetch(url,init)))
+  await showInvoice('inv_cups_0412')
+  await waitFor(() => expect(screen.getByText(/^1C26TAA · 00000412 · Lá Xanh/)).toBeVisible())
+  expect(screen.queryByText(/09:03:00|receipt.pdf|bill_01/)).toBeNull()
+})
+
+it('preserves Section and Stat used by reports and operations', () => {
+  render(<Section title="Báo cáo" action={<button>Xem chi tiết</button>}><Stat label="Tổng chi" value="123.000đ" hint="Trong tháng" /></Section>)
+  expect(screen.getByText('Báo cáo')).toBeVisible()
+  expect(screen.getByRole('button', {name:'Xem chi tiết'})).toBeVisible()
+  expect(screen.getByText('Tổng chi')).toBeVisible()
+  expect(screen.getByText('123.000đ')).toBeVisible()
+  expect(screen.getByText('Trong tháng')).toBeVisible()
+})
+
+it('describes a system-named unnumbered PDF in the detail header', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/invoices/inv_cups_0412'
+    ? Promise.resolve(new Response(JSON.stringify({...original,number:'',source:'scenario',total_vnd:null,original_filename:'inv_01M88CMHND5A2ET0YSWY4D3S90.pdf',received_at:'2026-11-30T02:03:00Z',document:{...original.document,format:'pdf'}}))) : fakeFetch(url,init)))
+  await showInvoice('inv_cups_0412')
+  expect(screen.getByText(/Chứng từ mô phỏng · 09:03:00/)).toBeInTheDocument()
+  expect(screen.queryByText(/inv_01M88/)).toBeNull()
+})
+
+it('preserves a UUID-shaped user upload name through merchant mapping', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  const filename = 'manual-entry-6af9eda4-56af-4637-95dd-fca293e9b8e8.pdf'
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/invoices/inv_cups_0412' ? Promise.resolve(new Response(JSON.stringify({...original,source:'upload',symbol:'',number:'',original_filename:filename}))) : fakeFetch(url,init)))
+  await showInvoice('inv_cups_0412')
+  expect(screen.getByText(filename)).toBeVisible()
+})
+
+it('keeps numbered invoice titles used by sidebar chat and queue unchanged', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const { toSummary } = await import('../api/invoices')
+  const invoice = INVOICES.inv_cups_0412.invoice
+  const summary = toSummary(invoice, [])
+  expect(invoiceTitle(summary)).toBe(`Hóa đơn ${invoice.symbol} · ${invoice.number}`)
+  expect(summary.total_vnd).toBe(invoice.total_vnd)
+  expect(summary.status).toBe(invoice.status)
 })

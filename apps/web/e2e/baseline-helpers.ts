@@ -61,12 +61,18 @@ export async function railPanel(page: Page, name: string) {
   return panel
 }
 
-// Opens one invoice in the right pane from the Hóa đơn list; `row` is vendor + number text in the list.
-export async function openInvoice(page: Page, vendor: string, number: string) {
+// Prefer the immutable invoice id; legacy numbered scenarios must match exactly one row.
+export async function openInvoice(page: Page, vendor: string, number: string | null, invoiceId?: string) {
+  if (!number && !invoiceId) throw new Error('Unnumbered invoices require an invoice id')
   const panel = await railPanel(page, 'Hóa đơn')
-  await panel.getByRole('button').filter({ hasText: vendor }).filter({ hasText: number }).first().click()
+  const row = invoiceId ? panel.locator(`button[data-invoice-id="${invoiceId}"]`) : panel.getByRole('button').filter({ hasText: vendor }).filter({ hasText: number ?? '' })
+  await expect(row).toHaveCount(1)
+  await row.click()
   const pane = rightPane(page, 'Hóa đơn')
-  await expect(pane.getByText(number).first()).toBeVisible()
+  if (number) await expect(pane.getByText(number).first()).toBeVisible()
+  else {
+    await expect(pane).toBeVisible()
+  }
   return pane
 }
 
@@ -155,7 +161,7 @@ export async function openPendingInvoice(page: Page, action: 'approve' | 'reject
     if (invoice.status !== 'pending_approval' || !invoice.allowed_actions.includes(action)) continue
     const preview = action === 'approve' ? await apiGet<ApprovalPreview>(page, `${path}/approval-preview`) : null
     if (preview?.gate_decision === 'DENY' || preview?.channel === 'escrow') continue
-    return { invoice, path, pane: await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number), preview }
+    return { invoice, path, pane: await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id), preview }
   }
   test.skip(true, 'no pending_approval invoice in the demo data: reseed with make up')
   throw new Error('No suitable pending_approval invoice')

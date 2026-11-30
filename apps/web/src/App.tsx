@@ -191,6 +191,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const upload = async (file: File | Blob, name: string): Promise<string | null> => {
     try {
       const { invoice_id } = await uploadInvoice(file, name)
+      if (!/\.xml$/i.test(name)) setPane({ kind: 'invoice', invoiceId: invoice_id })
       void qc.invalidateQueries({ queryKey: ['invoices'] })
       const c = await createConversation(`Hóa đơn tải lên: ${name}`.slice(0, TITLE_MAX), { invoice_id })
       setNotice({ id: c.conversation_id, text: `Tải lên ${name}` })

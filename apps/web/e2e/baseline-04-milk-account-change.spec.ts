@@ -137,7 +137,7 @@ test('F12 live: vendor denies the account change and keeps the verified bank acc
   if (!requested) throw new Error(`No requested account in the invoice evidence matches the demo bank fixture for ${invoice.invoice_id}`)
   const proposed = { bank_code: requested.bank_code, account_number: requested.account_number, account_name: vendor.name }
 
-  const pane = await openInvoice(page, invoice.vendor_name ?? vendor.name, invoice.number)
+  const pane = await openInvoice(page, invoice.vendor_name ?? vendor.name, invoice.number, invoice.invoice_id)
   await expect(pane.getByText('Đỏ', { exact: true })).toBeVisible()
   await expect(pane.getByText('Bị khóa', { exact: true })).toBeVisible()
   let verification = previous

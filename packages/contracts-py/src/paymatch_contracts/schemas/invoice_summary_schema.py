@@ -7,6 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import (
+    invoice_source_schema,
     invoice_status_schema,
     invoice_type_schema,
     local_date_schema,
@@ -49,3 +50,17 @@ class InvoiceSummary(BaseModel):
     due_on: local_date_schema.LocalDate | None
     scheduled_for: local_date_schema.LocalDate | None
     updated_at: timestamp_schema.Timestamp
+    original_filename: Annotated[
+        str | None,
+        Field(description='Tên file gốc từ invoice_documents, không tin cậy.'),
+    ] = None
+    received_at: Annotated[
+        timestamp_schema.Timestamp | None,
+        Field(description='Thời điểm máy chủ nhận chứng từ gốc.'),
+    ] = None
+    source: Annotated[
+        invoice_source_schema.InvoiceSource | None,
+        Field(
+            description='Kênh tiếp nhận đã lưu khi ingest; merchant dùng để hiển thị tên file, không suy đoán từ tên.'
+        ),
+    ] = None

@@ -259,3 +259,5 @@ Chỉ dùng các mã lý do đã chốt tại [agent-runtime.md §5a](../03-agen
 3. Ghi rõ ngành hàng, loại hóa đơn và các phần đã thay trong `README.md`.
 
 Cổng [hoadondientu.gdt.gov.vn](https://hoadondientu.gdt.gov.vn/) có chức năng "Đọc hóa đơn XML" để kiểm tra chéo cấu trúc file XML do `sim-world` sinh ra.
+
+T11b5 — bản xem XML gốc hiển thị mọi `TTin` trong `DLHDon`, kể cả `TTKhac` lồng trong `NBan`, `NMua`, `HHDVu`; ghi nhãn vị trí gốc và STT dòng, giữ nguyên text content của `DLieu` (không trim/lọc/đổi từ). React hiển thị như text, không thực thi HTML.

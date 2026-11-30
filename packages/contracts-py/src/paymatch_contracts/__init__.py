@@ -40,6 +40,7 @@ from .schemas.kill_switch_scope_schema import KillSwitchScope
 from .schemas.local_date_schema import LocalDate
 from .schemas.mandate_mode_schema import MandateMode
 from .schemas.mandate_schema import Mandate
+from .schemas.manual_invoice_fields_schema import ManualInvoiceFields
 from .schemas.message_schema import Message
 from .schemas.model_config_schema import ModelConfig
 from .schemas.money_vnd_schema import MoneyVnd
@@ -108,6 +109,7 @@ __all__ = [
     "LocalDate",
     "Mandate",
     "MandateMode",
+    "ManualInvoiceFields",
     "Message",
     "ModelConfig",
     "MoneyVnd",

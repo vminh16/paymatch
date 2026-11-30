@@ -65,9 +65,12 @@ export function DecisionArea({ invoiceId, onAsk, remoteOnly = false }: { invoice
   const s = useSandbox()
   const inv = remoteOnly ? undefined : s.invoices.find((i) => i.invoice_id === invoiceId)
   const storeManager = readSession()?.user.role === 'store_manager'
-  const { invoice } = useInvoiceView(!inv || storeManager ? invoiceId : null)
+  const { invoice, summary } = useInvoiceView(!inv || storeManager ? invoiceId : null)
   if (storeManager) {
     return invoice?.status === 'escrow_held' ? <RealEscrowHeld key={invoiceId} invoice={invoice} /> : null
+  }
+  if (!inv && invoice?.status === 'pending_approval' && summary?.total_vnd === null && invoice.reason_codes.includes('NON_XML_SOURCE')) {
+    return <div className="space-y-2"><Button variant="primary" onClick={() => document.getElementById(`manual-fields-${invoiceId}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>Nhập số liệu</Button><RealPendingDecision key={invoiceId} invoice={invoice} missingTotal /></div>
   }
   if (!inv) {
     switch (invoice?.status) {
@@ -205,9 +208,9 @@ function SandboxPendingDecision({ invoice }: { invoice: Invoice }) {
   />
 }
 
-function RealPendingDecision({ invoice }: { invoice: InvoiceView }) {
+function RealPendingDecision({ invoice, missingTotal = false }: { invoice: InvoiceView; missingTotal?: boolean }) {
   const id = invoice.invoice_id
-  const canApprove = invoice.allowed_actions.includes('approve')
+  const canApprove = !missingTotal && invoice.allowed_actions.includes('approve')
   const canReject = invoice.allowed_actions.includes('reject')
   const [staleError, setStaleError] = useState<string | null>(null)
   const preview = useQuery({

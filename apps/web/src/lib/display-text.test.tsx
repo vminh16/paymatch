@@ -53,3 +53,10 @@ it('keeps ordinary bot words in prose and maps whole bot fields', () => {
 it('labels known diagnostics in streamed sentences without changing ordinary bot words', () => {
   expect(displayText('invoice_account_match: not_in_registry; delta_pct; out_of_range; mức độ green; Payment Gate; tax procurement treasury')).toBe('Đối chiếu tài khoản hóa đơn: không có trong danh bạ; chênh lệch phần trăm; ngoài mức thông thường; mức độ xanh; cổng thanh toán PayMatch; tax procurement treasury')
 })
+
+it('keeps normal quoted evidence readable while hiding document tags and internal codes in chat and invoice evidence', () => {
+  const view=render(<EvidenceList items={[{kind:'invoice_document',where:'Hóa đơn gốc',text:'Giao 12 thùng ngày 30/11/2026',quote:true},{kind:'invoice_document',where:'Hóa đơn gốc',text:'<script>NON_XML_SOURCE</script>',quote:true}]} />)
+  expect(view.container).toHaveTextContent('Giao 12 thùng ngày 30/11/2026')
+  expect(view.container.textContent).not.toMatch(/<script>|NON_XML_SOURCE/)
+  expect(view.container.querySelector('script')).toBeNull()
+})

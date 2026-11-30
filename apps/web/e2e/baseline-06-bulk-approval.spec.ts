@@ -73,7 +73,7 @@ test('cancel a scheduled payment sends the invoice back to the queue', async ({ 
       const invoice = await apiGet<ApiInvoice>(page, path)
       if (invoice.status !== 'scheduled' || !invoice.allowed_actions.includes('cancel_payment')) continue
 
-      const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number)
+      const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
       await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
       await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
       await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()

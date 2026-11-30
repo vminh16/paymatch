@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -19,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import ValidationError, field_validator
+from pydantic import TypeAdapter, ValidationError, field_validator
 
 from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
 from core.merchant.application.serializers import (
@@ -52,7 +54,7 @@ from core.shared.jwt_tokens import ALLOWED_STRONG_AMR, Ed25519KeyManager, HttpJw
 from core.tools.adapters.http_gate import HttpGateAdapter
 from core.tools.adapters.http_sim_world import HttpSimWorldAdapter
 from core.tools.ports import GateClientPort, SimWorldToolPort, UpstreamToolError
-from paymatch_contracts import AutoPaySuspension, Mandate, PlatformLimits
+from paymatch_contracts import AutoPaySuspension, Mandate, ManualInvoiceFields, PlatformLimits, SignedMoneyVnd
 from paymatch_contracts import merchant as merchant_models
 
 logger = logging.getLogger(__name__)
@@ -1975,9 +1977,10 @@ def create_merchant_app(
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             rows = conn.execute(
                 f"""
-                SELECT i.*, v.name AS vendor_name_reg
+                SELECT i.*, v.name AS vendor_name_reg, d.filename AS original_filename, d.received_at
                 FROM core.invoices i
                 LEFT JOIN core.vendors v ON v.vendor_id = i.vendor_id
+                LEFT JOIN core.invoice_documents d ON d.document_id = i.document_id AND d.tenant_id = i.tenant_id
                 WHERE {' AND '.join(clauses)}
                 ORDER BY i.updated_at DESC, i.invoice_id DESC
                 LIMIT %s OFFSET %s
@@ -2117,10 +2120,138 @@ def create_merchant_app(
                             "settled_at": intent["settled_at"],
                         }
             full = build_full_invoice(
-                conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None, payment=payment
+                conn, inv, role=principal.role, mandate_mode=m["mode"] if m else None, payment=payment,
+                include_upload_metadata=True
             )
         response.headers["ETag"] = full["etag"]
         return full
+
+    @app.get("/m/invoices/{invoice_id}/document")
+    def get_invoice_document(
+        invoice_id: str,
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> Response:
+        with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
+            doc = conn.execute(
+                "SELECT d.raw_bytes, d.content_type FROM core.invoice_documents d JOIN core.invoices i "
+                "ON i.document_id = d.document_id AND i.tenant_id = d.tenant_id "
+                "WHERE i.tenant_id = %s AND i.invoice_id = %s",
+                (principal.tenant_id, invoice_id),
+            ).fetchone()
+        if doc is None:
+            raise ProblemError(404, "NOT_FOUND", "Document not found", "Không tìm thấy chứng từ gốc.")
+        raw = bytes(doc["raw_bytes"])
+        return Response(content=raw, media_type=doc["content_type"], headers={
+            "Digest": "sha-256=" + base64.b64encode(hashlib.sha256(raw).digest()).decode("ascii"),
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+        })
+
+    @app.patch("/m/invoices/{invoice_id}/manual-fields")
+    def update_invoice_manual_fields(
+        invoice_id: str,
+        body: ManualInvoiceFields,
+        request: Request,
+        if_match: str | None = Header(default=None, alias="If-Match"),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner", "accountant")),
+    ) -> JSONResponse:
+        tenant = principal.tenant_id
+        with database.connect(role="merchant", tenant_id=tenant) as conn:
+            # Use the same lock as upload so concurrent manual/upload duplicates serialize.
+            seller, symbol, number = body.seller_tax_id.strip(), re.sub(r"\s+", "", body.symbol).upper(), body.number
+            norm = str(int(number))
+            lock = f"paymatch:ingest:key:{tenant}|{seller}|{symbol}|{norm}"
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock,))
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key,
+                                                json.dumps([principal.user_id, body.model_dump(mode="json")], sort_keys=True))
+            idem["method"] = "PATCH"
+            if cached := _check_idempotency(conn, **idem):
+                return JSONResponse(content=cached[1], headers={"ETag": cached[1]["etag"]})
+            inv = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE",
+                (tenant, invoice_id),
+            ).fetchone()
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+            if if_match != f'"{invoice_id}:v{inv["version"]}"':
+                raise ProblemError(412, "PRECONDITION_FAILED", "Invoice changed", "Hóa đơn đã thay đổi. Vui lòng tải lại trước khi lưu.")
+            active_job = conn.execute(
+                "SELECT job_id FROM core.jobs WHERE tenant_id = %s AND invoice_id = %s "
+                "AND status IN ('queued', 'running') LIMIT 1", (tenant, invoice_id),
+            ).fetchone()
+            if "NON_XML_SOURCE" not in inv["reason_codes"] or inv["status"] not in {
+                "new", "investigating", "pending_approval", "blocked", "approved", "scheduled", "payment_failed",
+            } or active_job:
+                raise ProblemError(409, "INVALID_STATE", "Manual entry unavailable",
+                                   "Chỉ nhập số liệu cho hóa đơn ảnh hoặc PDF chưa chi và đã hoàn tất lần kiểm tra trước.")
+            duplicate = conn.execute(
+                "SELECT invoice_id FROM core.invoices WHERE tenant_id = %s AND seller_tax_id = %s "
+                "AND symbol = %s AND number_norm = %s AND invoice_id <> %s LIMIT 1",
+                (tenant, seller, symbol, norm, invoice_id),
+            ).fetchone()
+            if duplicate:
+                raise ProblemError(409, "DUPLICATE_INVOICE", "Duplicate invoice", "Số hóa đơn của người bán đã tồn tại.",
+                                   existing_invoice_id=duplicate["invoice_id"])
+            try:
+                subtotal = TypeAdapter(SignedMoneyVnd).validate_python(body.total_vnd - body.vat_total_vnd)
+            except ValidationError as exc:
+                raise ProblemError(400, "VALIDATION_FAILED", "Invalid subtotal",
+                                   "Tiền hàng sau khi trừ thuế vượt phạm vi số tiền được hỗ trợ.") from exc
+            vendor = conn.execute(
+                "SELECT vendor_id FROM core.vendors WHERE tenant_id = %s AND tax_id = %s LIMIT 1",
+                (tenant, seller),
+            ).fetchone()
+            # Preserve the full previous entry before replacing the current line set.
+            before = conn.execute(
+                "SELECT to_jsonb(i) AS invoice, "
+                "COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.position, l.line_id) "
+                "FROM core.invoice_lines l WHERE l.tenant_id = i.tenant_id AND l.invoice_id = i.invoice_id), "
+                "'[]'::jsonb) AS lines FROM core.invoices i WHERE i.tenant_id = %s AND i.invoice_id = %s",
+                (tenant, invoice_id),
+            ).fetchone()
+            now = clk.now()
+            updated = conn.execute(
+                "UPDATE core.invoices SET vendor_id = %s, seller_tax_id = %s, symbol = %s, number = %s, number_norm = %s, "
+                "issued_on = %s, total_vnd = %s, vat_total_vnd = %s, subtotal_vnd = %s, manual_fields = %s, "
+                "updated_at = %s, status = 'investigating', scheduled_for = NULL, version = version + 1 "
+                "WHERE tenant_id = %s AND invoice_id = %s RETURNING *",
+                (vendor["vendor_id"] if vendor else None, seller, symbol, number, norm, body.issued_on, body.total_vnd, body.vat_total_vnd,
+                 subtotal,
+                 Jsonb({"entered_by": principal.user_id, "entered_at": fmt_ts(now)}), now, tenant, invoice_id),
+            ).fetchone()
+            if body.lines is not None:
+                conn.execute("DELETE FROM core.invoice_lines WHERE tenant_id = %s AND invoice_id = %s", (tenant, invoice_id))
+                for line in body.lines:
+                    data = line.model_dump(mode="json")
+                    arithmetic_ok = (line.quantity is not None and line.unit_price is not None and line.amount_vnd is not None
+                                     and abs(Decimal(line.quantity) * Decimal(line.unit_price)
+                                             - (line.discount_vnd or 0) - line.amount_vnd) <= 1)
+                    conn.execute(
+                        "INSERT INTO core.invoice_lines (line_id, tenant_id, invoice_id, position, kind, item_code, name, "
+                        "unit, quantity, unit_price, discount_vnd, amount_vnd, vat_rate, arithmetic_ok) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                        (new_id("lin"), tenant, invoice_id, line.position, data["kind"],
+                         Jsonb(data["item_code"]) if data["item_code"] else None, Jsonb(data["name"]),
+                         Jsonb(data["unit"]) if data["unit"] else None, line.quantity, line.unit_price,
+                         line.discount_vnd, line.amount_vnd, line.vat_rate, arithmetic_ok),
+                    )
+            conn.execute(
+                "INSERT INTO core.audit_events "
+                "(audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at) "
+                "VALUES (%s, %s, 'user', %s, 'invoice.manual_fields_updated', 'invoice', %s, %s, %s)",
+                (new_id("aud"), tenant, principal.user_id, invoice_id,
+                 Jsonb({"before": before, "entered": body.model_dump(mode="json", exclude_unset=True),
+                        "invoice_version": updated["version"]}), now),
+            )
+            _supersede_invoice_approval(conn, inv=inv, now=now, reason="NEW_JOB")
+            queue_invoice_investigation(conn, tenant_id=tenant, invoice_id=invoice_id, now=now)
+            emit_invoice_status_changed(conn, previous_status=inv["status"], inv=updated, now=now,
+                                        trace_id=_extract_trace_id(traceparent))
+            full = build_full_invoice(conn, updated, role=principal.role, include_upload_metadata=True)
+            _store_idempotency(conn, **idem, status_code=200, response_body=full, now=now)
+        return JSONResponse(content=full, headers={"ETag": full["etag"]})
 
     @app.get("/m/invoices/{invoice_id}/findings")
     def get_invoice_findings(
@@ -2394,6 +2525,10 @@ def create_merchant_app(
             ).fetchone()
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+
+            if inv.get("total_vnd") is None:
+                raise ProblemError(409, "INVALID_STATE", "Missing invoice total",
+                                   "Nhập số liệu từ ảnh hoặc PDF trước khi duyệt hoặc chi tiền.")
 
             mandate = _require_payment_mandate(conn, tenant_id=principal.tenant_id, status=inv["status"])
 
@@ -3023,6 +3158,9 @@ def create_merchant_app(
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
 
+            if target_status == "scheduled" and inv.get("total_vnd") is None:
+                raise ProblemError(409, "INVALID_STATE", "Missing invoice total",
+                                   "Nhập số liệu từ ảnh hoặc PDF trước khi duyệt hoặc chi tiền.")
             if target_status == "scheduled":
                 _require_payment_mandate(conn, tenant_id=tenant_id, status=inv["status"])
             if inv["status"] not in allowed_states:

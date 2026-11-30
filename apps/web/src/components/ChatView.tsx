@@ -362,7 +362,7 @@ function UploadMenu({ onUpload, onClose }: { onUpload: Props['onUpload']; onClos
       <input
         ref={file}
         type="file"
-        accept=".xml,application/xml,text/xml"
+        accept=".xml,.pdf,.png,.jpg,.jpeg,.webp,.gif,application/xml,text/xml,application/pdf,image/*"
         className="sr-only"
         onChange={(e) => {
           const f = e.target.files?.[0]
@@ -371,7 +371,7 @@ function UploadMenu({ onUpload, onClose }: { onUpload: Props['onUpload']; onClos
         }}
       />
       <button onClick={() => file.current?.click()} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-hover">
-        <Upload size={16} aria-hidden className="text-muted" /> Chọn file hóa đơn điện tử (.xml) từ máy
+        <Upload size={16} aria-hidden className="text-muted" /> Chọn file hóa đơn XML, PDF hoặc ảnh từ máy
       </button>
       <p className="px-2.5 pt-2 pb-1 text-xs text-muted">Hộp thư mẫu của môi trường thử</p>
       {SAMPLE_FILES.map((f) => (
@@ -427,7 +427,7 @@ function Composer({ draftText, onDraftChange, bot, sending, onSend, onUpload, au
         className="field-sizing-content max-h-48 min-h-11 w-full resize-none bg-transparent px-2.5 py-2 text-[15px] outline-none placeholder:text-muted"
       />
       <div className="flex items-center gap-1">
-        {canUpload && <Button type="button" size="icon" aria-label="Tải hóa đơn XML" disabled={sending} aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
+        {canUpload && <Button type="button" size="icon" aria-label="Tải hóa đơn XML, PDF hoặc ảnh" disabled={sending} aria-expanded={uploading} onClick={() => setUploading((u) => !u)} className={cn('size-9 text-muted', uploading && 'bg-hover text-ink')}>
           <Paperclip size={18} aria-hidden />
         </Button>}
         <span className="text-xs text-muted">{text.length}/2000 ký tự</span>

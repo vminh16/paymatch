@@ -47,6 +47,9 @@ export type InvoiceStatus =
 
 // Subset of InvoiceSummary (schemas.md §2) that the sidebar shows.
 export type InvoiceSummary = {
+  source?: 'upload' | 'email' | 'bill_pay' | 'scenario'
+  original_filename?: string | null
+  received_at?: string | null
   invoice_id: string
   store_name: string
   vendor_name: string | null

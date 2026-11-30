@@ -440,3 +440,11 @@ T11a5: BusinessClock gồm today/now từ Clock và money_max_range_days (env MO
 T11a7 payment history: `MerchantPayment` and Gate `SettledPayment` carry nullable
 `rail_txn_id` (ledger rail reference) and `transfer_memo` (payment intent text).
 Prior payables have neither; escrow releases without an intent have no memo.
+
+T11b5: `InvoiceSummary` và `MerchantInvoice` (core-merchant.yaml) thêm metadata tùy chọn nullable `original_filename` (tên file không tin cậy) và `received_at` (Timestamp máy chủ nhận chứng từ); `/m/invoices` và chi tiết lấy từ `core.invoice_documents`, không lấy `updated_at`.
+
+T11b6: `Invoice` dùng chung và payload internal giữ nguyên như 8807bc1, không có `original_filename` hay `received_at` ở cấp gốc. `document.received_at` vẫn giữ nguyên. `MerchantInvoice` dùng lại từng property của `Invoice`, chỉ bổ sung metadata merchant. Tên file là chữ không tin cậy, chỉ escape để hiển thị; không đưa vào prompt/tool cho agent.
+
+`InvoiceSummary` nội bộ được định nghĩa riêng trong core-internal.yaml, dùng lại các property của Invoice và không nhận metadata merchant; invoice_search/invoice_explain giữ payload cũ.
+
+T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (ingest). Khi chưa có số hóa đơn: `upload` giữ nguyên tên file; `bill_pay` hiển thị “Hóa đơn MoMo”, `email` là “Chứng từ qua email”, `scenario` là “Chứng từ mô phỏng”, thiếu nguồn là “Chứng từ tải lên”. Không suy đoán nguồn từ tên file. Không nối phần ký hiệu/số trống. Invoice/internal payload giữ nguyên.

@@ -83,6 +83,7 @@ def build_invoice_summary(
 ) -> dict[str, Any]:
     return {
         "invoice_id": inv_row["invoice_id"],
+        **({"source": inv_row["source"]} if inv_row.get("source") else {}),
         "store_id": inv_row.get("store_id"),
         "vendor_id": inv_row.get("vendor_id"),
         "vendor_name": vendor_name if inv_row.get("vendor_id") else None,
@@ -99,6 +100,8 @@ def build_invoice_summary(
         "due_on": fmt_date(inv_row.get("due_on")),
         "scheduled_for": fmt_date(inv_row.get("scheduled_for")),
         "updated_at": fmt_ts(inv_row["updated_at"]),
+        "original_filename": inv_row.get("original_filename"),
+        "received_at": fmt_ts(inv_row.get("received_at")),
     }
 
 
@@ -124,6 +127,7 @@ def build_full_invoice(
     role: str = "owner",
     mandate_mode: str | None = None,
     payment: dict[str, Any] | None = None,
+    include_upload_metadata: bool = False,
 ) -> dict[str, Any]:
     tenant_id = inv_row["tenant_id"]
     invoice_id = inv_row["invoice_id"]
@@ -139,7 +143,7 @@ def build_full_invoice(
 
     doc_row = conn.execute(
         """
-        SELECT document_id, format, sha256, received_at
+        SELECT document_id, format, sha256, received_at, filename
         FROM core.invoice_documents
         WHERE tenant_id = %s AND document_id = %s
         """,
@@ -252,6 +256,14 @@ def build_full_invoice(
     }
 
     summary = build_invoice_summary(inv_row, vendor_name=vendor_name)
+    # Upload names are untrusted display text and must never enter agent tool results.
+    summary.pop("original_filename")
+    summary.pop("received_at")
+    if include_upload_metadata:
+        summary.update(
+            original_filename=doc_row.get("filename"),
+            received_at=fmt_ts(doc_row["received_at"]),
+        )
     etag = f'"{invoice_id}:v{inv_row.get("version", 1)}"'
 
     return {

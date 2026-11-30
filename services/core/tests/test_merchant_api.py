@@ -13,7 +13,10 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from paymatch_contracts import Invoice, Job
+from paymatch_contracts import Job
+from paymatch_contracts.merchant import MerchantInvoice
+
+from conftest import TENANT_B
 
 from core.entrypoints.internal_api import create_internal_app
 from core.entrypoints.merchant_api import create_merchant_app
@@ -1433,7 +1436,7 @@ def test_invoice_detail_reads_latest_linked_payment(
     result = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"])
     assert result.status_code == 200, result.text
     body = result.json()
-    Invoice.model_validate(body)
+    MerchantInvoice.model_validate(body)
     if gate_result in {"unavailable", "missing"}:
         assert body["payment"] is None
         assert any(record.levelname == "WARNING" and intent_id in record.message for record in caplog.records)
@@ -2626,3 +2629,122 @@ def test_missing_platform_policy_fails_closed(vendor_actions, seeded_db):
     ):
         assert response.status_code == 503
         assert response.json()["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+@pytest.mark.db
+def test_original_document_and_manual_fields_are_atomic_and_tenant_scoped(invoice_actions, seeded_db, monkeypatch):
+    """Reviewer runs this against merchant RLS, real BYTEA and job/approval tables."""
+    from psycopg.types.json import Jsonb
+    import hashlib
+    client, xml_id, headers = invoice_actions
+    pdf = b'%PDF-1.7\n\x00\xffstored-original\r\n'
+    upload = client.post('/m/invoices:upload', files={'file': ('manual.pdf', pdf, 'application/pdf')},
+                         headers={**headers['owner'], 'Idempotency-Key': 'manual-pdf'})
+    assert upload.status_code == 202, upload.text
+    invoice_id = upload.json()['invoice_id']
+    path = f'/m/invoices/{invoice_id}'
+    doc = client.get(path+'/document', headers=headers['accountant'])
+    assert doc.content == pdf
+    assert doc.headers['digest'] == 'sha-256='+base64.b64encode(hashlib.sha256(pdf).digest()).decode()
+    assert client.get(path+'/document', headers=headers['store_manager']).status_code == 403
+    fields = dict(seller_tax_id='0999010001', symbol='C26MANUAL', number='00012', issued_on='2026-11-30',
+                  total_vnd=110000, vat_total_vnd=10000, lines=[])
+    etag = client.get(path, headers=headers['owner']).headers['etag']
+    request_headers = {**headers['accountant'], 'If-Match': etag, 'Idempotency-Key': 'manual-write'}
+    # The upload job must finish first: no older worker can publish over manually entered values.
+    assert client.patch(path+'/manual-fields', headers=request_headers, json=fields).status_code == 409
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.jobs SET status = 'completed' WHERE invoice_id = %s", (invoice_id,))
+        vendor = conn.execute("SELECT vendor_id FROM core.invoices WHERE invoice_id = %s", (xml_id,)).fetchone()['vendor_id']
+        conn.execute("UPDATE core.invoices SET vendor_id = %s, total_vnd = 100000, status = 'scheduled', scheduled_for = '2026-12-03' WHERE invoice_id = %s", (vendor, invoice_id))
+        approval = conn.execute(
+            "INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id, channel, intent_hash, method, approver_user_id) "
+            "SELECT %s, i.tenant_id, i.invoice_id, 'active', i.total_vnd, va.vendor_account_id, 'bank_transfer', %s, 'single', %s "
+            "FROM core.invoices i JOIN core.vendor_accounts va ON va.tenant_id=i.tenant_id AND va.vendor_id=i.vendor_id "
+            "WHERE i.invoice_id=%s AND va.status='verified' LIMIT 1 RETURNING approval_id",
+            (new_id('apv'), 'a'*64, OWNER_A, invoice_id),
+        ).fetchone()
+        assert approval
+    old_line_id = new_id('lin')
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET manual_fields = %s WHERE invoice_id = %s",
+                     (Jsonb({'entered_by': OWNER_A, 'entered_at': '2026-11-29T00:00:00Z'}), invoice_id))
+        conn.execute("INSERT INTO core.invoice_lines (line_id, tenant_id, invoice_id, position, kind, name, amount_vnd) "
+                     "VALUES (%s, %s, %s, 1, 'goods_service', %s, 100000)",
+                     (old_line_id, TENANT_A, invoice_id, Jsonb({'text': 'Previous entry', 'provenance': 'untrusted', 'source': 'ocr'})))
+        before = conn.execute("SELECT to_jsonb(i) AS invoice FROM core.invoices i WHERE invoice_id = %s", (invoice_id,)).fetchone()['invoice']
+    # A failure after the writes must roll back every effect, including audit.
+    import core.entrypoints.merchant_api as merchant_api
+    def snapshot():
+        with seeded_db.connect() as conn:
+            return {
+                table: conn.execute(f"SELECT to_jsonb(t) AS row FROM core.{table} t WHERE tenant_id = %s ORDER BY to_jsonb(t)::text", (TENANT_A,)).fetchall()
+                for table in ('invoices', 'invoice_lines', 'approvals', 'jobs', 'audit_events', 'outbox', 'sse_events', 'idempotency_keys')
+            }
+    before_failure = snapshot()
+    def fail_store(*args, **kwargs):
+        raise RuntimeError('manual-entry rollback probe')
+    with monkeypatch.context() as patch:
+        patch.setattr(merchant_api, '_store_idempotency', fail_store)
+        with pytest.raises(RuntimeError, match='manual-entry rollback probe'):
+            client.patch(path+'/manual-fields', headers=request_headers, json=fields)
+    assert snapshot() == before_failure
+    result = client.patch(path+'/manual-fields', headers=request_headers, json=fields)
+    assert result.status_code == 200, result.text
+    MerchantInvoice.model_validate(result.json())
+    assert result.json()['manual_fields']['entered_by'] == ACCOUNTANT_A
+    assert result.json()['total_vnd'] == 110000
+    assert result.json()['scheduled_for'] is None
+    assert result.json()['status'] == 'investigating'
+    assert 'NON_XML_SOURCE' in result.json()['reason_codes']
+    assert client.patch(path+'/manual-fields', headers=request_headers, json=fields).json() == result.json()
+    jobs = client.get(path+'/jobs', headers=headers['owner']).json()
+    assert len(jobs) == 2 and jobs[-1]['status'] == 'queued'
+    with seeded_db.connect() as conn:
+        audits = conn.execute("SELECT actor_id, data FROM core.audit_events WHERE tenant_id = %s AND resource_id = %s AND action = 'invoice.manual_fields_updated'", (TENANT_A, invoice_id)).fetchall()
+        assert len(audits) == 1  # Replay must not duplicate history.
+        assert audits[0]['actor_id'] == ACCOUNTANT_A
+        history = audits[0]['data']
+        assert history['before']['invoice'] == before
+        assert history['before']['lines'][0]['line_id'] == old_line_id
+        assert history['before']['lines'][0]['amount_vnd'] == 100000
+        assert history['entered']['total_vnd'] == 110000
+        assert history['invoice_version'] == before['version'] + 1
+        assert history['entered']['lines'] == []
+        assert conn.execute("SELECT count(*) AS n FROM core.invoice_lines WHERE invoice_id = %s", (invoice_id,)).fetchone()['n'] == 0
+        row = conn.execute('SELECT status, superseded_reason FROM core.approvals WHERE approval_id=%s', (approval['approval_id'],)).fetchone()
+        assert row == {'status':'superseded', 'superseded_reason':'NEW_JOB'}
+        foreign_doc, foreign_invoice = new_id('doc'), new_id('inv')
+        conn.execute("INSERT INTO core.invoice_documents (document_id, tenant_id, format, sha256, raw_bytes, received_at) VALUES (%s,%s,'pdf',%s,%s,now())", (foreign_doc,TENANT_B,hashlib.sha256(b'foreign').hexdigest(),b'foreign'))
+        conn.execute("INSERT INTO core.invoices (invoice_id, tenant_id, document_id, invoice_type, source, status, reason_codes) VALUES (%s,%s,%s,'goods','upload','pending_approval',ARRAY['NON_XML_SOURCE'])", (foreign_invoice,TENANT_B,foreign_doc))
+    assert client.get(f'/m/invoices/{foreign_invoice}/document', headers=headers['owner']).status_code == 404
+    assert client.patch(f'/m/invoices/{foreign_invoice}/manual-fields', headers={**headers['owner'],'Idempotency-Key':'foreign','If-Match':'anything'}, json=fields).status_code == 404
+    assert client.patch(path+'/manual-fields', headers={**headers['owner'],'Idempotency-Key':'stale','If-Match':etag}, json=fields).status_code == 412
+    assert client.patch(path+'/manual-fields', headers={**headers['store_manager'],'Idempotency-Key':'manager','If-Match':result.headers['etag']}, json=fields).status_code == 403
+    # Existing XML documents remain read-only at this route.
+    xml_etag = client.get(f'/m/invoices/{xml_id}', headers=headers['owner']).headers['etag']
+    assert client.patch(f'/m/invoices/{xml_id}/manual-fields', headers={**headers['owner'],'If-Match':xml_etag,'Idempotency-Key':'xml-manual'}, json=fields).status_code == 409
+
+    # Replace, omit and clear lines on subsequent entries; retain every prior value.
+    line = dict(position=1, kind='goods_service', item_code=None,
+                name={'text': 'New entry', 'provenance': 'untrusted', 'source': 'ocr'},
+                unit=None, quantity='2', unit_price='50000', discount_vnd=0, amount_vnd=100000, vat_rate='10%')
+    previous_version = before['version'] + 1
+    for key, line_fields, expected_count in (
+        ('replace', {'lines': [line]}, 1), ('omit', {}, 1), ('clear', {'lines': []}, 0),
+    ):
+        with seeded_db.connect() as conn:
+            conn.execute("UPDATE core.jobs SET status = 'completed' WHERE invoice_id = %s", (invoice_id,))
+        current = client.get(path, headers=headers['owner'])
+        payload = {k: v for k, v in fields.items() if k != 'lines'} | line_fields
+        response = client.patch(path+'/manual-fields', headers={**headers['owner'], 'If-Match': current.headers['etag'], 'Idempotency-Key': key}, json=payload)
+        assert response.status_code == 200, response.text
+        with seeded_db.connect() as conn:
+            assert conn.execute("SELECT count(*) AS n FROM core.invoice_lines WHERE invoice_id = %s", (invoice_id,)).fetchone()['n'] == expected_count
+            audit = conn.execute("SELECT data FROM core.audit_events WHERE resource_id = %s AND (data->>'invoice_version')::int = %s", (invoice_id, previous_version + 1)).fetchone()['data']
+            assert audit['before']['invoice']['version'] == previous_version
+            assert audit['entered'] == payload
+            if key == 'clear':
+                assert audit['before']['lines'][0]['name']['text'] == 'New entry'
+                assert audit['before']['lines'][0]['amount_vnd'] == 100000
+        previous_version = previous_version + 1

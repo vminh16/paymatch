@@ -1,3 +1,4 @@
+import { uploadSourceLabel } from '../lib/upload-metadata'
 import { displayText } from '../lib/display-text'
 import { acceptsQuestions, useBotDisplay, useBots } from '../api/bots'
 import { getVendor, getLatestAccountChange } from '../api/vendors'
@@ -137,6 +138,7 @@ const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
 }
 
 function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: ChatTarget) => void }) {
+  const qc = useQueryClient()
   const invoices = useInvoiceSummaries()
   const bots = useBots()
   const canAsk = (id: string) => id === 'chief-accountant' || !!bots.data?.some((b) => b.bot_id === id && acceptsQuestions(b))
@@ -152,7 +154,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
   )
   if (!invoice || !summary) return invoiceNotFound
     ? <p className="p-5 text-sm text-muted">Không tìm thấy hóa đơn.</p>
-    : <p role="alert" className="p-5 text-[13px] text-red">Không tải được hóa đơn. Vui lòng thử lại.</p>
+    : <div className="p-5"><p role="alert" className="text-[13px] text-red">Không tải được hóa đơn. Vui lòng thử lại.</p><Button onClick={() => { void qc.refetchQueries({ queryKey: ['invoice', invoiceId] }); void qc.refetchQueries({ queryKey: ['findings', invoiceId] }) }}>Thử tải lại hóa đơn</Button></div>
   const sev = invoice.severity ? SEVERITY[invoice.severity] : null
   const ask = (bot: BotId, f?: Finding) => onChat(findingTarget(summary, canAsk(bot) ? bot : 'chief-accountant', f))
 
@@ -167,7 +169,8 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
           </Button>
         </div>
         <p className="mt-2 text-lg font-semibold">{vendorLabel(summary)}</p>
-        <p className="text-sm text-muted">{summary.symbol} · {summary.number} · {summary.store_name}{invoice.due_on && ` · hạn ${dayLabel(invoice.due_on)}`}</p>
+        <p className="text-sm text-muted">{[summary.symbol, summary.number, summary.store_name].filter((part) => part.trim()).join(' · ')}{invoice.due_on && ` · hạn ${dayLabel(invoice.due_on)}`}</p>
+        {!summary.number.trim() && summary.original_filename && <p className="text-sm text-muted break-words">{uploadSourceLabel(summary.original_filename, summary.source)}{summary.received_at && ` · ${new Date(summary.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`}</p>}
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(summary.total_vnd)}</p>
       </div>
 

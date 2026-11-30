@@ -786,7 +786,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '../schemas/invoice.schema.json'
+                $ref: '#/components/schemas/MerchantInvoice'
               examples:
                 yellow_cups_shrinkflation:
                   summary: BRD_03 Vàng — Cốc nhựa PP 500ml shrinkflation 800 vs 1.000 cái/thùng (+21,74%/cái)
@@ -2179,6 +2179,83 @@ paths:
                     code: INVALID_STATE
                     detail: Không thể thực hiện thao tác ở trạng thái hiện tại của hóa đơn.
                     current_status: paying
+
+  /m/invoices/{invoice_id}/document:
+    get:
+      operationId: getInvoiceDocument
+      summary: File gốc đúng byte đã lưu
+      description: Chỉ owner và accountant trong cùng tenant. Không biến đổi nội dung.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: File gốc
+          headers:
+            Digest:
+              description: SHA-256 của đúng byte trả về, mã hóa base64.
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /m/invoices/{invoice_id}/manual-fields:
+    patch:
+      operationId: updateInvoiceManualFields
+      summary: Nhập số liệu từ chứng từ ảnh hoặc PDF
+      description: |
+        Chỉ owner/accountant; hóa đơn có NON_XML_SOURCE, chưa chi, chưa từ chối,
+        chưa giữ cọc và không có job đang queued/running. If-Match bắt buộc khớp ETag.
+        Ghi người nhập, thay thế approval cũ, xóa lịch chi và tạo job điều tra mới
+        trong cùng transaction. Tra lại NCC theo MST trong tenant (không có thì vendor_id null),
+        chuẩn hóa ký hiệu như ingest. Giữ nguyên NON_XML_SOURCE. Idempotency replay trước kiểm ETag.
+        lines bỏ qua giữ nguyên; mảng rỗng xóa dòng. line_id được cấp mới bởi server.
+      tags: [Invoices]
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../schemas/manual-invoice-fields.schema.json'
+      responses:
+        '200':
+          description: Hóa đơn với số liệu mới và trạng thái đang điều tra
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantInvoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: INVALID_STATE hoặc DUPLICATE_INVOICE hoặc IDEMPOTENCY_KEY_REUSED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
+        '412':
+          description: PRECONDITION_FAILED — thiếu hoặc sai If-Match
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../schemas/problem.schema.json'
 
   /m/invoices/{invoice_id}:reinvestigate:
     post:
@@ -4280,6 +4357,396 @@ components:
                 detail: Không kết nối được Payment Gate để xem trước điều kiện chi; nút Duyệt tạm khóa.
 
   schemas:
+    MerchantInvoice:
+      title: MerchantInvoice
+      description: Chi tiết hóa đơn đầy đủ, tách bạch dữ liệu số trusted và trường chữ untrusted.
+      type: object
+      additionalProperties: false
+      required:
+      - invoice_id
+      - store_id
+      - vendor_id
+      - purchase_order_id
+      - vendor_name
+      - seller_tax_id
+      - symbol
+      - number
+      - issued_on
+      - invoice_type
+      - total_vnd
+      - status
+      - severity
+      - reason_codes
+      - verification_required
+      - due_on
+      - scheduled_for
+      - updated_at
+      - source
+      - duplicate_of
+      - manual_fields
+      - document
+      - buyer_tax_id
+      - currency
+      - subtotal_vnd
+      - vat_total_vnd
+      - vat_breakdown
+      - tax_authority_code
+      - einvoice_provider_tax_id
+      - related_invoice
+      - lines
+      - untrusted
+      - brief
+      - findings_summary
+      - approval
+      - payment
+      - escrow
+      - allowed_actions
+      - etag
+      properties:
+        invoice_id:
+          type: string
+          pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+        store_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^sto_[0-9A-HJKMNP-TV-Z]{26}$
+        vendor_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^ven_[0-9A-HJKMNP-TV-Z]{26}$
+        purchase_order_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^po_[0-9A-HJKMNP-TV-Z]{26}$
+        vendor_name:
+          type:
+          - string
+          - 'null'
+        seller_tax_id:
+          type: string
+        symbol:
+          type: string
+        number:
+          type: string
+        issued_on:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        invoice_type:
+          $ref: ../schemas/invoice-type.schema.json
+        total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        status:
+          $ref: ../schemas/invoice-status.schema.json
+        severity:
+          anyOf:
+          - $ref: ../schemas/severity.schema.json
+          - type: 'null'
+        reason_codes:
+          type: array
+          items:
+            $ref: ../schemas/reason-code.schema.json
+        verification_required:
+          type: boolean
+        due_on:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        scheduled_for:
+          anyOf:
+          - $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        updated_at:
+          $ref: ../schemas/timestamp.schema.json
+        source:
+          $ref: ../schemas/invoice-source.schema.json
+        duplicate_of:
+          type:
+          - string
+          - 'null'
+          pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+        manual_fields:
+          anyOf:
+          - title: ManualFieldsMeta
+            type: object
+            additionalProperties: false
+            required:
+            - entered_by
+            - entered_at
+            properties:
+              entered_by:
+                type: string
+                pattern: ^usr_[0-9A-HJKMNP-TV-Z]{26}$
+              entered_at:
+                $ref: ../schemas/timestamp.schema.json
+          - type: 'null'
+        document:
+          title: InvoiceDocumentMeta
+          type: object
+          additionalProperties: false
+          required:
+          - document_id
+          - format
+          - sha256
+          - received_at
+          properties:
+            document_id:
+              type: string
+              pattern: ^doc_[0-9A-HJKMNP-TV-Z]{26}$
+            format:
+              type: string
+              enum:
+              - xml
+              - pdf
+              - image
+            sha256:
+              type: string
+              pattern: ^[0-9a-f]{64}$
+            received_at:
+              $ref: ../schemas/timestamp.schema.json
+        buyer_tax_id:
+          type: string
+        currency:
+          type: string
+          const: VND
+        subtotal_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        vat_total_vnd:
+          anyOf:
+          - $ref: ../schemas/signed-money-vnd.schema.json
+          - type: 'null'
+        vat_breakdown:
+          type: array
+          items:
+            title: VatBreakdownItem
+            type: object
+            additionalProperties: false
+            required:
+            - vat_rate
+            - taxable_vnd
+            - vat_vnd
+            properties:
+              vat_rate:
+                type: string
+              taxable_vnd:
+                $ref: ../schemas/signed-money-vnd.schema.json
+              vat_vnd:
+                $ref: ../schemas/signed-money-vnd.schema.json
+        tax_authority_code:
+          type:
+          - string
+          - 'null'
+        einvoice_provider_tax_id:
+          type:
+          - string
+          - 'null'
+        related_invoice:
+          anyOf:
+          - title: RelatedInvoice
+            type: object
+            additionalProperties: false
+            required:
+            - relation
+            - symbol
+            - number
+            - issued_on
+            properties:
+              relation:
+                type: string
+                enum:
+                - replace
+                - adjust
+                - replace_multiple
+                - adjust_multiple
+                - trade_discount
+              symbol:
+                type: string
+              number:
+                type: string
+              issued_on:
+                $ref: ../schemas/local-date.schema.json
+          - type: 'null'
+        lines:
+          type: array
+          items:
+            $ref: ../schemas/invoice-line.schema.json
+        untrusted:
+          title: InvoiceUntrustedFields
+          type: object
+          additionalProperties: false
+          required:
+          - seller_name
+          - seller_address
+          - seller_bank_account
+          - payment_terms
+          - other_info
+          - messages
+          properties:
+            seller_name:
+              $ref: ../schemas/untrusted-text.schema.json
+            seller_address:
+              $ref: ../schemas/untrusted-text.schema.json
+            seller_phone:
+              description: NBan/SDThoai. Chỉ dùng để băm thành indicator `phone` cho cảnh báo chéo; KHÔNG
+                BAO GIỜ là số gọi lại xác minh (luôn dùng `phone_on_file` của registry).
+              anyOf:
+              - $ref: ../schemas/untrusted-text.schema.json
+              - type: 'null'
+            seller_bank_account:
+              anyOf:
+              - title: UntrustedSellerBankAccount
+                type: object
+                additionalProperties: false
+                required:
+                - number
+                - bank_name
+                properties:
+                  number:
+                    type: string
+                  bank_name:
+                    type: string
+              - type: 'null'
+            payment_terms:
+              anyOf:
+              - $ref: ../schemas/untrusted-text.schema.json
+              - type: 'null'
+            other_info:
+              type: array
+              items:
+                title: UntrustedOtherInfoItem
+                type: object
+                additionalProperties: false
+                required:
+                - field
+                - value
+                properties:
+                  field:
+                    type: string
+                  value:
+                    $ref: ../schemas/untrusted-text.schema.json
+            messages:
+              type: array
+              items:
+                title: UntrustedMessageItem
+                type: object
+                additionalProperties: false
+                required:
+                - message_id
+                - channel
+                - received_at
+                - body
+                properties:
+                  message_id:
+                    type: string
+                    pattern: ^msg_[0-9A-HJKMNP-TV-Z]{26}$
+                  channel:
+                    type: string
+                    enum:
+                    - email
+                    - chat
+                  received_at:
+                    $ref: ../schemas/timestamp.schema.json
+                  body:
+                    $ref: ../schemas/untrusted-text.schema.json
+        brief:
+          anyOf:
+          - $ref: ../schemas/brief.schema.json
+          - type: 'null'
+        findings_summary:
+          type: array
+          items:
+            title: FindingSummaryItem
+            type: object
+            additionalProperties: false
+            required:
+            - bot_id
+            - severity
+            - reason_codes
+            properties:
+              bot_id:
+                type: string
+              severity:
+                $ref: ../schemas/severity.schema.json
+              reason_codes:
+                type: array
+                minItems: 1
+                items:
+                  $ref: ../schemas/reason-code.schema.json
+        approval:
+          anyOf:
+          - $ref: ../schemas/approval-summary.schema.json
+          - type: 'null'
+        payment:
+          anyOf:
+          - title: InvoicePaymentSummary
+            type: object
+            additionalProperties: false
+            required:
+            - payment_intent_id
+            - status
+            - channel
+            - settled_at
+            properties:
+              payment_intent_id:
+                type: string
+                pattern: ^pi_[0-9A-HJKMNP-TV-Z]{26}$
+              status:
+                $ref: ../schemas/payment-intent-status.schema.json
+              channel:
+                $ref: ../schemas/channel.schema.json
+              settled_at:
+                anyOf:
+                - $ref: ../schemas/timestamp.schema.json
+                - type: 'null'
+          - type: 'null'
+        escrow:
+          anyOf:
+          - title: InvoiceEscrowSummary
+            type: object
+            additionalProperties: false
+            required:
+            - escrow_id
+            - status
+            properties:
+              escrow_id:
+                type: string
+                pattern: ^esc_[0-9A-HJKMNP-TV-Z]{26}$
+              status:
+                $ref: ../schemas/escrow-status.schema.json
+          - type: 'null'
+        allowed_actions:
+          type: array
+          items:
+            type: string
+            enum:
+            - approve
+            - reject
+            - schedule
+            - pay_now
+            - cancel_payment
+            - reinvestigate
+            - enter_manual_fields
+            - create_escrow
+            - open_account_change
+        etag:
+          type: string
+        original_filename:
+          type:
+          - string
+          - 'null'
+          description: Tên file gốc từ invoice_documents, không tin cậy.
+        received_at:
+          anyOf:
+          - $ref: ../schemas/timestamp.schema.json
+          - type: 'null'
+          description: Thời điểm máy chủ nhận chứng từ gốc.
     Bot:
       type: object
       additionalProperties: false

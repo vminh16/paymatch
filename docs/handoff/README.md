@@ -17,7 +17,7 @@ Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
 | 0–9 | Baseline, đăng nhập, hóa đơn + SSE, hàng chờ, tải lên, duyệt/OTP, chi/hủy/điều tra lại, đổi tài khoản, cọc tạm giữ, quy tắc chi + duyệt hàng loạt | Đã commit |
 | 10a–10d | Hội thoại, job hỏi đáp chạy model thật, giao diện chat, công cụ thống kê trung thực | Đã commit (đến `32f63d1`) |
 | **11a** | Các màn tiền: ví, chi ngoài hóa đơn, tóm tắt ngày, thống kê, lịch sử, dòng tiền | Đã commit 30/11 (sau 3 vòng Sonnet) |
-| 11b | Xem chứng từ gốc + nhập tay cho PDF/ảnh | Đề sẵn: [T11b](tasks/T11b-document-manual.md) |
+| 11b | Xem chứng từ gốc + nhập tay cho PDF/ảnh | Đã commit 30/11 (3 vòng Sonnet, 9 lượt Codex: lỗi chủ yếu chỉ lộ với DB thật và test kịch bản agent) |
 | 11c | Truy vết hóa đơn, mua hàng, bỏ nốt dữ liệu giả ở màn thật | Đề sẵn: [T11c1 truy vết](tasks/T11c1-trace.md), [T11c2 mua hàng](tasks/T11c2-purchasing.md) |
 | 12 | Bảng demo → sim-world, xóa sandbox, reset | Chưa viết đề (mục 4) |
 | Console | Console MoMo bản tối thiểu | Chưa viết đề (mục 4) |
@@ -41,7 +41,8 @@ Chỉ làm v1. v2 ([ghi nhận riêng](#7-việc-còn-mở)) chưa bắt đầu.
 
 ("Tôi" là người điều phối.) Không đạt thì quay lại bước 1; người điều phối không tự sửa, không bỏ bước 3.
 
-- **Chỉ Codex sửa code** (29/11: "Tạm dừng đi, giờ chỉ dùng codex sửa code th"). Không tự sửa, không giao subagent khác, kể cả khi hết quota. Model `gpt-6.1-sol`, suy luận `medium`. Không dùng `gpt-6.1-terra`.
+- **Codex sửa code** (29/11: "Tạm dừng đi, giờ chỉ dùng codex sửa code th"). Không giao subagent khác, kể cả khi hết quota. Model `gpt-6.1-sol`, suy luận `medium` (sửa test nhỏ: `low`). Không dùng `gpt-6.1-terra`.
+- **Việc nhỏ người điều phối tự sửa** (30/11: "Cái nào nhỏ thì bạn tự sửa luôn để tăng tốc độ triển khai"): sửa chỉ ở test, hoặc vài dòng trong một file với nguyên nhân rõ (nhãn, điều kiện, locator, import). Việc lớn hay xuyên tầng (route mới, contract, migration, UI nhiều file) vẫn giao Codex. Bản tự sửa vẫn qua đủ cổng, test Postgres, e2e và Sonnet (nếu đụng UI). Không sửa khi Codex đang chạy trên cùng cây làm việc.
 - Người nhận không có Codex hoặc muốn làm cách khác: **hỏi chủ dự án trước**.
 - **Hết quota tuần của Codex: báo chủ dự án ngay** để họ reset, đừng chỉ ngồi chờ. Xem mức dùng ở file rollout mới nhất trong `~/.codex/sessions`, trường `rate_limits` (`primary` = 5 giờ, `secondary` = tuần). Một đợt lớn tốn khoảng 7–10% quota tuần, mỗi lượt sửa thêm 2–5%.
 - **Làm tuần tự**, không chạy song song nhiều luồng.
@@ -101,7 +102,7 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 
 ## 4. Kế hoạch còn lại (theo thứ tự)
 
-1. **11b**, rồi **11c1**, **11c2**: giao đề đã soạn.
+1. **11c1**, rồi **11c2**: giao đề đã soạn.
 2. **Bước 12**:
    - Bảng demo (`apps/web/src/demo/DemoDock.tsx`) gọi sim-world thật. Sau reset hộp thư trống, kịch bản gửi từng cái, agent xử lý trực tiếp (quyết định 5A).
    - Xóa `apps/web/src/sandbox` và mọi import: `main.tsx`, `api/{decisions,invoices,operations,queries}.ts`, `components/{Decision,DocumentView,Evidence,RightPane,Sidebar,StepUp}.tsx`, `demo/DemoDock.tsx`. `Decision.tsx` có cặp `Sandbox*`/`Real*`; hai nơi đang gọi đều truyền `remoteOnly`.
@@ -162,6 +163,8 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_co
 - Panel thanh bên có thể không mở lại nếu rê chuột ngay lúc đang đóng.
 - Câu trả lời treo "đang chờ" nếu mọi worker chết; job `report` còn là stub.
 - Công nợ cũ hiện giờ "15:00:00" vô nghĩa; "Email · ·"; công nợ cũ không có trang chi tiết.
+- e2e báo cáo (`baseline-09`) chập chờn khi chạy 2 worker, chạy riêng thì đạt.
+- Từ 11b: "đ" sau số tiền dòng hàng; thẻ HTML trong XML độc hại bị bỏ; bot còn viết mã thô (`BLOCKED_INVOICE`, `amount_vnd`); hai hóa đơn thử của Sonnet và e2e còn trong DB (dọn khi reset).
 - Test web thỉnh thoảng lỗi do thời gian khi máy thiếu RAM; manifest plugin lệch `default_bots`.
 - Chưa có nguồn thật nên đã bỏ: con số tiết kiệm, "số dư sau" từng khoản, doanh thu dự báo.
 - Từ 11a: mã lạ chưa có nhãn (ví dụ `NEW_THING_X`) hiện nguyên văn; "Gate", "blocked" còn trong lời trợ lý; bấm "Nhờ trợ lý nhận xét" nhiều lần xếp nhiều nút "Quay lại bản nháp"; lỗi 400 khi đã đổi pane thì quay lại không thấy; cảnh báo "yêu cầu cũ" không tắt được; câu "ngày thứ bảy" dễ hiểu nhầm; panel dòng tiền ở thanh bên không hiện khoản bị chặn (giống baseline); chưa kiểm được "Hôm qua" trên dữ liệu thật.

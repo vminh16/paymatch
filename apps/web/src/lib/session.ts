@@ -27,6 +27,6 @@ export const clearSession = ({ preserveChat = false } = {}) => {
   sessionStorage.removeItem(KEY)
   if (preserveChat) return
   for (const key of Object.keys(sessionStorage)) {
-    if (/^paymatch\.chat(?:[.-])/.test(key)) sessionStorage.removeItem(key)
+    if (/^paymatch\.(?:chat[.-]|manual\.)/.test(key)) sessionStorage.removeItem(key)
   }
 }

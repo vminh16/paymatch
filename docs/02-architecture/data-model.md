@@ -8,7 +8,7 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 - **Mọi lần gọi tool được lưu làm bằng chứng** (`tool_calls`): input, output, provenance, thời điểm. Tra lại sau 3 tháng vẫn thấy đúng thứ bot đã thấy.
 - **File gốc bất biến**: hóa đơn gốc lưu kèm hash; bản ghi chuẩn hóa trỏ về file gốc.
 - **Mỗi schema có đúng một service được ghi.** Mọi bảng nghiệp vụ có `tenant_id`; RLS bắt buộc với role `merchant`.
-- **Không xóa cứng** dữ liệu nghiệp vụ: dùng trạng thái (`archived`, `disabled`) hoặc bản ghi bù.
+- **Không xóa cứng** dữ liệu nghiệp vụ: dùng trạng thái (`archived`, `disabled`) hoặc bản ghi bù. Nhập tay T11b2 giữ toàn bộ bản chụp hóa đơn và dòng cũ trong `audit_events` chỉ ghi thêm trước khi thay tập dòng hiện hành; dữ liệu trước đó luôn truy lại được.
 - **Có version** cho thứ được tham chiếu về sau: mandate, bot, skill, policy.
 
 ## 2. Schema
@@ -57,3 +57,9 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 | Dữ liệu thế giới bên ngoài | sim-world (bộ nhớ, nạp từ JSON) |
 | Prompt khung an toàn | git (`services/agent-runtime/prompts/`) |
 | Skill/manifest bot có sẵn | git (`plugins/bots/`), đồng bộ vào `control` khi khởi động |
+
+## 4. Nhập tay và quyền merchant (T11b2, 30/11/2026)
+
+Migration `014_manual_invoice_lines.sql` cấp duy nhất `DELETE ON core.invoice_lines TO merchant` để thay tập dòng hiện hành (`lines: []` làm rỗng, bỏ qua giữ nguyên). Không cấp DELETE cho bảng khác, không đổi policy: RLS ENABLE/FORCE và `merchant_tenant_isolation` từ 004 vẫn áp dụng; merchant không BYPASSRLS.
+
+Mỗi lần nhập thành công thêm `audit_events.action = invoice.manual_fields_updated`, actor là người nhập, resource là invoice. `data.before` lưu toàn bộ bản ghi hóa đơn và các dòng cũ (kể cả mã dòng, số tiền, metadata người/thời điểm nhập trước); `data.entered` lưu payload nhập đầy đủ và `data.invoice_version` là version mới. Bản gốc không đổi. Bản chụp, thay dòng, cập nhật hóa đơn, supersede approval, tạo job, outbox/SSE và idempotency cùng transaction: lỗi bất kỳ thì rollback hết; replay không thêm audit. Quyền UPDATE/DELETE audit vẫn bị thu hồi bởi 005.

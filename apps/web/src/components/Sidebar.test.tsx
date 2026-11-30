@@ -161,3 +161,74 @@ it('shared rail rows retain invoice navigation and source amounts after opening 
   fireEvent.click(invoice)
   expect(open).toHaveBeenCalledWith(expect.objectContaining({botId:'chief-accountant',invoiceId:'inv_cups_0412'}))
 })
+
+it('reopens a fieldless upload by its stored filename and receive time without changing numbered invoices', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/invoices?')
+    ? Promise.resolve(new Response(JSON.stringify({items:[{...original,total_vnd:null,number:'',symbol:'',source:'upload',original_filename:'receipt.pdf',received_at:'2026-11-30T02:03:00Z'}, {...original,invoice_id:'numbered'}],next_cursor:null}))) : fakeFetch(url,init)))
+  const open = setup()
+  fireEvent.click(railButton('Hóa đơn'))
+  const row = await screen.findByRole('button',{name:/receipt.pdf/})
+  expect(row).toHaveTextContent('09:03:00 30/11/2026')
+  expect(row).not.toHaveTextContent('· ·')
+  expect(within(row).getByText('Chờ duyệt', {exact:true})).toBeVisible()
+  expect(row).toHaveAttribute('data-invoice-id', original.invoice_id)
+  expect(screen.getByRole('button',{name:new RegExp(`${original.symbol} · ${original.number}`)})).toBeVisible()
+  fireEvent.click(row)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({invoiceId:original.invoice_id}))
+})
+
+it.each(['receipt.pdf', 'bill_01M88CMHND5A2ET0YSWY4D3S90.xml'])('hides metadata on numbered rows: %s', async (filename) => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/invoices?')
+    ? Promise.resolve(new Response(JSON.stringify({items:[{...original,original_filename:filename,received_at:'2026-11-30T02:03:00Z'}],next_cursor:null}))) : fakeFetch(url,init)))
+  setup()
+  fireEvent.click(railButton('Hóa đơn'))
+  expect(await screen.findByText(/00000412 · Chờ duyệt/)).toBeVisible()
+  expect(screen.queryByText(/09:03:00|receipt.pdf|bill_01/)).toBeNull()
+})
+
+it('describes an unnumbered system-named document without exposing its id', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/invoices?')
+    ? Promise.resolve(new Response(JSON.stringify({items:[{...original,number:'',source:'bill_pay',original_filename:'bill_01M88CMHND5A2ET0YSWY4D3S90.xml',received_at:'2026-11-30T02:03:00Z'}],next_cursor:null}))) : fakeFetch(url,init)))
+  setup()
+  fireEvent.click(railButton('Hóa đơn'))
+  expect(await screen.findByText(/Hóa đơn MoMo · 09:03:00/)).toBeVisible()
+  expect(screen.queryByText(/bill_01/)).toBeNull()
+})
+
+it('keeps bot navigation available after viewing invoice metadata', async () => {
+  const open = setup()
+  fireEvent.click(railButton('Hóa đơn'))
+  await screen.findByText('Bao bì Mẫu')
+  fireEvent.click(railButton('Trò chuyện'))
+  fireEvent.click(await screen.findByRole('button', {name:/Thuế/}))
+  expect(open).toHaveBeenCalledWith({botId:'tax',conversationId:undefined})
+})
+
+it('preserves a UUID-shaped user upload name through merchant mapping', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const original = INVOICES.inv_cups_0412.invoice
+  const filename = 'manual-entry-6af9eda4-56af-4637-95dd-fca293e9b8e8.pdf'
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.startsWith('/m/invoices?') ? Promise.resolve(new Response(JSON.stringify({items:[{...original,invoice_id:'inv_other_upload',source:'upload',symbol:'',number:'',original_filename:'another.pdf'},{...original,source:'upload',symbol:'',number:'',original_filename:filename}],next_cursor:null}))) : fakeFetch(url,init)))
+  const open = setup()
+  fireEvent.click(railButton('Hóa đơn'))
+  const row = await screen.findByRole('button',{name:new RegExp(filename)})
+  expect(row).toHaveAttribute('data-invoice-id', original.invoice_id)
+  expect(screen.getByRole('button',{name:/another.pdf/})).toHaveAttribute('data-invoice-id', 'inv_other_upload')
+  fireEvent.click(row)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({invoiceId:original.invoice_id}))
+})
+
+it('keeps shared bot rows accessible and navigable without invoice ids', async () => {
+  const open = setup()
+  fireEvent.click(railButton('Trò chuyện'))
+  const row = await screen.findByRole('button', {name:/Thuế/})
+  expect(row).not.toHaveAttribute('data-invoice-id')
+  fireEvent.click(row)
+  expect(open).toHaveBeenCalledWith({botId:'tax',conversationId:undefined})
+})

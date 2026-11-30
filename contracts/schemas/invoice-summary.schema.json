@@ -129,6 +129,28 @@
     },
     "updated_at": {
       "$ref": "./timestamp.schema.json"
+    },
+    "original_filename": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Tên file gốc từ invoice_documents, không tin cậy."
+    },
+    "received_at": {
+      "anyOf": [
+        {
+          "$ref": "./timestamp.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Thời điểm máy chủ nhận chứng từ gốc."
+    },
+    "source": {
+      "$ref": "./invoice-source.schema.json",
+      "description": "Kênh tiếp nhận đã lưu khi ingest; merchant dùng để hiển thị tên file, không suy đoán từ tên."
     }
   }
 }
