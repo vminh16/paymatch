@@ -217,3 +217,32 @@ it('lets the user retry an attached order read without losing the question', asy
   expect(await screen.findByText('Bao bì Việt')).toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Nhắn Công nợ phải trả' })).toHaveValue('Câu hỏi đang soạn')
 })
+
+it('T18 keeps specialist chats unchanged and never offers a coordinator analysis command there', async () => {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Lan', role: 'owner', store_ids: [] } })
+  const fetch = vi.fn(fakeFetch)
+  vi.stubGlobal('fetch', fetch)
+  render(<QueryClientProvider client={new QueryClient()}><ChatView
+    conversation={{ conversation_id: 'cnv_tax', user_id: 'usr_fixture', title: 'Hỏi Thuế', context: { bot_id: 'tax' }, status: 'open', created_at: '', updated_at: '', messages: [
+      { message_id: 'q', conversation_id: 'cnv_tax', role: 'user', text: 'Hôm nay có gì?', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
+    ] }} bot="tax" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
+  /></QueryClientProvider>)
+  expect(await screen.findByRole('heading', { name: 'Thuế', level: 1 })).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Nhắn Thuế' })).toBeEnabled()
+  expect(screen.queryByRole('region', { name: 'Đề xuất phân tích' })).toBeNull()
+  expect(fetch.mock.calls.some(([url]) => url.includes('/analysis'))).toBe(false)
+})
+
+it('T18 offers exactly one code-built start action for the latest daily answer', async () => {
+  saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Lan', role: 'owner', store_ids: [] } })
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url.endsWith('/analysis') ? Promise.resolve(new Response(JSON.stringify({ proposal: { invoice_ids: ['inv_a'], count: 1, summary: '1 hóa đơn chưa phân tích.', label: 'Phân tích 1 hóa đơn mới' }, batches: [] }))) : fakeFetch(url, init)))
+  render(<QueryClientProvider client={new QueryClient()}><ChatView
+    conversation={{ conversation_id: 'cnv_day', user_id: 'usr_fixture', title: 'Hôm nay', context: null, status: 'open', created_at: '', updated_at: '', messages: [
+      { message_id: 'q', conversation_id: 'cnv_day', role: 'user', text: 'Hôm nay có gì?', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
+      { message_id: 'a', conversation_id: 'cnv_day', role: 'assistant', text: 'Đã nhận hóa đơn.', status: 'completed', citations: [], unverified_values: [], tables: [], proposed_actions: [{kind: 'open_approval_queue', target_ids: [], label: 'Mở hàng chờ duyệt'}], job_id: null, created_at: '' },
+    ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
+  /></QueryClientProvider>)
+  expect(await screen.findByRole('button', { name: 'Phân tích 1 hóa đơn mới' })).toBeEnabled()
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Mở hàng chờ duyệt' })).toBeNull())
+  expect(screen.getByText('Đã nhận hóa đơn.')).toBeVisible()
+})

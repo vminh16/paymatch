@@ -44,6 +44,7 @@ from core.tools.domain.calculations import (
 )
 from core.tools.domain.projections import (
     build_supervisor_invoice_summary,
+    is_about_invoice,
     is_relevant_chat_thread,
     is_relevant_inbox_message,
 )
@@ -705,13 +706,21 @@ def _dispatch_tool(
                 for ln in inv_lines
                 if isinstance(ln.get("item_code"), dict) and (ln["item_code"] or {}).get("text")
             }
-            for cand in candidate_pos:
-                po_skus = {pl.get("sku") for pl in (cand["lines"] or [])}
-                if inv_skus and (inv_skus & po_skus):
-                    po = cand
-                    break
-            if po is None and candidate_pos:
-                po = candidate_pos[0]
+            inv_qty = {
+                (ln["item_code"] or {}).get("text"): Decimal(str(ln["quantity"]))
+                for ln in inv_lines
+                if isinstance(ln.get("item_code"), dict) and ln.get("quantity") is not None
+            }
+
+            def rank(cand) -> tuple[bool, bool, bool]:
+                po_lines = {pl.get("sku"): pl.get("quantity") for pl in (cand["lines"] or [])}
+                same_qty = bool(inv_qty) and all(
+                    po_lines.get(sku) is not None and Decimal(str(po_lines[sku])) == q for sku, q in inv_qty.items())
+                return (cand["store_id"] == inv.get("store_id"), bool(inv_skus & set(po_lines)), same_qty)
+            # Same store, shared SKU, then the order of the same quantity (history can hold same-day orders of one
+            # vendor), then most recent (stable sort keeps created_at DESC). GRN still decides any shortage.
+            if candidate_pos:
+                po = sorted(candidate_pos, key=rank, reverse=True)[0]
 
         grns = []
         if po is not None:
@@ -769,9 +778,18 @@ def _dispatch_tool(
                     seller_tax_id=inv.get("seller_tax_id"),
                 )
             ]
+        def about(m) -> dict:
+            if inv is None:
+                return {}
+            linked = str(m.get("message_id") or "") in linked_ext_ids
+            return {"about_this_invoice": linked or is_about_invoice(
+                f"{m.get('subject') or ''}\n{m.get('body_text') or ''}", invoice_symbol=inv.get("symbol"),
+                invoice_number=inv.get("number"), invoice_number_norm=inv.get("number_norm"), total_vnd=inv.get("total_vnd"))}
+
         return {
             "messages": [
                 {
+                    **about(m),
                     "message_id": m["message_id"],
                     "from_address": m["from"],
                     "received_at": m["received_at"],
@@ -824,8 +842,12 @@ def _dispatch_tool(
                 seller_tax_id=inv.get("seller_tax_id"),
             ):
                 continue
+            about = {} if inv is None else {"about_this_invoice": is_about_invoice(
+                "\n".join(str(m.get("text") or "") for m in msgs), invoice_symbol=inv.get("symbol"),
+                invoice_number=inv.get("number"), invoice_number_norm=inv.get("number_norm"), total_vnd=inv.get("total_vnd"))}
             out_threads.append(
                 {
+                    **about,
                     "thread_id": thr["thread_id"],
                     "counterparty_phone": thr["counterparty_phone"],
                     "counterparty_name": {

@@ -255,6 +255,12 @@ function QueuePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPan
       {(localQueue ? local.isPending : remote.isPending) && <p role="status" className="p-3 text-sm text-muted">Đang tải hàng chờ…</p>}
       {!(localQueue ? local.isPending : remote.isPending) && !queue.length && <p className="p-3 text-sm text-muted">Không còn hóa đơn nào chờ bạn.</p>}
       <BulkEntry onOpen={() => onPane({ kind: 'bulk' })} />
+      {summaries.some((i) => i.status === 'new') && <section>
+        <Label>Chưa phân tích</Label>
+        <ul>{summaries.filter((i) => i.status === 'new').map((i) => (
+          <Row key={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={null} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub="Chưa phân tích" />
+        ))}</ul>
+      </section>}
       {groups.filter(([sev]) => queue.some((i) => i.severity === sev)).map(([sev, label]) => (
         <section key={sev}>
           <Label>{label}</Label>

@@ -20,7 +20,16 @@ Bảng §2 cũ (10 hóa đơn giả của sandbox) đã bỏ: bảng điều khi
 
 **Lô sáng:** **18 chứng từ đã nhận** (17 Lá Xanh, 1 Bếp Phố Xanh), gồm 7 ca BRD/Bẫy cuối, hóa đơn hàng hóa thường và 4 bill điện nước. Có 14 email/portal và 4 bill; portal dùng nguồn `scenario` theo contract v1. Tất cả trạng thái `new`, chưa có màu, kết luận, duyệt hoặc job điều tra. Chat Zalo gốc của BRD_02/04 cũng sẵn để tra. Thẻ **Hôm nay** đếm chứng từ đã nhận, không nhận vơ các khoản chi lịch sử thành chi hôm nay. Hỏi chi tuần/tháng và mặt hàng tăng giá dùng dữ liệu lịch sử thật.
 
-**Phân tích chờ lệnh:** cờ tenant `auto_investigate=false` cho hai chuỗi demo. Thu thập vẫn chạy; lệnh phân tích thuộc T18. Dock giữ nguyên mọi nút và ca: gửi lại ca đã có không tạo trùng; các ca mới vẫn được nhận và chờ lệnh trong chế độ này. Muốn chạy trình diễn tự phân tích như cũ, đặt `core.tenants.auto_investigate=true` cho tenant trước khi gửi **ca mới**. API sim vẫn hỗ trợ reset `empty_inbox=true, living_demo=false` để diễn từng ca từ hộp thư trống.
+**Phân tích chờ lệnh:** cờ tenant `auto_investigate=false` cho hai chuỗi demo. Thu thập vẫn chạy; lệnh phân tích trong chat đã có ở T18. Dock giữ nguyên mọi nút và ca: gửi lại ca đã có không tạo trùng; các ca mới vẫn được nhận và chờ lệnh trong chế độ này. Muốn chạy trình diễn tự phân tích như cũ, đặt `core.tenants.auto_investigate=true` cho tenant trước khi gửi **ca mới**. API sim vẫn hỗ trợ reset `empty_inbox=true, living_demo=false` để diễn từng ca từ hộp thư trống.
+
+### Dẫn luồng ngày T18
+
+1. Sau reset living demo, mở chat Kế toán trưởng và hỏi **Hôm nay có gì?**. Kiểm tra số chứng từ mới, nguồn và tổng tiền; chưa có khoản nào của lô sáng đã chi. Ba tháng lịch sử vẫn ở đó.
+2. Bấm **Phân tích N hóa đơn mới**. Gõ “phân tích đi” cũng chỉ hiện đề xuất; người dẫn vẫn phải bấm. Kế toán có thể bắt đầu, chỉ chủ chuỗi duyệt phần còn lại.
+3. Xem **Lô phân tích**, tên trợ lý đang chạy trên từng dòng và số **x/N xong**. Tải lại trang giữa chừng: lô và job được đọc lại từ server.
+4. Khi có kết quả, mở biên nhận của khoản **đã tự chi**, xem lý do/phần cần duyệt/phần bị chặn. Lịch chi tương lai không được gọi là đã chi; dùng **Sang ngày tiếp theo** khi muốn diễn khoản đến hạn như cũ.
+5. Bấm **Duyệt hàng loạt phần sạch** để mở preview hiện có (preview kiểm lại điều kiện); hóa đơn vàng cần đọc kỹ, đỏ mở bằng chứng rồi xử lý/từ chối trong khung hóa đơn.
+6. Gửi ca mới ở Dock: nếu tenant đang chờ lệnh, Dock dừng tại **Chưa phân tích**, quay về điều phối để bắt đầu lô tiếp theo. Đường gửi-và-tự-phân-tích cũ vẫn hoạt động khi `auto_investigate=true`; không đổi cờ đó khi đang dẫn luồng chờ lệnh. Không reset giữa buổi nếu muốn giữ lịch sử hội thoại/lô.
 
 | # | Kịch bản (tên trên bảng) | Màu kỳ vọng | Bấm gì tiếp |
 |---|---|---|---|

@@ -337,6 +337,13 @@ function QueueView({ onPane, filter }: { onPane: (p: Pane) => void; filter?: 'bl
         </div>
       )}
       {filter !== 'blocked' && <BulkEntry onOpen={() => onPane({ kind: 'bulk' })} />}
+      {filter !== 'blocked' && summaries.some((i) => i.status === 'new') && <Section title="Chưa phân tích">
+        <ul>{summaries.filter((i) => i.status === 'new').map((i) => <li key={i.invoice_id}>
+          <button className="flex w-full justify-between gap-3 rounded-xl px-2 py-3 text-left text-sm hover:bg-hover" onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>
+            <span>{vendorLabel(i)} · Chưa phân tích</span><span>{vnd(i.total_vnd)}</span>
+          </button>
+        </li>)}</ul>
+      </Section>}
       {queue.length === 0 && <p className="p-5 text-sm text-muted">{filter === 'blocked' ? 'Không có hóa đơn bị chặn.' : 'Không còn hóa đơn nào chờ bạn.'}</p>}
       {groups.map(([sev, label]) => {
         const list = queue.filter((i) => i.severity === sev)

@@ -1,3 +1,4 @@
+import { AnalysisFlow } from './AnalysisFlow'
 import { PurchaseOrderContextCard } from './PurchaseOrderContextCard'
 import { useBotDisplay } from '../api/bots'
 import { operationMessage } from '../api/operation-errors'
@@ -65,6 +66,8 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
   const invoice = invoiceView.summary ?? undefined
   const scrollRef = useRef<HTMLDivElement>(null)
   const questions = messages.filter((m) => m.role === 'user')
+  const hasAnalysisTurn = questions.some((q) => isAnalysisQuestion(q.text))
+  const [analysisProposalFor, setAnalysisProposalFor] = useState<string | null>(null)
   const lastMessageStatus = messages.at(-1)?.status
   // Show the latest message on open, send and answer; only this viewport moves, never the page.
   useEffect(() => {
@@ -140,8 +143,11 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
               <ol className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-6 pb-10">
                 {orderCard && <li>{orderCard}</li>}
                 {messages.map((m) => (
-                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} bot={bot} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
+                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
+                {conversation && hasAnalysisTurn && bot === 'chief-accountant' && !invoiceId && !conversation.context?.invoice_id && !orderId && ['owner', 'accountant'].includes(readSession()?.user.role ?? '') && (
+                  <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
+                )}
                 {invoice && (
                   <li>
                     <InvoiceCard invoiceId={invoice.invoice_id} bot={bot} compact={paneInvoiceId === invoice.invoice_id} onOpen={() => onOpenInvoice(invoice.invoice_id)} />
@@ -157,6 +163,11 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
       )}
     </main>
   )
+}
+
+function isAnalysisQuestion(value: string): boolean {
+  const text = value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  return ['hom nay', 'sang nay', 'chieu nay', 'trong ngay', 'phan tich', 'bat dau', 'hoa don moi', 'co gi moi', 'today', 'analy'].some((term) => text.includes(term))
 }
 
 function suggestionsFor(bot: BotId, invoice?: InvoiceSummary): string[] {
@@ -253,7 +264,7 @@ function UserMessage({ message }: { message: Message }) {
   )
 }
 
-function AssistantMessage({ message, bot, onAction, onRetry }: { message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
+function AssistantMessage({ message, bot, onAction, onRetry, suppressActions = false }: { suppressActions?: boolean; message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
   const display = useBotDisplay(bot)
   const invoices = useInvoiceSummaries()
   const businessNames = message.tables.flatMap((table) => table.rows.flatMap((row) => row.filter((cell, index): cell is string => typeof cell === 'string' && /^(?:ncc|tên ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|quán|tên quán|người nhận)$/i.test(table.columns[index] ?? ''))))
@@ -261,7 +272,7 @@ function AssistantMessage({ message, bot, onAction, onRetry }: { message: Messag
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
   const role = readSession()?.user.role
-  const actions = message.proposed_actions.filter((a) => a.kind === 'open_invoice' || (a.kind === 'preview_bulk_approval' ? role === 'owner' : role === 'owner' || role === 'accountant'))
+  const actions = suppressActions ? [] : message.proposed_actions.filter((a) => a.kind === 'open_invoice' || (a.kind === 'preview_bulk_approval' ? role === 'owner' : role === 'owner' || role === 'accountant'))
   const hiddenCount = ([message.text, ...message.tables.flatMap((t) => [t.title ?? '', ...t.columns, ...t.rows.flat()])].join(' ').match(/\[\?\]/g) ?? []).length
   const failed = message.status === 'failed'
   return (

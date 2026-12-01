@@ -4253,6 +4253,9 @@ def create_merchant_app(
     from core.entrypoints.merchant_money import install_money_routes
     install_money_routes(app, settings=cfg, database=database, gate=gate_adapter, sim=sim_adapter, clock=clk, require_roles=require_roles)
 
+    from core.entrypoints.merchant_analysis import install_analysis_routes
+    install_analysis_routes(app, database=database, clock=clk, security_clock=sec_clk, settings=cfg, require_roles=require_roles)
+
     return app
 
 

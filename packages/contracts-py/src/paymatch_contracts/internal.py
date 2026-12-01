@@ -1111,6 +1111,12 @@ class InboxToolMessage(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    about_this_invoice: Annotated[
+        bool | None,
+        Field(
+            description='Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.'
+        ),
+    ] = None
     message_id: Annotated[str, Field(pattern='^msg_[0-9A-HJKMNP-TV-Z]{26}$')]
     from_address: str
     received_at: Timestamp
@@ -1155,6 +1161,12 @@ class ChatToolThread(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    about_this_invoice: Annotated[
+        bool | None,
+        Field(
+            description='Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.'
+        ),
+    ] = None
     thread_id: str
     counterparty_phone: str
     counterparty_name: UntrustedText

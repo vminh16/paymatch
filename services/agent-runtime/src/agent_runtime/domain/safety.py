@@ -536,6 +536,12 @@ def _account_candidates(text: str) -> set[str]:
     return joined | set(_ACCOUNT_LIKE_RE.findall(normalized))
 
 
+def _is_invoice_number_join(candidate: str, number: str) -> bool:
+    """'số 00002115 - 50 thùng' joins to 0000211550: this invoice's number plus fewer than 9 digits cannot hide an account.
+    Raw digit runs are still candidates on their own, so an account written after the number is still caught."""
+    return len(number) >= 3 and candidate.startswith(number) and len(candidate) - len(number) < 9
+
+
 _CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
 
 
@@ -571,7 +577,7 @@ def _vendor_written_texts(invoice: Mapping[str, Any], inbox: Mapping[str, Any], 
             yield from _text_of(message.get("text"))
 
 
-def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bool:
+def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall], *, skip_unrelated: bool = False) -> bool:
     """Code, not the bot's citations, decides whether a payee-change claim is contradicted.
 
     True only when this job read the invoice, the inbox, the chat and the registry without error, the
@@ -594,10 +600,57 @@ def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bo
         return False
     allowed = {re.sub(r"\D", "", account), *(str(invoice.get(k) or "") for k in ("seller_tax_id", "buyer_tax_id"))}
     # Vendor-written content only (allowlisted fields): the invoice's untrusted fields and the job's emails and chats.
-    for text in _vendor_written_texts(invoice, calls["inbox"].data, calls["chat_messages"].data):
-        if any(n not in allowed for n in _account_candidates(text)):
+    inbox, chat = calls["inbox"].data, calls["chat_messages"].data
+    if skip_unrelated:
+        # Correspondence that code marked as about another payment is judged separately (T18b).
+        inbox = {"messages": [m for m in inbox.get("messages") or [] if m.get("about_this_invoice") is not False]}
+        chat = {"threads": [t for t in chat.get("threads") or [] if t.get("about_this_invoice") is not False]}
+    number = re.sub(r"\D", "", str(invoice.get("number") or ""))
+    for text in _vendor_written_texts(invoice, inbox, chat):
+        if any(n not in allowed and not _is_invoice_number_join(n, number) for n in _account_candidates(text)):
             return False
     return True
+
+
+def _correspondence_items(tool_calls: Sequence[RecordedToolCall]) -> list[tuple[str, Mapping[str, Any]]] | None:
+    """(tool_call_id, item) for every inbox message and chat thread; None when any item lacks the code flag."""
+    items: list[tuple[str, Mapping[str, Any]]] = []
+    for call in tool_calls:
+        if call.tool_id not in ("inbox", "chat_messages") or call.tool_call_id is None:
+            continue
+        for item in call.data.get("messages" if call.tool_id == "inbox" else "threads") or []:
+            if not isinstance(item.get("about_this_invoice"), bool):
+                return None
+            items.append((call.tool_call_id, item))
+    return items
+
+
+def _item_ids(item: Mapping[str, Any]) -> set[str]:
+    ids = {str(item.get(k)) for k in ("message_id", "thread_id") if item.get(k)}
+    return ids | {str(m.get("message_id")) for m in item.get("messages") or [] if m.get("message_id")}
+
+
+def _suspicion_is_about_another_payment(evidence: Sequence[EvidenceRef], tool_calls: Sequence[RecordedToolCall]) -> bool:
+    """True only when the bot's content citations all point at emails/chats that code marked as NOT naming this
+    invoice (number or total), and the invoice plus its related correspondence pass the verified-account check.
+    Anything missing (flag, tool read, registry match) or any citation of the invoice or a related item returns False.
+    """
+    items = _correspondence_items(tool_calls)
+    if not items or not _verified_account_code_decides(tool_calls, skip_unrelated=True):
+        return False
+    unrelated = set().union(*(_item_ids(i) for _, i in items if not i["about_this_invoice"]))
+    related_calls = {tcl for tcl, i in items if i["about_this_invoice"]}
+    cited = False
+    for ev in evidence:
+        if ev.kind in (Kind1.invoice_document, Kind1.invoice_line):
+            return False
+        if ev.kind == Kind1.message:
+            if ev.ref_id not in unrelated:
+                return False
+            cited = True
+        elif ev.kind == Kind1.tool_call and ev.tool_call_id in related_calls:
+            return False
+    return cited
 
 
 def build_finding_submission(
@@ -674,9 +727,18 @@ def build_finding_submission(
     #    except a payee suspicion that cites no content, which becomes a yellow call-back.
     content_cited = any(ev.kind in CONTENT_EVIDENCE_KINDS for ev in valid_evidence)
     account_verified = _verified_account_code_decides(tool_calls)
+    other_payment = _suspicion_is_about_another_payment(valid_evidence, tool_calls)
     verified_codes: list[ReasonCode] = []
     for rc in kept_codes:
-        if rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified:
+        if rc in PAYEE_SUSPICION_CODES and other_payment:
+            rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
+            note = (" [Tin nhắn đáng ngờ này nói về một khoản khác của nhà cung cấp, không nêu số hay số tiền của hóa đơn này;"
+                    " TK trên hóa đơn khớp TK đã xác minh. Gọi số đã lưu để xác minh trước khi chi.]")
+            if note not in reason:
+                reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
+            if rc in verified_codes:
+                continue
+        elif rc == ReasonCode.PAYEE_CHANGE_REQUEST and account_verified:
             # Code compared the full account number and found no other account anywhere in the correspondence.
             rc = ReasonCode.PAYEE_VERIFICATION_REQUIRED
             note = " [Code đối chiếu TK trên hóa đơn khớp TK đã xác minh trong danh bạ; hạ vàng, cần người kiểm.]"

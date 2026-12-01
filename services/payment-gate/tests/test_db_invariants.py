@@ -1261,3 +1261,13 @@ def test_db_living_history_restores_settlements_as_gate_role_and_resets_identica
             assert conn.execute("SELECT count(*) FROM ledger.invoice_claims WHERE status='settled'").fetchone()[0] == 381
     finally:
         _set_demo_marker(admin_url, False)
+
+
+def test_seeded_history_memo_is_the_d2_format_not_an_internal_id():
+    import json
+    from pathlib import Path
+    from gate.adapters.postgres.demo_history import _memo
+    d = Path(__file__).resolve().parents[2] / 'sim-world' / 'data' / 'demo'
+    row = json.loads((d / 'living_demo.json').read_text())['history'][0]
+    memo = _memo((d / row['file_path']).read_bytes())
+    assert memo.count(' · ') == 2 and 'inv_' not in memo

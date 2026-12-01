@@ -65,3 +65,5 @@ Migration `014_manual_invoice_lines.sql` cấp duy nhất `DELETE ON core.invoic
 Mỗi lần nhập thành công thêm `audit_events.action = invoice.manual_fields_updated`, actor là người nhập, resource là invoice. `data.before` lưu toàn bộ bản ghi hóa đơn và các dòng cũ (kể cả mã dòng, số tiền, metadata người/thời điểm nhập trước); `data.entered` lưu payload nhập đầy đủ và `data.invoice_version` là version mới. Bản gốc không đổi. Bản chụp, thay dòng, cập nhật hóa đơn, supersede approval, tạo job, outbox/SSE và idempotency cùng transaction: lỗi bất kỳ thì rollback hết; replay không thêm audit. Quyền UPDATE/DELETE audit vẫn bị thu hồi bởi 005.
 
 T16: `core.tenants.auto_investigate BOOLEAN NOT NULL DEFAULT TRUE` (migration 019). Living demo seed đặt false; đây là cờ nội bộ theo tenant, không đổi payload Invoice/agent.
+
+T18: migration 020 thêm `core.conversations.analysis_batches JSONB NOT NULL DEFAULT []`: mảng thành viên lô bất biến gồm batch_id, created_at, members[{invoice_id, job_id}]. Thừa hưởng quyền riêng tư/RLS và vòng đời reset của hội thoại; trạng thái, màu, số tiền và bot_states đọc trực tiếp từ invoices/jobs. Không đổi subject/session agent.

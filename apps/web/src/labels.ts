@@ -36,7 +36,7 @@ const LABELS: Record<string, string> = {
 export const reasonLabel = (code: string) => LABELS[code] ?? 'Cần xem thêm'
 
 export const STATUS_LABEL: Record<InvoiceStatus, string> = {
-  new: 'Mới', investigating: 'Đang điều tra', auto_pay_eligible: 'Đủ điều kiện tự chi', pending_approval: 'Chờ duyệt',
+  new: 'Chưa phân tích', investigating: 'Đang điều tra', auto_pay_eligible: 'Đủ điều kiện tự chi', pending_approval: 'Chờ duyệt',
   blocked: 'Bị khóa', approved: 'Đã duyệt', scheduled: 'Đã xếp lịch', paying: 'Đang chi', paid: 'Đã chi',
   payment_failed: 'Chi lỗi', escrow_held: 'Đang giữ cọc', rejected: 'Đã từ chối',
 }

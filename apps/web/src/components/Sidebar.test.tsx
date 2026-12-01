@@ -311,3 +311,23 @@ describe('T11c2 purchasing and vendors rail', () => {
     expect(await screen.findByRole('button', { name: /Công ty Mới/ })).toHaveTextContent('MST 0399999999 · Chưa có TK')
   })
 })
+
+it('T18 shows collected invoices in the queue rail while preserving the invoice tab navigation', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const response = await fakeFetch(url, init)
+    if (!url.startsWith('/m/invoices?')) return response
+    const page = await response.json()
+    page.items.push({ ...page.items[0], invoice_id: 'inv_collected', vendor_name: 'Người bán mới nhận', status: 'new', severity: null, reason_codes: ['HIDDEN_INSTRUCTION'] })
+    return new Response(JSON.stringify(page))
+  }))
+  const onOpen = setup()
+  fireEvent.click(railButton('Hàng chờ duyệt'))
+  const queue = within(screen.getByRole('complementary', { name: 'Hàng chờ duyệt' }))
+  fireEvent.click(await queue.findByRole('button', { name: /Người bán mới nhận.*Chưa phân tích/ }))
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv_collected' }))
+  expect(queue.queryByText('HIDDEN_INSTRUCTION')).toBeNull()
+  fireEvent.click(railButton('Hóa đơn'))
+  const invoices = within(screen.getByRole('complementary', { name: 'Hóa đơn' }))
+  fireEvent.click(await invoices.findByRole('button', { name: /Bao bì Mẫu/ }))
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: 'inv_cups_0412' }))
+})

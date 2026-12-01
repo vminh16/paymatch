@@ -260,3 +260,18 @@ T13 (hiển thị): tên hàng chứa số được kiểm nguyên văn cả tê
 T13b: Khi đã có duyệt theo quy tắc hoặc hóa đơn đã duyệt/đã chi, câu trạng thái do code dựng từ hồ sơ duyệt/trạng thái hóa đơn; bỏ câu bot về Chủ chuỗi hoặc chính sách duyệt để không trình bày đề xuất cũ như trạng thái hiện tại. Nội dung bot dịch mọi kiểu viết bot ID theo danh mục, tên trường nội bộ và bỏ mã kịch bản/quy tắc; số thập phân hiển thị kiểu Việt Nam tối đa một chữ số lẻ. Dữ liệu nghiệp vụ gốc không đổi.
 
 T14: Hội thoại gắn tối đa một trong `invoice_id` / `purchase_order_id`. Đơn phải thuộc tenant và, với quản lý quán, thuộc quán được phép xem; sai hoặc gắn cả hai → `400 VALIDATION_FAILED`, field `context.purchase_order_id`. Hội thoại trả lại ngữ cảnh khi tải lại. UI hiện thẻ đơn gọn ở đầu luồng (NCC, quán, tổng tiền, lượng đặt/nhận), bấm mở đơn; nút hỏi về đơn truyền id, không hiện id/SKU.
+
+
+### T18 — Phân tích lô trong chat (01/12/2026)
+
+`GET /m/conversations/{conversation_id}/analysis`: chủ chuỗi/kế toán, hội thoại riêng. Code dựng `proposal` từ hóa đơn `new` trong tenant (hai vai có phạm vi toàn chuỗi): số lượng, tổng tiền biết được, số thiếu tiền, nguồn. Chỉ đề xuất sau câu hỏi ở kênh điều phối không gắn hóa đơn/PO. Kể cả “phân tích đi” cũng chỉ mở đề xuất, không tạo job.
+
+`POST` cùng route, body `{}`, bắt buộc `Idempotency-Key`: code khóa hóa đơn theo ID, chọn lại `new`, chuyển `investigating`, gọi hàng đợi cũ và phát `invoice.status_changed` trong cùng giao dịch. Không nhận danh sách từ client/LLM. Lô rỗng/hội thoại lưu trữ/sai kênh → `409 INVALID_STATE`; quản lý quán → `403 ROLE_NOT_ALLOWED`; hội thoại người khác → `404 NOT_FOUND`. Retry cùng khóa trả cùng lô.
+
+Thành viên lô (batch_id, thời điểm, cặp invoice/job) lưu tại JSON `core.conversations.analysis_batches`; reset hội thoại xóa lô. Không thêm dữ liệu vào subject/session agent. Kết quả đọc từ jobs/invoices hiện tại.
+
+`GET .../analysis/events`: một SSE cho cả hội thoại, dùng tiến trình job hiện có (`bot_states`); phát `analysis.snapshot` khi job/hóa đơn đổi. Reconnect gửi đầy đủ snapshot, không cần replay cursor; timeout/keepalive/poll interval lấy từ cấu hình SSE. Tiếp tục theo dõi thanh toán sau khi điều tra xong. UI không mở stream/poll từng dòng.
+
+Thẻ lô nhóm theo màu. Chỉ ghi đã tự chi khi `paid` và phê duyệt `mandate`; lịch chi chưa đến hạn không phải đã chi. Lý do bằng code. Một hành động chính/dòng mở luồng khung hóa đơn hiện có; chỉ chủ chuỗi được duyệt. Duyệt lô mở preview cũ, preview/Gate kiểm lại phần hợp lệ.
+
+T18: `bulk_candidate_invoice_ids` do server chọn bằng bulk_exclusion hiện có (mandate, mã lý do, xác minh, escrow và job hoàn tất); UI chỉ chuyển danh sách này vào preview hiện có để Gate kiểm lại.

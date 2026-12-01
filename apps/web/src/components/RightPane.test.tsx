@@ -942,3 +942,20 @@ it('attaches the displayed purchase order when opening its payables chat', async
   expect(onChat).toHaveBeenCalledWith(expect.objectContaining({ botId: 'accounts-payable', purchaseOrderId: 'po_fixture', fresh: true }))
   expect(screen.getByText('Đặt và nhận')).toBeInTheDocument()
 })
+
+it('T18 shows collected invoices in the queue without codes and preserves pending invoice navigation', async () => {
+  const base = vi.fn(fakeFetch)
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const response = await base(url, init)
+    if (!url.startsWith('/m/invoices?')) return response
+    const page = await response.json()
+    page.items.push({ ...page.items[0], invoice_id: 'inv_collected', vendor_name: 'Người bán mới nhận', status: 'new', severity: null, reason_codes: ['HIDDEN_INSTRUCTION'] })
+    return new Response(JSON.stringify(page))
+  }))
+  const onPane = show({ kind: 'queue' })
+  fireEvent.click(await screen.findByRole('button', { name: /Người bán mới nhận.*Chưa phân tích/ }))
+  expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_collected' })
+  fireEvent.click(screen.getByRole('button', { name: /Bao bì Mẫu/ }))
+  expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
+  expect(screen.queryByText('HIDDEN_INSTRUCTION')).toBeNull()
+})

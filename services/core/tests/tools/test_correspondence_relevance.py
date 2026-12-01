@@ -101,3 +101,13 @@ def test_scam_correspondence_still_reaches_its_invoice() -> None:
     # The lookalike-domain mail must also reach the real vendor's other invoices.
     real = next(c for c in cases.values() if c[6] and c[6]["email"] == "ketoan@suacaonguyen.example" and c[1] is not bec[1])
     assert bec[1]["message_id"] in _relevant_inbox(real[1], *real[2:7])
+
+
+def test_about_this_invoice_needs_its_number_or_exact_total() -> None:
+    from core.tools.domain.projections import is_about_invoice
+    inv = dict(invoice_symbol="1C26TDX", invoice_number="00002115", invoice_number_norm="2115", total_vnd=21_000_000)
+    for text in ("Gửi anh HĐ số 2115", "tiền sữa 21.000.000đ", "ck 21000000", "21 triệu nhé", "21tr anh nhé", "ký hiệu 1C26TDX"):
+        assert is_about_invoice(text, **inv), text
+    for text in ("chuyển gấp 31 triệu vào TK cá nhân", "31.000.000đ", "121.000.000", "21.000.0001", "Sữa Tươi Đồng Xanh MST 0999010005"):
+        assert not is_about_invoice(text, **inv), text
+    assert not is_about_invoice("21 triệu", **{**inv, "total_vnd": None})

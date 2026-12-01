@@ -2613,6 +2613,9 @@ components:
             - subject
             - body
             properties:
+              about_this_invoice:
+                type: boolean
+                description: Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.
               message_id:
                 type: string
                 pattern: ^msg_[0-9A-HJKMNP-TV-Z]{26}$
@@ -2653,6 +2656,9 @@ components:
             - counterparty_name
             - messages
             properties:
+              about_this_invoice:
+                type: boolean
+                description: Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.
               thread_id:
                 type: string
               counterparty_phone:

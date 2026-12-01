@@ -59,6 +59,7 @@ def test_morning_digest_counts_received_documents_without_claiming_any_payment()
     digest = build_daily_digest(target_date=date(2026, 11, 26), as_of=datetime.fromisoformat('2026-11-26T08:00:00+07:00'),
                                 due_days=7, role='owner', invoices=invoices, payments_today=[], paid_invoice_ids=set())
     assert digest['new_today']['count'] == 18
+    assert any('18 hóa đơn chưa phân tích' in line for line in digest['summary_lines'])
     assert digest['auto_paid_today']['total_vnd'] == 0
     assert digest['bulk_eligible_invoice_ids'] == []
 

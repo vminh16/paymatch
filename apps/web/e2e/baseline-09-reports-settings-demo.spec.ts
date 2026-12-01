@@ -1,7 +1,7 @@
 import type { Mandate, PlatformLimits } from '../src/api/operations'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import type { ApiInvoice } from '../src/api/invoices'
+import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
 import { apiGet, scenario, stepUp, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 // Reads stay live; every business write is fulfilled locally or rejected before reaching the server.
@@ -312,8 +312,31 @@ test('demo dock: next day pays due invoices (software by virtual card); reset re
   await dock.getByRole('button', { name: 'Khôi phục', exact: true }).click()
   await reloaded
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
-  // Seed: the inbox is empty again (decision 5A) and GET /m/business-clock is back on the seed date.
-  expect((await apiGet<{ items: unknown[] }>(page, '/m/invoices?limit=5')).items).toEqual([])
+  // T16 collection seed: 18 new documents across both tenants (17 for this owner), plus paid/rejected history.
+  const seed = JSON.parse(readFileSync(new URL('../../../services/sim-world/data/demo/living_demo.json', import.meta.url), 'utf8')) as {
+    morning: { tenant_id: string; template_id: string | null; invoice_id: string }[]
+    history: { tenant_id: string; invoice_id: string; method: string | null }[]
+  }
+  const tenant = seed.morning.find((i) => i.template_id === 'BRD_05_POS_SOFTWARE_12M')!.tenant_id
+  const restored: ApiInvoiceSummary[] = []
+  let cursor: string | null = null
+  do {
+    const batch: { items: ApiInvoiceSummary[]; next_cursor: string | null } = await apiGet(page, `/m/invoices?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+    restored.push(...batch.items)
+    cursor = batch.next_cursor
+  } while (cursor)
+  const morning = seed.morning.filter((i) => i.tenant_id === tenant)
+  const history = seed.history.filter((i) => i.tenant_id === tenant)
+  expect(restored.map((i) => i.invoice_id).sort()).toEqual([...morning, ...history].map((i) => i.invoice_id).sort())
+  expect(restored.filter((i) => i.status === 'new').map((i) => i.invoice_id).sort()).toEqual(morning.map((i) => i.invoice_id).sort())
+  for (const row of morning) {
+    const invoice = await apiGet<ApiInvoice>(page, `/m/invoices/${row.invoice_id}`)
+    expect(invoice).toMatchObject({ status: 'new', severity: null, reason_codes: [], approval: null, payment: null, brief: null })
+    expect(await apiGet(page, `/m/invoices/${row.invoice_id}/findings`)).toEqual([])
+  }
+  for (const row of history) {
+    expect(restored.find((i) => i.invoice_id === row.invoice_id)?.status).toBe(row.method === null ? 'rejected' : 'paid')
+  }
   expect(await today()).toBe(seedToday)
   err.expectNone()
 })

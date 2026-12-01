@@ -218,3 +218,14 @@ describe('DemoDock on the real sim-world', () => {
     expect(await screen.findByText('Tiền nước Quán 3 bất thường')).toBeInTheDocument()
   })
 })
+
+it('T18 stops watching a collected invoice and explains that analysis waits for the user', async () => {
+  sendReply = () => { invoices = [{ ...INVOICE, status: 'new' }]; return { message_id: 'msg_1' } }
+  renderDock()
+  fireEvent.click(await screen.findByText('Tiền nước Quán 3 bất thường'))
+  expect(await screen.findByText(/Hóa đơn 00001425.*Chưa phân tích.*chờ lệnh/, {}, { timeout: 4000 })).toBeInTheDocument()
+  expect(screen.queryByText(/các trợ lý đang kiểm tra/)).toBeNull()
+  const count = calls.filter((c) => c.url.startsWith('/m/invoices?source_ref=')).length
+  await new Promise((resolve) => setTimeout(resolve, 2500))
+  expect(calls.filter((c) => c.url.startsWith('/m/invoices?source_ref=')).length).toBe(count)
+})

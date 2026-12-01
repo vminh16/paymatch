@@ -479,6 +479,11 @@ def build_daily_digest(
         ),
         f"Bị chặn hiện tại: {blocked['count']} hóa đơn, {blocked_total_lbl}; tách riêng khỏi hàng chờ duyệt.",
     ]
+    unanalysed = [inv for inv in invoices if inv.get("status") == "new"]
+    if unanalysed:
+        sources = ", ".join(sorted({SOURCE_LABELS.get(inv.get("source"), "Nguồn khác") for inv in unanalysed}))
+        known_total = sum(inv["total_vnd"] for inv in unanalysed if inv.get("total_vnd") is not None)
+        summary_lines.insert(1, f"Còn {len(unanalysed)} hóa đơn chưa phân tích từ {sources}, tổng tiền đã biết {_fmt_vnd(known_total)}; chờ người dùng bấm phân tích trong hội thoại.")
     if wallet_balance_vnd is not None:
         if remaining_vnd is not None:
             status_txt = "đủ chi" if sufficient else "thiếu tiền so với số dư hiện tại"

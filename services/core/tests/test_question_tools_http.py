@@ -1101,3 +1101,45 @@ async def test_only_visible_order_sessions_gain_trusted_document_tools(tool_http
     assert await granted() == tools - {'invoices'}
     db.job['subject']['user']['store_ids'] = [new_id('sto')]
     assert await granted() == {'invoice_search'}
+
+
+async def test_three_way_match_without_a_linked_order_prefers_the_invoice_store(tool_http):
+    # T16 history: a newer order of the same vendor and SKU at another store must not be matched.
+    db, _, invoke, *_ = tool_http
+    own, other, vendor, invoice = new_id("sto"), new_id("sto"), new_id("ven"), new_id("inv")
+    own_po, other_po = new_id("po"), new_id("po")
+    db.invoices = [dict(invoice_id=invoice, tenant_id=db.tenant, store_id=own, vendor_id=vendor, purchase_order_id=None)]
+
+    def query(sql, params):
+        if "FROM core.invoice_lines" in sql:
+            return [dict(line_id=new_id("lin"), kind="goods_service", item_code={"text": "coffee"}, quantity="90")]
+        if "FROM core.purchase_orders" in sql:
+            return [dict(purchase_order_id=other_po, store_id=other, lines=[{"sku": "coffee", "quantity": "12"}]),
+                    dict(purchase_order_id=own_po, store_id=own, lines=[{"sku": "coffee", "quantity": "90"}])]
+        if "FROM core.goods_receipts" in sql:
+            return []
+        raise AssertionError(sql)
+
+    db.query = query
+    result = await invoke("three_way_match", stores=[own, other], requested=invoice)
+    assert result["error"] is None and result["data"]["purchase_order_id"] == own_po
+
+
+async def test_three_way_match_breaks_a_same_store_tie_by_the_invoice_quantity(tool_http):
+    db, _, invoke, *_ = tool_http
+    store, vendor, invoice, small, right = new_id("sto"), new_id("ven"), new_id("inv"), new_id("po"), new_id("po")
+    db.invoices = [dict(invoice_id=invoice, tenant_id=db.tenant, store_id=store, vendor_id=vendor, purchase_order_id=None)]
+
+    def query(sql, params):
+        if "FROM core.invoice_lines" in sql:
+            return [dict(line_id=new_id("lin"), kind="goods_service", item_code={"text": "coffee"}, quantity="90")]
+        if "FROM core.purchase_orders" in sql:
+            return [dict(purchase_order_id=small, store_id=store, lines=[{"sku": "coffee", "quantity": "10.000000"}]),
+                    dict(purchase_order_id=right, store_id=store, lines=[{"sku": "coffee", "quantity": "90.000000"}])]
+        if "FROM core.goods_receipts" in sql:
+            return []
+        raise AssertionError(sql)
+
+    db.query = query
+    result = await invoke("three_way_match", stores=[store], requested=invoice)
+    assert result["data"]["purchase_order_id"] == right

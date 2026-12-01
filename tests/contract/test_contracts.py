@@ -33,6 +33,8 @@ SCHEMAS_DOC = ROOT / "docs" / "05-api" / "schemas.md"
 CONTRACTS_PY_SRC = ROOT / "packages" / "contracts-py" / "src" / "paymatch_contracts"
 
 EXPECTED_MERCHANT_PATHS = {
+    "/m/conversations/{conversation_id}/analysis",
+    "/m/conversations/{conversation_id}/analysis/events",
     "/m/invoices/{invoice_id}/document",
     "/m/invoices/{invoice_id}/manual-fields",
     "/m/business-clock",

@@ -66,7 +66,7 @@ test('pay the auto-paid coffee invoice today, then its trace lists ingest, bots,
   await signIn(page)
   const [coffee] = await scenario(page, 'BRD_01_COFFEE_26M5')
   const path = `/m/invoices/${coffee.invoice_id}`
-  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: 120_000, message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}` })
+  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: 120_000, message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}: ${coffee.reason_codes.join(', ')}` })
     .toContain('pay_now')
   const invoice = await apiGet<ApiInvoice>(page, path)
   const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)

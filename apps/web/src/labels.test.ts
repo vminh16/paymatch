@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { humanizeCodes, reasonLabel } from './labels'
+import { humanizeCodes, reasonLabel, STATUS_LABEL } from './labels'
 
 describe('reasonLabel', () => {
   it('translates known codes', () => expect(reasonLabel('PAYEE_CHANGE_REQUEST')).toBe('Yêu cầu đổi tài khoản nhận'))
@@ -16,4 +16,10 @@ describe('humanizeCodes', () => {
   it('keeps normal uppercase words and invoice symbols', () => {
     expect(humanizeCodes('Hóa đơn 1C25TMP của NCC, VAT 8%')).toBe('Hóa đơn 1C25TMP của NCC, VAT 8%')
   })
+})
+
+it('labels collected invoices without changing paid and owner-approval labels used by history and decisions', () => {
+  expect(STATUS_LABEL.new).toBe('Chưa phân tích')
+  expect(STATUS_LABEL.paid).toBe('Đã chi')
+  expect(STATUS_LABEL.pending_approval).toBe('Chờ duyệt')
 })

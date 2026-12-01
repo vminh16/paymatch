@@ -3,10 +3,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from collections import Counter
 
 from paymatch_hashing import intent_hash_invoice
+
+
+def _memo(xml: bytes) -> str:
+    """The Gate's D2 memo 'MST · ký hiệu · số', read from the committed XML like a live payment."""
+    text = xml.decode('utf-8')
+    seller = re.search(r'<NBan>.*?<MST>([^<]+)</MST>', text, re.S)
+    symbol, number = re.search(r'<KHHDon>([^<]+)</KHHDon>', text), re.search(r'<SHDon>([^<]+)</SHDon>', text)
+    return ' · '.join(m[1].strip() for m in (seller, symbol, number) if m)
 
 
 def load_demo_history(conn, dataset_dir: Path) -> int:
@@ -22,7 +31,8 @@ def load_demo_history(conn, dataset_dir: Path) -> int:
         total_paid[budget_key] += row['amount_vnd']
         if row['method'] == 'mandate':
             auto_paid[budget_key] += row['amount_vnd']
-        sha = hashlib.sha256((dataset_dir / row['file_path']).read_bytes()).hexdigest()
+        xml = (dataset_dir / row['file_path']).read_bytes()
+        sha = hashlib.sha256(xml).hexdigest()
         ih = intent_hash_invoice(iid, sha, row['payee_account_id'], row['amount_vnd'], 'bank_transfer')
         conn.execute('''INSERT INTO ledger.payment_intents
             (payment_intent_id, tenant_id, invoice_id, document_sha256, intent_hash, approval_id,
@@ -31,7 +41,7 @@ def load_demo_history(conn, dataset_dir: Path) -> int:
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'bank_transfer',%s,'settled',%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT DO NOTHING''',
             (row['payment_intent_id'], tid, iid, sha, ih, row['approval_id'], row['method'], row['payee_account_id'],
-             row['amount_vnd'], row['rail_txn_id'], f"PayMatch {iid}", stamp, stamp, stamp, stamp, row['issued_on'] if row['method'] == 'mandate' else None))
+             row['amount_vnd'], row['rail_txn_id'], _memo(xml), stamp, stamp, stamp, stamp, row['issued_on'] if row['method'] == 'mandate' else None))
         conn.execute('''INSERT INTO ledger.invoice_claims
             (invoice_id, tenant_id, claim_kind, payment_intent_id, status, created_at, updated_at)
             VALUES (%s,%s,'payment_intent',%s,'settled',%s,%s) ON CONFLICT DO NOTHING''',

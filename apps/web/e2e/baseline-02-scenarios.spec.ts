@@ -26,14 +26,17 @@ const money = (n: number) => `${n.toLocaleString('vi-VN')}đ`
 test('every invoice from the merchant API shows its colour, status and amount', async ({ page }) => {
   const err = watchErrors(page)
   await signIn(page)
-  // The run starts from an empty inbox; this spec's own template guarantees at least one invoice (a sim-world send).
+  // Collection seed includes unanalysed documents and paid history; the template also exercises a live analysis command.
   await scenario(page, 'TAX_MST_09_PENDING')
-  const { items } = await apiGet<{ items: ApiSummary[] }>(page, '/m/invoices?limit=200')
+  const { items } = await apiGet<{ items: ApiSummary[] }>(page, '/m/invoices?limit=20')
   expect(items.length).toBeGreaterThan(0)
   for (const [n, i] of items.entries()) {
     const pane = await openInvoice(page, i.vendor_name ?? 'Người bán chưa có trong danh bạ', i.number, i.invoice_id)
     const head = pane.locator('div.flex-1 > div').first() // colour pill, status, vendor, amount block
-    if (i.severity) await expect(head.getByText(COLOUR[i.severity], { exact: true })).toBeVisible()
+    if (i.severity) {
+      const label = i.status === 'paid' ? `Kết quả điều tra: ${COLOUR[i.severity]}` : COLOUR[i.severity]
+      await expect(head.getByText(label, { exact: true })).toBeVisible()
+    } else await expect(head.getByText(/^(Xanh|Vàng|Đỏ|Kết quả điều tra: (Xanh|Vàng|Đỏ))$/)).toHaveCount(0)
     await expect(head.getByText(STATUS_LABEL[i.status], { exact: true })).toBeVisible()
     if (i.total_vnd !== null) await expect(head.getByText(money(i.total_vnd), { exact: true })).toBeVisible()
     await expect(pane).toContainText('Hóa đơn gốc')
@@ -59,7 +62,9 @@ test('the sidebar queue badge and groups show invoices from the merchant API', a
 
   const queue = await railPanel(page, 'Hàng chờ duyệt')
   const groups = { red: 'Bị khóa: cần gỡ nguyên nhân', yellow: 'Cần bạn xem', green: 'Sạch, chờ bạn duyệt' } as const
-  await expect(queue.getByRole('listitem')).toHaveCount(pending.length)
+  // T18 lists unanalysed documents in their own section above the colour groups; only the colour groups are the queue.
+  const coloured = queue.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp(`^(${Object.values(groups).join('|')})$`) }) })
+  await expect(coloured.getByRole('listitem')).toHaveCount(pending.length, { timeout: 20_000 })
   for (const invoice of pending) {
     expect(invoice.severity).not.toBeNull()
     const group = queue.locator('section').filter({ has: page.getByRole('heading', { name: groups[invoice.severity!], exact: true }) })

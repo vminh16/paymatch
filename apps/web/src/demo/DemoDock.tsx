@@ -20,7 +20,6 @@ const INVESTIGATE_MS = Number(import.meta.env.VITE_DEMO_INVESTIGATE_MS || 300000
 // Only scenarios that arrive as an invoice can be sent here; card swipes and chat-only scams have their own flows.
 const SENDABLE = /^(inbox|bill_pay)/
 const COLOUR: Record<string, string> = { green: 'Xanh', yellow: 'Vàng', red: 'Đỏ' }
-const SETTLED: ApiInvoiceSummary['status'][] = ['new', 'investigating']
 export const OPEN_INVOICE_EVENT = 'paymatch.open-invoice'
 
 type Scenario = { template_id: string; title: string; expected_severity: 'green' | 'yellow' | 'red' | null; channel?: string; tenant_id?: string | null; tenant_name?: string | null }
@@ -68,8 +67,8 @@ export function DemoDock({ session, reload = () => window.location.reload() }: {
           landedAt ??= Date.now()
           setProgress({ jwt, title, phase: 'landed', invoices: items })
           void qc.invalidateQueries({ queryKey: ['invoices'] })
-          // Done only when every message or bill the scenario sent has landed and finished investigating.
-          if (pages.every((p) => p.items.length) && items.every((i) => !SETTLED.includes(i.status))) return
+          // In collection mode, new means received and waiting for the user command.
+          if (pages.every((p) => p.items.length) && items.every((i) => i.status !== 'investigating')) return
         }
       } catch { /* a failed poll is retried on the next tick */ }
       if (landedAt === null && Date.now() - started > WAIT_MS) return setProgress({ jwt, title, phase: 'timeout', invoices: [] })
@@ -171,7 +170,7 @@ export function DemoDock({ session, reload = () => window.location.reload() }: {
               {(progress.phase === 'failed' || progress.phase === 'unknown') && <p className="text-red">{progress.message}</p>}
               {progress.invoices.map((i) => (
                 <p key={i.invoice_id} className="mt-1 flex flex-wrap items-center gap-x-2">
-                  <span>{invoiceName(i)} · {vnd(i.total_vnd)} · {STATUS_LABEL[i.status]}{i.severity ? ` · ${COLOUR[i.severity]}` : ''}{SETTLED.includes(i.status) && progress.phase !== 'slow' ? ' · các trợ lý đang kiểm tra…' : ''}</span>
+                  <span>{invoiceName(i)} · {vnd(i.total_vnd)} · {STATUS_LABEL[i.status]}{i.severity ? ` · ${COLOUR[i.severity]}` : ''}{i.status === 'new' ? ' · chờ lệnh phân tích trong hội thoại' : i.status === 'investigating' && progress.phase !== 'slow' ? ' · các trợ lý đang kiểm tra…' : ''}</span>
                   <button className="underline" onClick={() => window.dispatchEvent(new CustomEvent(OPEN_INVOICE_EVENT, { detail: i.invoice_id }))}>Mở hóa đơn</button>
                 </p>
               ))}

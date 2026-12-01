@@ -455,3 +455,13 @@ T12b: `MerchantInvoice` thêm `rejection` tùy chọn nullable `{reason_code, at
 V2a: `MerchantSourcesResponse`, `SourceItem`, `DailyDigestResponse` được định nghĩa trong `core-merchant.yaml`; `DailyDigestInput` và `DailyDigestOutput` được định nghĩa trong `core-internal.yaml` (`V1ToolId` bổ sung `daily_digest`). `SourceItem` giữ toàn bộ chữ thô (`sender`, `title`, `content`) dưới dạng `UntrustedText` (`provenance = untrusted`) và không trộn số tiền tin cậy. `ProposedAction.kind` bổ sung `open_blocked_list`.
 
 T14: `QuestionSessionContext.purchase_order_id?` là đơn của hội thoại còn thấy được. `ConversationContext` chỉ có tối đa một trong invoice/order; core kiểm và trả lỗi field `context.purchase_order_id` nếu cả hai.
+
+### T18 — Lô phân tích trong hội thoại
+
+Các schema chỉ dành cho merchant ở `contracts/openapi/core-merchant.yaml`:
+`AnalysisProposal` (danh sách hóa đơn mới và số liệu do code dựng), `AnalysisRow`
+(kết quả hiện tại cùng tiến trình bot), `AnalysisBatch` (thành viên lô, tiến độ,
+danh sách ứng viên duyệt lô để preview kiểm lại), `ConversationAnalysis`
+(đề xuất và các lô của hội thoại). `core.conversations.analysis_batches` chỉ lưu
+thành viên và thời điểm; kết quả đọc từ jobs/invoices. Không thêm trường vào
+Message, Job, subject điều tra hoặc session của agent; không đổi schema chung.

@@ -2631,6 +2631,69 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /m/conversations/{conversation_id}/analysis:
+    parameters:
+      - name: conversation_id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      operationId: getConversationAnalysis
+      summary: Code-built proposal and durable batches in own coordinator conversation (owner/accountant)
+      responses:
+        '200':
+          description: No jobs are created by reading
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationAnalysis'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      operationId: startConversationAnalysis
+      summary: User command queues normal investigation for currently new invoices in caller scope
+      description: Owner/accountant only; code locks and selects new invoices, no model/client list. Empty or archived conversation, wrong context, no new invoices returns INVALID_STATE. Retry returns original batch.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EmptyInvoiceActionRequest'}
+      responses:
+        '202':
+          description: Stored membership and queued jobs, no payment instruction
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnalysisBatch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /m/conversations/{conversation_id}/analysis/events:
+    get:
+      operationId: streamConversationAnalysis
+      summary: One SSE multiplexes existing job progress for all stored batches of own conversation
+      description: Emits analysis.snapshot (ConversationAnalysis) initially and on job/invoice changes. Reconnect sends authoritative snapshot, cursors need no replay. Continues following payment after investigation finishes. Existing SSE settings apply.
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Full snapshots from stored jobs and invoices
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
   /m/events:
     get:
       operationId: streamTenantEvents
@@ -6768,3 +6831,76 @@ components:
           default: null
     DailyDigestResponse:
       $ref: ./core-internal.yaml#/components/schemas/DailyDigestOutput
+
+    AnalysisRow:
+      type: object
+      additionalProperties: false
+      required: [invoice_id, job_id, vendor_name, total_vnd, source_label, status, severity, job_status, bot_states, reason, auto_paid_vnd, primary_action]
+      properties:
+        invoice_id: {type: string}
+        job_id: {type: string}
+        vendor_name: {type: string}
+        total_vnd: {type: [integer, 'null']}
+        source_label: {type: string}
+        status: {$ref: '../schemas/invoice-status.schema.json'}
+        severity:
+          anyOf:
+            - {$ref: '../schemas/severity.schema.json'}
+            - {type: 'null'}
+        job_status: {$ref: '../schemas/job-status.schema.json'}
+        bot_states:
+          type: array
+          items:
+            type: object
+            required: [bot_id, state]
+            properties:
+              bot_id: {type: string}
+              state: {type: string}
+              severity: {type: [string, 'null']}
+        reason: {type: string}
+        auto_paid_vnd: {type: [integer, 'null']}
+        primary_action: {type: string}
+    AnalysisBatch:
+      type: object
+      additionalProperties: false
+      required: [batch_id, created_at, completed_count, total_count, rows, bulk_candidate_invoice_ids]
+      properties:
+        batch_id: {type: string}
+        created_at: {$ref: '../schemas/timestamp.schema.json'}
+        completed_count: {type: integer, minimum: 0}
+        total_count: {type: integer, minimum: 1}
+        rows:
+          type: array
+          items: {$ref: '#/components/schemas/AnalysisRow'}
+        bulk_candidate_invoice_ids:
+          type: array
+          description: Code-selected mandate-eligible completed invoices; existing bulk preview rechecks Gate before approval.
+          items: {type: string}
+    AnalysisProposal:
+      type: object
+      additionalProperties: false
+      required: [invoice_ids, count, total_vnd, unknown_amount_count, source_labels, summary, label]
+      properties:
+        invoice_ids:
+          type: array
+          items: {type: string}
+        count: {type: integer, minimum: 1}
+        total_vnd: {type: integer}
+        unknown_amount_count: {type: integer, minimum: 0}
+        source_labels:
+          type: array
+          items: {type: string}
+        summary: {type: string}
+        label: {type: string}
+    ConversationAnalysis:
+      type: object
+      additionalProperties: false
+      required: [proposal, batches]
+      properties:
+        proposal:
+          anyOf:
+            - {$ref: '#/components/schemas/AnalysisProposal'}
+            - {type: 'null'}
+        batches:
+          type: array
+          items: {$ref: '#/components/schemas/AnalysisBatch'}

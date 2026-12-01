@@ -2699,6 +2699,12 @@ class InboxToolMessage(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    about_this_invoice: Annotated[
+        bool | None,
+        Field(
+            description='Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.'
+        ),
+    ] = None
     message_id: Annotated[str, Field(pattern='^msg_[0-9A-HJKMNP-TV-Z]{26}$')]
     from_address: str
     received_at: Timestamp
@@ -2743,6 +2749,12 @@ class ChatToolThread(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    about_this_invoice: Annotated[
+        bool | None,
+        Field(
+            description='Code-computed (trusted) — the text names this invoice symbol/number or its exact total. Absent when no invoice is in scope; a missing flag never lowers a red code.'
+        ),
+    ] = None
     thread_id: str
     counterparty_phone: str
     counterparty_name: UntrustedText
@@ -3834,6 +3846,36 @@ class MerchantSourcesResponse(BaseModel):
 type DailyDigestResponse = DailyDigestOutput
 
 
+class BotState(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    bot_id: str
+    state: str
+    severity: str | None = None
+
+
+class JobStatus(StrEnum):
+    queued = 'queued'
+    running = 'running'
+    completed = 'completed'
+    failed = 'failed'
+
+
+class AnalysisProposal(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_ids: list[str]
+    count: Annotated[int, Field(ge=1)]
+    total_vnd: int
+    unknown_amount_count: Annotated[int, Field(ge=0)]
+    source_labels: list[str]
+    summary: str
+    label: str
+
+
 type StoreName = Annotated[str, Field(min_length=1)]
 
 
@@ -4501,6 +4543,52 @@ class SpendingLimitsOutput(BaseModel):
     daily_budget: Annotated[
         SpendingLimitsDailyBudget, Field(title='SpendingLimitsDailyBudget')
     ]
+
+
+class AnalysisRow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    job_id: str
+    vendor_name: str
+    total_vnd: int | None
+    source_label: str
+    status: InvoiceStatus
+    severity: Severity | None
+    job_status: JobStatus
+    bot_states: list[BotState]
+    reason: str
+    auto_paid_vnd: int | None
+    primary_action: str
+
+
+class AnalysisBatch(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    batch_id: str
+    created_at: Timestamp
+    completed_count: Annotated[int, Field(ge=0)]
+    total_count: Annotated[int, Field(ge=1)]
+    rows: list[AnalysisRow]
+    bulk_candidate_invoice_ids: Annotated[
+        list[str],
+        Field(
+            description='Code-selected mandate-eligible completed invoices; existing bulk preview rechecks Gate before approval.'
+        ),
+    ]
+
+
+class ConversationAnalysis(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    proposal: AnalysisProposal | None
+    batches: list[AnalysisBatch]
 
 
 type LinesModel = Annotated[list[MerchantPurchaseOrderLine], Field(min_length=1)]

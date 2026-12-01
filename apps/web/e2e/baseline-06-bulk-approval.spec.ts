@@ -1,6 +1,6 @@
 import type { ApprovalQueue, BatchPreview, Mandate } from '../src/api/operations'
 import { expect, test } from '@playwright/test'
-import type { ApiInvoice } from '../src/api/invoices'
+import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
 import { EXCLUDED } from '../src/labels'
 import { apiGet, signMandateMode, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, rightPane, scenario, shot, signIn, stepUp } from './baseline-helpers'
 
@@ -93,12 +93,22 @@ test.describe('with auto-pay off', () => {
 
 test('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
   await signIn(page)
-  // The green electricity bill (bill pay) is scheduled by the mandate for its due date; the cancel write is intercepted.
-  const [bill] = await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
-  await expect.poll(async () => (await apiGet<ApiInvoice>(page, `/m/invoices/${bill.invoice_id}`)).status, { timeout: 120_000, message: `EDGE_XML_EVN_EMPTY_DGIA is scheduled; the live agent produced ${bill.status}/${bill.severity}` }).toBe('scheduled')
-  // Open exactly the invoice this spec sent, by its id.
-  const path = `/m/invoices/${bill.invoice_id}`
+  // The analysis command includes the morning batch. EVN may already be settled (Treasury can propose today).
+  // Cancellation is a read/intercept test: select an actual future schedule, without changing another spec's invoice.
+  await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
+  const { today } = await apiGet<{ today: string }>(page, '/m/business-clock')
+  let scheduled: ApiInvoiceSummary | undefined
+  await expect.poll(async () => {
+    const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?status=scheduled&severity=green&limit=200')
+    scheduled = items.find((i) => i.scheduled_for && i.scheduled_for > today)
+    return !!scheduled
+  }, { timeout: 120_000, message: 'the analysed morning batch has a green future scheduled payment to cancel' }).toBe(true)
+  const path = `/m/invoices/${scheduled!.invoice_id}`
   const invoice = await apiGet<ApiInvoice>(page, path)
+  expect(invoice.status).toBe('scheduled')
+  expect(invoice.severity).toBe('green')
+  expect(invoice.approval).toMatchObject({ method: 'mandate', status: 'active' })
+  expect(invoice.payment?.status).not.toBe('settled')
   expect(invoice.allowed_actions, 'the scheduled bill can be cancelled').toContain('cancel_payment')
   const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
   await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))

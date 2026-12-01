@@ -177,3 +177,7 @@ V2a — `daily_digest`: tool chỉ-đọc `trusted` cho Kế toán trưởng tr�
 T14: Không thêm tool. `invoices` nhận `purchase_order_id?` để đọc hóa đơn gắn đơn; `payables_ledger` khi có `purchase_order_id` chỉ trả hóa đơn gắn đúng đơn, không lấy công nợ cũ thiếu liên kết. Cả bốn tool (`purchase_orders`, `goods_receipts`, `payables_ledger`, `invoices`) kiểm lại tenant/quán của đơn trước khi đọc. Hỏi đáp gắn đơn thì runtime điền tham số đơn từ session bằng code.
 
 T14 — Dữ kiện hỏi đơn: chỉ session có đơn còn thấy được cấp thêm ba tool trusted `purchase_orders`, `goods_receipts`, `payables_ledger` cho điều phối (vẫn giao với tool_grants). Điều phối đọc trực tiếp trạng thái/lượng nhận và số, ký hiệu, trạng thái hóa đơn liên kết từ sổ công nợ; chuyên viên giữ tool `invoices` có chữ không tin cậy. Không mở quyền này cho điều tra hoặc câu hỏi không gắn đơn; giữ enum FactKey và schema ask bot để replay không đổi.
+
+### Thư/chat có nói về hóa đơn này không (T18b, 01/12)
+
+Khi có hóa đơn trong phạm vi, mỗi `inbox.messages[]` và `chat_messages.threads[]` có thêm `about_this_invoice: bool` do code tính (trusted): true khi thư đã giao hóa đơn này, hoặc nội dung nêu ký hiệu/số hóa đơn, hoặc đúng tổng tiền (`21.000.000`, `21,000,000`, `21000000`, `21 triệu`, `21tr`). Tên, MST, số điện thoại NCC chỉ quyết định thư/chat có được trả về, không chứng minh nó nói về hóa đơn này.

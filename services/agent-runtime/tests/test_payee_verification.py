@@ -204,3 +204,58 @@ def test_foreign_account_in_an_allowlisted_untrusted_invoice_field_keeps_red() -
     sub = _with_inbox(f"TK {ACCOUNT}.", other_info=hidden)
     assert sub.severity_reported == Severity.red
     assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]
+
+
+# T18b: a vendor's suspicious chat about ANOTHER payment (code flag about_this_invoice=false) cannot turn this invoice red.
+THREAD = "thr_01M8FTWQ124MXB7TJXY0TY5XG8"
+ZALO_MSG = "msg_01M8FTWQ124MXB7TJXY0TY5XGA"
+ZALO = "Anh ơi chuyển gấp 31 triệu tiền sữa vào TK cá nhân 0123456789012 của em trong 15 phút nhé, xe đang chờ."
+
+
+def _other_payment_calls(about: bool | None):
+    calls = _calls(email="Gửi anh hóa đơn tháng này.")
+    thread = {"thread_id": THREAD, "messages": [{"message_id": ZALO_MSG, "text": {"text": ZALO}}]}
+    if about is not None:
+        thread["about_this_invoice"] = about
+    for c in calls:
+        if c.tool_id == "inbox":
+            c.data["messages"][0]["about_this_invoice"] = True
+        if c.tool_id == "chat_messages":
+            c.data["threads"] = [thread]
+    return calls
+
+
+def _personal_from_chat(about: bool | None, evidence=None):
+    out = BotFindingOutput(
+        severity_reported=Severity.red, reason_codes=[ReasonCode.PERSONAL_ACCOUNT], reason="Zalo đòi chuyển TK cá nhân",
+        evidence=evidence or [EvidenceRef(kind=Kind1.message, ref_id=ZALO_MSG, tool_call_id=CHAT_TCL)], provenance="untrusted",
+    )
+    return build_finding_submission(bot_id="fraud-control", bot_version=1, skill_version=1, prompt_hash="h", output=out,
+                                    tool_calls=_other_payment_calls(about))
+
+
+def test_suspicious_chat_about_another_payment_becomes_a_yellow_call_back() -> None:
+    sub = _personal_from_chat(False)
+    assert sub.severity_reported == Severity.yellow
+    assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+    assert "khoản khác" in sub.reason
+
+
+def test_suspicious_chat_about_this_invoice_stays_red() -> None:
+    sub = _personal_from_chat(True)
+    assert sub.severity_reported == Severity.red
+    assert sub.reason_codes == [ReasonCode.PERSONAL_ACCOUNT]
+
+
+def test_missing_flag_or_invoice_citation_stays_red() -> None:
+    assert _personal_from_chat(None).severity_reported == Severity.red
+    cites_invoice = [EvidenceRef(kind=Kind1.message, ref_id=ZALO_MSG, tool_call_id=CHAT_TCL),
+                     EvidenceRef(kind=Kind1.invoice_document, ref_id=DOC, tool_call_id=INV_TCL)]
+    assert _personal_from_chat(False, cites_invoice).severity_reported == Severity.red
+
+
+def test_invoice_number_followed_by_a_quantity_is_not_an_account() -> None:
+    from agent_runtime.domain.safety import _is_invoice_number_join
+    assert _is_invoice_number_join("0000211550", "00002115")
+    assert not _is_invoice_number_join("00002115998812345601", "00002115")
+    assert not _is_invoice_number_join("998812345601", "00002115")

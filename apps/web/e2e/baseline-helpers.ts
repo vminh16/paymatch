@@ -106,6 +106,8 @@ export async function expectLiveInvestigation(page: Page) {
     },
   })
   expect(upload.status()).toBe(202)
+  // The upload bypassed the app; in collection mode no job event refreshes the list, so reload like a returning user.
+  await page.reload()
 
   // Record transient rows before the refreshed invoice replaces the investigation section.
   const activity = await page.evaluateHandle(() => {
@@ -130,6 +132,8 @@ export async function expectLiveInvestigation(page: Page) {
   const panel = await railPanel(page, 'Hóa đơn')
   await panel.getByRole('button').filter({ hasText: number }).click()
   const pane = rightPane(page, 'Hóa đơn')
+  // Open the invoice with the observer attached before starting work, so effects specs still see every bot.
+  await analyseNewInvoices(page)
   await expect(pane.locator('[aria-live="polite"]').first()).toBeVisible()
   await shot(page, '20-investigation-running')
   const invoiceHeader = pane.locator(':scope > header + div > div').first()
@@ -199,6 +203,11 @@ export async function scenario(page: Page, templateId: string): Promise<ApiInvoi
   let items: ApiInvoiceSummary[] = []
   await expect.poll(async () => {
     const pages = await Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
+    return pages.every((p) => p.items.length)
+  }, { timeout: 60_000, message: `${templateId} landed` }).toBe(true)
+  await analyseNewInvoices(page)
+  await expect.poll(async () => {
+    const pages = await Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
     items = pages.flatMap((p) => p.items)
     return pages.every((p) => p.items.length) && items.every((i) => i.status !== 'new' && i.status !== 'investigating')
   }, { timeout: 600_000, intervals: [2_000, 5_000], message: `${templateId} landed and finished investigating` }).toBe(true)
@@ -229,4 +238,20 @@ export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_fir
   await pane.getByRole('button', { name: /Xác thực và lưu phiên bản/ }).click()
   await stepUp(page, pane)
   await expect(pane.getByRole('status')).toHaveText(/Đã lưu phiên bản \d+\./)
+}
+
+// The demo tenant collects documents and waits for the user's command (T18); specs give that command the way the chat does.
+let commandConversation: string | null = null
+export async function analyseNewInvoices(page: Page) {
+  const headers = async () => ({ Authorization: `Bearer ${await jwtOf(page)}`, 'Idempotency-Key': randomUUID() })
+  if (!commandConversation) {
+    const created = await page.request.post('/m/conversations', { headers: await headers(), data: { title: 'Phân tích hóa đơn mới', context: null } })
+    expect(created.ok(), `create conversation -> ${created.status()}`).toBeTruthy()
+    commandConversation = (await created.json()).conversation_id as string
+    const asked = await page.request.post(`/m/conversations/${commandConversation}/messages`, { headers: await headers(), data: { text: 'Hôm nay có gì?' } })
+    expect(asked.ok(), `ask -> ${asked.status()}`).toBeTruthy()
+  }
+  const started = await page.request.post(`/m/conversations/${commandConversation}/analysis`, { headers: await headers(), data: {} })
+  // 409 means nothing is waiting: the tenant analyses on arrival, or the invoice was already analysed.
+  expect([202, 409], `start analysis -> ${started.status()}`).toContain(started.status())
 }

@@ -107,6 +107,35 @@ def _mentions_invoice(
     return bool(norm) and re.search(rf"(?<!\d)0*{re.escape(norm)}(?!\d)", haystack) is not None and len(norm) >= 3
 
 
+def _amount_forms(total_vnd: int) -> list[str]:
+    """Written forms of an amount: 21.000.000 / 21,000,000 / 21000000, and 21 triệu / 21tr when it is whole or .5 millions."""
+    forms = [f"{total_vnd:,}".replace(",", "."), f"{total_vnd:,}", str(total_vnd)]
+    millions = total_vnd / 1_000_000
+    if total_vnd >= 1_000_000 and (millions * 10).is_integer():
+        m = f"{millions:g}"
+        forms += [rf"{re.escape(m)}\s*(?:triệu|tr)\b", rf"{re.escape(m.replace('.', ','))}\s*(?:triệu|tr)\b"]
+    return forms
+
+
+def is_about_invoice(text: str, *, invoice_symbol: str | None, invoice_number: str | None, invoice_number_norm: str | None,
+                     total_vnd: int | None) -> bool:
+    """Code-computed `about_this_invoice` (T18b): the text names this invoice's symbol/number or states its exact total.
+
+    The vendor's name, tax id or phone only decides that a message is returned, never that it is about this invoice.
+    """
+    haystack = text.lower()
+    if _mentions_invoice(haystack, invoice_symbol=invoice_symbol, invoice_number=invoice_number,
+                         invoice_number_norm=invoice_number_norm, seller_tax_id=None):
+        return True
+    if not total_vnd:
+        return False
+    total_vnd = int(total_vnd)
+    plain = [re.escape(f) for f in _amount_forms(total_vnd)[:3]]
+    spoken = _amount_forms(total_vnd)[3:]
+    return any(re.search(rf"(?<![\d.,]){f}(?![\d]|[.,]\d)", haystack) for f in plain) or any(
+        re.search(rf"(?<![\d.,]){f}", haystack) for f in spoken)
+
+
 def _mentions_vendor(haystack: str, *, vendor_name: str | None, vendor_email: str | None) -> bool:
     """The vendor's FULL name (without legal form) or its registered email brand (domain root), diacritics-folded.
 
