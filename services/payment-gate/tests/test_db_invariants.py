@@ -1219,3 +1219,19 @@ def test_db_demo_reset_function_guards_marker_role_and_in_flight_payments(db_env
             assert conn.execute("SELECT count(*) FROM ledger.payment_intents").fetchone()[0] == 1
     finally:
         _set_demo_marker(admin_url, False)
+
+
+def test_t13_verified_account_callback_does_not_invent_cross_alert(db_env):
+    admin_url, _, _, service, _, _, _ = db_env
+    _seed_invoice_and_approval(admin_url, invoice_id=INV_COFFEE, approval_id=APV_01,
+                              amount_vnd=26_500_000, method='single', status='pending_approval', severity='yellow')
+    with psycopg.connect(admin_url) as conn:
+        conn.execute("UPDATE core.invoices SET reason_codes = ARRAY['PAYEE_VERIFICATION_REQUIRED'], verification_required = TRUE WHERE invoice_id = %s", (INV_COFFEE,))
+        assert conn.execute('SELECT count(*) FROM risk.cross_alerts').fetchone()[0] == 0
+    result = service.evaluate_invoice_policy(invoice_id=INV_COFFEE, tenant_id=TENANT_A)
+    assert result.decision.value == 'REQUIRE_APPROVAL'
+    assert result.verification_required
+    assert [method.value for method in result.allowed_methods] == ['single']
+    codes = {reason.code.value for reason in result.reasons}
+    assert 'PAYEE_VERIFICATION_REQUIRED' in codes
+    assert 'CROSS_ALERT_UNVERIFIED' not in codes

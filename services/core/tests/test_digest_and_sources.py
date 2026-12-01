@@ -803,3 +803,9 @@ def test_http_sources_and_digest_honest_503_and_validation():
     r_sm_dig = client.get("/m/digest", headers=_token(keys, role="store_manager", store_ids=["sto_1"]))
     assert r_sm_dig.status_code == 200
     assert r_sm_dig.json()["due_vs_balance"]["wallet_balance_vnd"] is None
+
+
+def test_every_gate_reason_has_a_digest_label():
+    from paymatch_contracts.schemas.gate_reason_schema import Code
+    from core.merchant.domain.digest import GATE_REASON_LABELS
+    assert {c.value for c in Code} <= set(GATE_REASON_LABELS)

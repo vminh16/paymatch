@@ -244,7 +244,7 @@ def _check_auto_pay_conditions(
             GateReasonItem(
                 code=GateReasonCode.VENDOR_SUSPENDED,
                 layer=GateReasonLayer.mandate,
-                detail="Nhà cung cấp đang bị tạm loại khỏi danh sách tự chi (QT-03).",
+                detail="Nhà cung cấp đang bị tạm loại khỏi danh sách tự chi.",
             )
         )
 
@@ -500,16 +500,18 @@ def evaluate_invoice(
             GateReasonItem(
                 code=GateReasonCode.APPROVAL_MISSING,
                 layer=GateReasonLayer.hard_rule,
-                detail="Hóa đơn gắn PO có cọc tạm giữ (escrow) cần Chủ chuỗi duyệt giải ngân.",
+                detail="Hóa đơn gắn PO có cọc tạm giữ cần Chủ chuỗi duyệt giải ngân.",
             )
         ]
         if verification_required:
             req_reasons.insert(
                 0,
                 GateReasonItem(
-                    code=GateReasonCode.CROSS_ALERT_UNVERIFIED,
+                    code=(GateReasonCode.CROSS_ALERT_UNVERIFIED
+                          if risk_signals.cross_alert_hits or "CROSS_ALERT_HIT" in invoice.reason_codes
+                          else GateReasonCode.PAYEE_VERIFICATION_REQUIRED),
                     layer=GateReasonLayer.hard_rule,
-                    detail="Hóa đơn khớp cảnh báo chéo và bắt buộc xác minh gọi lại SĐT lưu sẵn.",
+                    detail="Cần xác minh gọi lại số điện thoại lưu sẵn trước khi duyệt chi.",
                 ),
             )
         return EvaluationResult(
@@ -529,9 +531,11 @@ def evaluate_invoice(
     if verification_required:
         req_reasons.append(
             GateReasonItem(
-                code=GateReasonCode.CROSS_ALERT_UNVERIFIED,
+                code=(GateReasonCode.CROSS_ALERT_UNVERIFIED
+                          if risk_signals.cross_alert_hits or "CROSS_ALERT_HIT" in invoice.reason_codes
+                          else GateReasonCode.PAYEE_VERIFICATION_REQUIRED),
                 layer=GateReasonLayer.hard_rule,
-                detail="Hóa đơn khớp cảnh báo chéo nên không được tự chi và bắt buộc xác minh gọi lại.",
+                detail="Cần xác minh gọi lại số điện thoại lưu sẵn; không được tự chi.",
             )
         )
 
@@ -723,7 +727,7 @@ def validate_intent_authorization(
             GateReasonItem(
                 code=GateReasonCode.CHANNEL_NOT_ALLOWED,
                 layer=GateReasonLayer.hard_rule,
-                detail="Hóa đơn gắn PO đang có cọc tạm giữ (escrow) chỉ được chi qua giải ngân escrow.",
+                detail="Hóa đơn gắn PO đang có cọc tạm giữ chỉ được chi qua giải ngân cọc tạm giữ.",
             )
         )
 
@@ -846,9 +850,11 @@ def validate_intent_authorization(
             if approval.verification is None or not approval.verification.is_confirmed():
                 deny_reasons.append(
                     GateReasonItem(
-                        code=GateReasonCode.CROSS_ALERT_UNVERIFIED,
+                        code=(GateReasonCode.CROSS_ALERT_UNVERIFIED
+                              if risk_signals.cross_alert_hits or "CROSS_ALERT_HIT" in invoice.reason_codes
+                              else GateReasonCode.PAYEE_VERIFICATION_REQUIRED),
                         layer=GateReasonLayer.hard_rule,
-                        detail="Hóa đơn khớp cảnh báo chéo nhưng approval chưa có xác minh gọi lại SĐT lưu sẵn.",
+                        detail="Lượt duyệt chưa có xác minh gọi lại số điện thoại lưu sẵn.",
                     )
                 )
 
@@ -1058,7 +1064,7 @@ def evaluate_escrow_hold(
         GateReasonItem(
             code=GateReasonCode.APPROVAL_MISSING,
             layer=GateReasonLayer.hard_rule,
-            detail="Tạo cọc tạm giữ (escrow) luôn cần Chủ chuỗi duyệt đơn lẻ xác thực mạnh.",
+            detail="Tạo cọc tạm giữ luôn cần Chủ chuỗi duyệt đơn lẻ xác thực mạnh.",
         )
     ]
     if verification_required:
@@ -1463,9 +1469,11 @@ def validate_escrow_release(
         ):
             deny_reasons.append(
                 GateReasonItem(
-                    code=GateReasonCode.CROSS_ALERT_UNVERIFIED,
+                    code=(GateReasonCode.CROSS_ALERT_UNVERIFIED
+                          if risk_signals.cross_alert_hits or (release_invoice is not None and "CROSS_ALERT_HIT" in release_invoice.reason_codes)
+                          else GateReasonCode.PAYEE_VERIFICATION_REQUIRED),
                     layer=GateReasonLayer.hard_rule,
-                    detail="Hóa đơn giải ngân khớp cảnh báo chéo nhưng approval chưa có xác minh gọi lại.",
+                    detail="Lượt duyệt giải ngân chưa có xác minh gọi lại số điện thoại lưu sẵn.",
                 )
             )
 

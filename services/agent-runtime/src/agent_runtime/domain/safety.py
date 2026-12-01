@@ -716,12 +716,12 @@ def build_finding_submission(
     if not verified_codes:
         verified_codes = [ReasonCode.BOT_INVALID_OUTPUT]
         severity = Severity.yellow
-        note = " [Mã lý do không hợp lệ hoặc thiếu bằng chứng tích cực cho mã đỏ.]"
+        note = " Chưa đủ bằng chứng để kết luận; cần kiểm tra lại."
         reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
     elif dropped_any and verified_codes == [ReasonCode.OK]:
         verified_codes = [ReasonCode.BOT_INVALID_OUTPUT]
         severity = Severity.yellow
-        note = " [Đã loại mã lý do ngoài phạm vi hoặc thiếu bằng chứng tích cực.]"
+        note = " Một số nhận định chưa có căn cứ phù hợp; cần kiểm tra lại."
         reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
 
     # Sync severity floor with surviving reason codes

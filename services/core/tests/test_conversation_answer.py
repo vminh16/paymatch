@@ -116,3 +116,29 @@ def test_adjacent_xml_tags_do_not_join_internal_tokens_and_bypass_labels():
         labels={'procurement':'Kiểm soát mua hàng'})
     assert 'PRICE_ABOVE_CONTRACT' not in text and 'procurement' not in text
     assert 'Kiểm soát mua hàng' in text
+
+
+def test_t13_cited_business_names_keep_sizes_but_unbacked_amounts_stay_masked():
+    names = ['Ly nhựa PP 500ml đáy bằng', 'Ly nhựa PP 500 ml đáy bằng']
+    for name in names:
+        result = verify_answer(_answer(f'Tuần này: {name}; phải trả 500 đồng.',
+            [{'tool_call_id': TC_SPEND, 'values': [name]}],
+            [{'columns': ['Mặt hàng'], 'rows': [[name]], 'tool_call_id': TC_SPEND}]),
+            {TC_SPEND: {'item_name': name}})
+        assert result.text == f'Tuần này: {name}; phải trả [?] đồng.'
+        assert result.tables[0]['rows'] == [[name]]
+        assert result.unverified_values == ['500']
+
+
+def test_t13_partial_cited_name_does_not_verify_a_different_unit():
+    result = verify_answer(_answer('Ly 500 mlX', [{'tool_call_id':TC_SPEND, 'values':['Ly 500 ml']}]),
+                           {TC_SPEND:{'item_name':'Ly 500 ml'}})
+    assert result.text == 'Ly [?] mlX'
+
+
+def test_t13_table_title_keeps_sourced_product_size_and_checks_other_numbers():
+    name = 'Ly nhựa PP 500ml đáy bằng'
+    result = verify_answer(_answer('', [], [{'title':name+'; tổng 700 đồng', 'columns':['Mặt hàng'],
+        'rows':[[name]], 'tool_call_id':TC_SPEND}]), {TC_SPEND:{'item_name':name}})
+    assert result.tables[0]['title'] == name+'; tổng [?] đồng'
+    assert result.unverified_values == ['700']

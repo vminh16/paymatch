@@ -178,3 +178,10 @@ it('does not restore a private draft when a late conflict arrives after sign-out
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(Object.keys(sessionStorage).filter(key => key.startsWith('paymatch.manual.'))).toEqual([])
 })
+
+it('T13 preserves the PDF viewer and download while XML labels change', async () => {
+  show('accountant')
+  expect(await screen.findByTitle('Chứng từ gốc')).toHaveAttribute('src', 'blob:document')
+  expect(screen.getByRole('link', {name:'Tải chứng từ gốc'})).toHaveAttribute('download', 'chung-tu-goc.pdf')
+  expect(screen.queryByText('Địa chỉ sử dụng:')).toBeNull()
+})

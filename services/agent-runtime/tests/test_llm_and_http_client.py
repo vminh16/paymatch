@@ -292,6 +292,8 @@ def test_b2_drops_unowned_reason_codes_but_keeps_judgement_red_without_evidence(
     )
     assert sub1.severity_reported.value == "yellow"
     assert [c.value for c in sub1.reason_codes] == ["BOT_INVALID_OUTPUT"]
+    assert "Chưa đủ bằng chứng để kết luận; cần kiểm tra lại." in sub1.reason
+    assert "Mã lý do" not in sub1.reason
 
     # Case 2: fraud-control emits HIDDEN_INSTRUCTION (red) with NO evidence -> stays red, never approvable yellow
     no_ev_red = BotFindingOutput(

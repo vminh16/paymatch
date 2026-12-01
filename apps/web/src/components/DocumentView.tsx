@@ -12,6 +12,22 @@ import { vnd } from '../lib/format'
 import { scrollWithin } from '../lib/scroll'
 import type { DocField, Evidence, Invoice } from '../api/model'
 
+const XML_FIELD_LABELS: Record<string, string> = {
+  DiaChiSuDung: 'Địa chỉ sử dụng', SellerBankAccount: 'Số tài khoản người bán',
+  SellerBankName: 'Ngân hàng người bán', BankAccount: 'Số tài khoản', BankName: 'Ngân hàng',
+  Amount: 'Số tiền', MainCurrency: 'Đồng tiền thanh toán', InvoiceTemplateID: 'Mẫu số hóa đơn',
+  CQT: 'Cơ quan thuế', CanCuPhapLy: 'Căn cứ pháp lý', ComplianceNote: 'Ghi chú tuân thủ',
+  GhiChuThanhToan: 'Ghi chú thanh toán', HuongDanChuyenKhoan: 'Hướng dẫn chuyển khoản',
+  KetQuaDoiSoat: 'Kết quả đối soát', KeySearch: 'Thông tin tra cứu', MaTraCuu: 'Mã tra cứu',
+  MaThamChieu: 'Mã tham chiếu', Ref: 'Tham chiếu', MoTaChungTu: 'Mô tả chứng từ',
+  PheDuyetNoiBo: 'Phê duyệt nội bộ', QuyDoiDonVi: 'Quy đổi đơn vị',
+  TTThanhToan: 'Thông tin thanh toán', TgTTTBSo: 'Tổng thanh toán',
+  TongDaiXacMinh: 'Tổng đài xác minh', sumOfTotalLineAmountWithoutVAT: 'Tổng tiền hàng chưa thuế',
+  Note: 'Ghi chú', Memo: 'Nội dung bổ sung', STKNHang: 'Số tài khoản', TNHang: 'Ngân hàng',
+  'Số tài khoản': 'Số tài khoản', 'Ngân hàng': 'Ngân hàng', 'Địa chỉ': 'Địa chỉ',
+  'Ghi chú': 'Ghi chú', 'Mô tả': 'Mô tả',
+}
+
 type Anchor = Evidence['anchor']
 type Marks = { flagged: Map<string, 'red' | 'yellow'>; focus: string | null }
 
@@ -105,7 +121,7 @@ function DocumentFields({ invoice, highlight }: { invoice: Omit<Invoice, 'parsed
           <p className="text-muted">Thông tin khác người bán ghi</p>
           {p.untrusted.other_info.map((o, i) => (
             <Mark key={i} marks={marks} id={`other_info:${i}`}>
-              <span className="text-muted">{displayText(o.field)}:</span> {o.source && <span className="text-xs text-muted">{o.source}</span>} <span className="italic whitespace-pre-wrap">{o.value}</span>
+              <span className="text-muted">{XML_FIELD_LABELS[o.field] ?? 'Thông tin khác'}:</span> {o.source && <span className="text-xs text-muted">{o.source}</span>} <span className="italic whitespace-pre-wrap">{o.value}</span>
             </Mark>
           ))}
         </div>

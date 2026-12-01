@@ -524,8 +524,10 @@ describe('console C1-C3 wired to real backend API', () => {
     render(<App />)
     const navLead = await signInAs(CHECKER.name)
     expect(await screen.findByText(/^Gỡ ngắt khẩn cấp:/)).toBeInTheDocument()
+    expect(screen.getByText(/^Gỡ ngắt khẩn cấp:/)).not.toHaveTextContent('toàn mạng toàn mạng')
     fireEvent.click(navLead.getByRole('button', { name: /^Ngắt khẩn cấp/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Duyệt gỡ' }))
+    expect(screen.getByText(/Gỡ xong,/)).not.toHaveTextContent('toàn mạng toàn mạng')
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận gỡ' }))
     await waitFor(() => {
       expect(screen.getByText(/Không có ngắt nào đang bật/)).toBeInTheDocument()

@@ -184,7 +184,7 @@ function EngagedRow({ k }: { k: KillSwitch }) {
         {dialog === 'approve' && req && (
           <Dialog title="Duyệt gỡ ngắt khẩn cấp" onClose={() => setDialog(null)}>
             <div className="mt-3 border-l-2 border-red py-0.5 pl-3 text-[13.5px] text-red">
-              Gỡ xong, {SCOPE[k.scope].label.toLowerCase()} {ksTargetLabel(k)} hoạt động lại ngay ở cổng thanh toán.
+              Gỡ xong, {SCOPE[k.scope].label.toLowerCase()}{k.scope === 'auto_pay_global' ? '' : ` ${ksTargetLabel(k)}`} hoạt động lại ngay ở cổng thanh toán.
             </div>
             <p className="mt-3 text-[13.5px]">{req.maker_name ?? 'Nhân viên rủi ro'} đề xuất: “{req.reason}”</p>
             {approveErr && <p role="alert" className="mt-2 text-[13px] text-red">{approveErr}</p>}

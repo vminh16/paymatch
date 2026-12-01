@@ -3151,3 +3151,46 @@ def test_brief_outdated_orders_equal_business_timestamps_by_id(invoice_actions, 
         conn.execute(finding_sql, (new_id("fnd"), TENANT_A, invoice_id, reason, now))
     stale = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
     assert "Tờ trình viết trước kết luận mới" in stale["brief_outdated"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize('method,expected', [('mandate', 'Đã tự duyệt theo quy tắc chi tiền.'), ('single', 'Đã được Chủ chuỗi duyệt.')])
+def test_t13_paid_brief_and_treasury_follow_recorded_approval(invoice_actions, seeded_db, fixed_clock, method, expected):
+    from psycopg.types.json import Jsonb
+    client, invoice_id, headers = invoice_actions
+    reason = 'Đủ chứng từ. Đề xuất chuyển Chủ chuỗi xem xét duyệt theo quy trình.'
+    now = fixed_clock.now()
+    with seeded_db.connect() as conn:
+        job = conn.execute('SELECT job_id, attempt FROM core.jobs WHERE invoice_id = %s', (invoice_id,)).fetchone()
+        conn.execute("UPDATE core.jobs SET status = 'completed', completed_at = %s WHERE job_id = %s", (now, job['job_id']))
+        conn.execute("UPDATE core.invoices SET status = 'paid' WHERE invoice_id = %s", (invoice_id,))
+        conn.execute(
+            """INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+               channel, intent_hash, method, approver_user_id)
+               SELECT %s, i.tenant_id, i.invoice_id, 'consumed', i.total_vnd, va.vendor_account_id,
+               'bank_transfer', %s, %s, %s FROM core.invoices i JOIN core.vendor_accounts va
+               ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+               WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1""",
+            (new_id('apv'), 'a'*64, method, OWNER_A, invoice_id),
+        )
+        text = Jsonb({'text':reason, 'provenance':'untrusted', 'source':'bot_reason'})
+        conn.execute(
+            """INSERT INTO core.findings (finding_id, tenant_id, job_id, invoice_id, attempt, bot_id, bot_version,
+            skill_version, prompt_hash, severity, severity_reported, reason_codes, reason, evidence, provenance, created_at)
+            VALUES (%s, %s, %s, %s, %s, 'treasury', 1, 1, 'fake', 'green', 'green', ARRAY['OK'], %s, '[]', 'untrusted', %s)""",
+            (new_id('fnd'), TENANT_A, job['job_id'], invoice_id, job['attempt'], text, now),
+        )
+        conn.execute(
+            """INSERT INTO core.briefs (brief_id, tenant_id, job_id, invoice_id, lines, model, prompt_hash, created_at)
+            VALUES (%s, %s, %s, %s, %s, 'fake', 'fake', %s)""",
+            (new_id('brf'), TENANT_A, job['job_id'], invoice_id, Jsonb([text.obj]), now),
+        )
+    detail = client.get(f'/m/invoices/{invoice_id}', headers=headers['owner'])
+    assert detail.status_code == 200, detail.text
+    assert expected in detail.json()['brief']['lines'][0]['text']
+    findings = client.get(f'/m/invoices/{invoice_id}/findings', headers=headers['owner'])
+    assert findings.status_code == 200, findings.text
+    assert expected in next(f for f in findings.json() if f['bot_id'] == 'treasury')['reason']['text']
+    with seeded_db.connect() as conn:
+        stored = conn.execute("SELECT reason FROM core.findings WHERE invoice_id = %s AND bot_id = 'treasury'", (invoice_id,)).fetchone()
+        assert stored['reason']['text'] == reason

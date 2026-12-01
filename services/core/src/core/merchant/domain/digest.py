@@ -35,6 +35,7 @@ GATE_REASON_LABELS: dict[str, str] = {
     "ABOVE_PER_INVOICE_LIMIT": "Vượt hạn mức tự chi cho mỗi hóa đơn",
     "ABOVE_DAILY_LIMIT": "Vượt hạn mức tự chi trong ngày",
     "CROSS_ALERT_UNVERIFIED": "Có cảnh báo chéo cần gọi lại xác minh trước khi chi",
+    "PAYEE_VERIFICATION_REQUIRED": "Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi chi",
     "OFFICIAL_FRAUD_LIST": "Thuộc danh sách cảnh báo gian lận chính thức",
     "KILL_SWITCH": "Đang tạm dừng thanh toán theo lệnh ngắt khẩn cấp",
     "POLICY_UNAVAILABLE": "Chưa đọc được chính sách kiểm soát thanh toán",

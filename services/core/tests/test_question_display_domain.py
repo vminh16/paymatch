@@ -84,11 +84,99 @@ def test_business_atoms_are_unchanged(text):
     assert humanize_question_text(text) == text
 
 
-def test_ordinary_bot_words_survive_and_identifier_cells_map():
-    assert humanize_question_text('tax procurement treasury', labels={'tax':'Thuế riêng','procurement':'Thu mua riêng','treasury':'Thủ quỹ riêng'}) == 'tax procurement treasury'
+def test_bot_ids_use_catalog_labels_in_prose_and_identifier_cells():
+    assert humanize_question_text('tax procurement treasury', labels={'tax':'Thuế riêng','procurement':'Thu mua riêng','treasury':'Thủ quỹ riêng'}) == 'Thuế Thu mua Thủ quỹ'
     answer = humanize_question_answer({'text':'tax procurement treasury', 'tables':[{'columns':['Bot'], 'rows':[['tax'], ['treasury']]}]})
     assert answer['tables'][0]['rows'] == [['Thuế'], ['Thủ quỹ']]
 
 def test_system_sentences_use_vietnamese_for_known_diagnostics():
     text = humanize_question_text('invoice_account_match: not_in_registry; delta_pct; out_of_range; mức độ green; Payment Gate')
     assert text == 'Đối chiếu tài khoản hóa đơn: không có trong danh bạ; chênh lệch phần trăm; ngoài mức thông thường; mức độ xanh; cổng thanh toán PayMatch'
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('Tạm dừng tự chi (QT-03).', 'Tạm dừng tự chi.'),
+    ('(red: 0/yellow: 1)', '(đỏ: 0/vàng: 1)'),
+    ('Bot tax và bot procurement; Treasury; Payment Policy Preview',
+     'Bot Thuế và bot Thu mua; Thủ quỹ; Kiểm tra điều kiện thanh toán'),
+    ('duplicate_of: không có; delta 0%; 100 VND; severity green; cờ gian lận là false',
+     'Hóa đơn gốc bị trùng: không có; chênh lệch 0%; 100 đồng; mức độ xanh; không có dấu hiệu gian lận'),
+    ('Kịch bản F12: tăng 21.739130%.', 'Hóa đơn đang xem: tăng 21,7%.'),
+])
+def test_t13_demo_diagnostics_are_readable(text, expected):
+    assert humanize_question_text(text).strip() == expected
+
+
+def test_t13_business_names_survive_diagnostic_projection():
+    name = 'Ly nhựa PP 500ml đáy bằng'
+    assert humanize_question_text(name, business_names=(name,)) == name
+    assert humanize_question_text('Mua tax procurement F12', business_names=('tax procurement F12',)) == 'Mua tax procurement F12'
+
+
+def test_t13_finding_and_brief_approval_sentence_follows_recorded_method():
+    from core.merchant.domain.finding_display import finding_display_text
+    text = 'Đã kiểm đủ chứng từ; yêu cầu Chủ chuỗi duyệt trước khi chi.'
+    assert finding_display_text(text, approval_method='mandate') == 'Đã kiểm đủ chứng từ. Đã tự duyệt theo quy tắc chi tiền.'
+    assert finding_display_text(text, approval_method='single') == 'Đã kiểm đủ chứng từ. Đã được Chủ chuỗi duyệt.'
+    assert finding_display_text(text) == text
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('Cảnh báo từ tax (yellow: VAT_DEDUCTION_RISK).', 'Cảnh báo từ Thuế (vàng: Rủi ro khấu trừ thuế GTGT).'),
+    ('tax: đã tra cứu; procurement: đã tra cứu.', 'Thuế: đã tra cứu; Thu mua: đã tra cứu.'),
+    ('Hóa đơn F12 cần gọi lại.', 'Hóa đơn cần gọi lại.'),
+    ('[Mã lý do không hợp lệ hoặc thiếu bằng chứng tích cực cho mã đỏ.]', 'Chưa đủ bằng chứng để kết luận; cần kiểm tra lại.'),
+])
+def test_t13_stored_fallbacks_use_readable_labels(text, expected):
+    assert humanize_question_text(text).strip() == expected
+
+
+def test_t13_percent_rounding_preserves_product_names_and_structural_citations():
+    name = 'Dung dịch 21.739130% loại tax'
+    result = humanize_question_answer({
+        'text': f'{name}: đơn giá tăng 21.739130%.',
+        'tables': [{'columns':['Mặt hàng','Chênh lệch'], 'rows':[[name,'21.739130%']]}],
+        'citations':[{'tool_call_id':'tcl_original', 'values':['21.739130%']}],
+    })
+    assert result['text'] == f'{name}: đơn giá tăng 21,7%.'
+    assert result['tables'][0]['rows'] == [[name,'21,7%']]
+    assert result['citations'] == [{'tool_call_id':'tcl_original', 'values':['21,7%']}]
+
+@pytest.mark.parametrize('method,status,expected', [
+    ('mandate', 'paid', 'Đã tự duyệt theo quy tắc chi tiền.'),
+    ('mandate', 'approved', 'Đã tự duyệt theo quy tắc chi tiền.'),
+    ('single', 'paid', 'Đã được Chủ chuỗi duyệt.'),
+    (None, 'paid', 'Đã chi.'),
+])
+def test_t13b_recorded_approval_replaces_owner_proposals(method, status, expected):
+    from core.merchant.domain.finding_display import finding_display_text
+    for proposal in ['Đề xuất chuyển Chủ chuỗi xem xét duyệt theo quy trình.',
+                     'Payment Policy đã được tự duyệt; cần Chủ chuỗi duyệt trước khi chi.',
+                     'Kiểm tra điều kiện thanh toán đã được tự duyệt.']:
+        shown = finding_display_text('Đã kiểm đủ chứng từ. ' + proposal,
+                                     approval_method=method, invoice_status=status)
+        assert shown == 'Đã kiểm đủ chứng từ. ' + expected
+    assert finding_display_text('Cần Chủ chuỗi duyệt.') == 'Cần Chủ chuỗi duyệt.'
+
+
+def test_t13b_bot_prose_uses_catalog_labels_and_vietnamese_numbers():
+    from core.merchant.domain.finding_display import finding_display_text
+    text = ('procurement, tax và treasury; treasury báo; Procurement trả; '
+            'Fraud-control, fraud_control; Payment Policy; đổi tài khoản F12 (QT-03); '
+            'pack_qty 0.000000; chênh lệch 1100.000046; tăng 21.739130%.')
+    assert finding_display_text(text) == (
+        'Thu mua, Thuế và Thủ quỹ; Thủ quỹ báo; Thu mua trả; '
+        'Chống gian lận và dữ liệu NCC, Chống gian lận và dữ liệu NCC; '
+        'Kiểm tra điều kiện thanh toán; đổi tài khoản; '
+        'số lượng trong một kiện 0; chênh lệch 1.100; tăng 21,7%.')
+
+
+def test_t13b_vietnamese_numbers_survive_repeated_display_projection():
+    text = 'Chênh lệch 1100.000046; số tiền 1.100 đồng; tăng 21.739130%.'
+    expected = 'Chênh lệch 1.100; số tiền 1.100 đồng; tăng 21,7%.'
+    assert humanize_question_text(text) == expected
+    assert humanize_question_text(expected) == expected
+
+
+def test_finding_text_keeps_ordinary_words_after_bot():
+    from core.merchant.domain.finding_display import finding_display_text
+    assert 'các bot gian lận, mua hàng' in finding_display_text('Đã chạy các bot gian lận, mua hàng.')
+    assert 'fraud_control' not in finding_display_text('Theo bot fraud_control.')

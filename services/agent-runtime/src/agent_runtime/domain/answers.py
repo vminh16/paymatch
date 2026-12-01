@@ -226,7 +226,7 @@ def finalize_answer(raw_text: str, sources: CitationSources) -> FinalAnswer:
         tables=tables or None,
         proposed_actions=actions,
     )
-    return FinalAnswer(submission=submission, stream_text=_mask(parsed.text, uncited))
+    return FinalAnswer(submission=submission, stream_text=_mask(parsed.text, uncited, [v for c in completed for v in c.values if value_in_output(sources.get(c.tool_call_id), v)]))
 
 
 def _blocked_waiting_claim(text: str, blocked_total: int | None) -> bool:
@@ -244,7 +244,17 @@ def complete_citations(
     """Keep the model's citations and cite every other digit token found in a source; return the rest."""
     values: dict[str, list[str]] = {c.tool_call_id: [part for value in c.values for part in citation_values(value)] for c in citations}
     uncited: set[str] = set()
-    for token in digit_tokens(text):
+    names = {leaf: tid for tid, output in sources.items() for leaf in _trusted_leaves(output)
+             if isinstance(leaf, str) and " " in leaf and any(c.isalpha() for c in leaf)
+             and any(c.isdigit() for c in leaf)
+             and re.search(r"(?<!\w)" + re.escape(leaf) + r"(?!\w)", text)}
+    for name, tid in names.items():
+        if name not in values.setdefault(tid, []):
+            values[tid].append(name)
+    numeric_text = text
+    for name in sorted(names, key=len, reverse=True):
+        numeric_text = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", " ", numeric_text)
+    for token in digit_tokens(numeric_text):
         if _is_cited(token, values, sources):
             continue
         source_id = next((tid for tid, output in sources.items() if value_in_output(output, token)), None)
@@ -320,16 +330,20 @@ def _valid_items[M: BaseModel](items: list[Any], model: type[M]) -> list[M]:
     return valid
 
 
-def _mask(text: str, uncited: set[str]) -> str:
+def _mask(text: str, uncited: set[str], protected: list[str] | None = None) -> str:
+    names = {value for value in (protected or []) if " " in value and any(c.isalpha() for c in value)}
+    pattern = re.compile("|".join(r"(?<!\w)" + re.escape(v) + r"(?!\w)" for v in sorted(names, key=len, reverse=True)) + "|" + _WORD.pattern) if names else _WORD
     def replace(match: re.Match[str]) -> str:
         word = match.group(0)
+        if word in names:
+            return word
         inner = _trim(word)
         if not inner or _core(inner) not in uncited:
             return word
         start = word.index(inner)
         return word[:start] + UNCITED_PLACEHOLDER + word[start + len(inner) :]
 
-    return _WORD.sub(replace, text)
+    return pattern.sub(replace, text)
 
 
 def _trim(word: str) -> str:

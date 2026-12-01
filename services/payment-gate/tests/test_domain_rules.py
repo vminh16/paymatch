@@ -1126,6 +1126,7 @@ def test_escrow_invoice_requires_single_approval():
                               vendor_suspended=False, has_settled_ledger=False, held_po_escrow=escrow, now=NOW_VN)
     assert result.channel == Channel.escrow
     assert result.allowed_methods == (AllowedMethod.single,)
+    assert any(r.detail == "Hóa đơn gắn PO có cọc tạm giữ cần Chủ chuỗi duyệt giải ngân." for r in result.reasons)
 
 
 @pytest.mark.parametrize('method', ['single', 'bulk', 'mandate', 'unknown'])
@@ -1162,3 +1163,67 @@ def test_bulk_eligibility_matches_owner_decision(severity, codes, eligible):
     invoice = replace(make_coffee_invoice(), severity=severity, reason_codes=codes)
     assert is_invoice_bulk_approvable(invoice=invoice, amount_vnd=100, mandate=make_default_mandate(),
                                      verification_required=False) is eligible
+
+@pytest.mark.parametrize('cross_alert', [False, True])
+def test_verified_account_callback_reason_matches_actual_risk(cross_alert):
+    vendor, account = make_coffee_vendor()
+    invoice = replace(make_coffee_invoice(), severity='yellow',
+                      reason_codes=('CROSS_ALERT_HIT',) if cross_alert else ('PAYEE_VERIFICATION_REQUIRED',))
+    result = evaluate_invoice(invoice=invoice, vendor=vendor, vendor_accounts=(account,),
+        mandate=make_default_mandate(), policy=_policy(), risk_signals=RiskSignals(),
+        indicators=(), daily_budget=DailyBudgetSnapshot(budget_date=NOW_VN.date()),
+        vendor_suspended=False, has_settled_ledger=False, held_po_escrow=None, now=NOW_VN)
+    assert result.decision == GateDecision.REQUIRE_APPROVAL
+    assert result.verification_required
+    assert result.allowed_methods == (AllowedMethod.single,)
+    codes = {reason.code.value for reason in result.reasons}
+    assert ('CROSS_ALERT_UNVERIFIED' in codes) == cross_alert
+    assert ('PAYEE_VERIFICATION_REQUIRED' in codes) == (not cross_alert)
+
+
+@pytest.mark.parametrize('confirmed', [False, True])
+def test_t13_account_callback_preserves_authorization_safety(confirmed):
+    vendor, account = make_coffee_vendor()
+    invoice = make_coffee_invoice(status='pending_approval', severity='yellow', reason_codes=('PAYEE_VERIFICATION_REQUIRED',))
+    verification = VerificationRecord(called_phone_on_file=True, result='confirmed', note='Đã gọi', at=NOW_VN.isoformat()) if confirmed else None
+    approval = make_approval_for_invoice(invoice, method='single', verification=verification)
+    result = validate_intent_authorization(invoice=invoice, approval=approval, latest_completed_job_id=JOB_01,
+        vendor=vendor, vendor_accounts=(account,), mandate=make_default_mandate(), policy=_policy(),
+        risk_signals=RiskSignals(), indicators=(), daily_budget=DailyBudgetSnapshot(budget_date=NOW_VN.date()),
+        vendor_suspended=False, has_settled_ledger=False, held_po_escrow=None, now=NOW_VN)
+    assert result.decision == (GateDecision.ALLOW if confirmed else GateDecision.DENY)
+    assert not any(r.code == GateReasonCode.CROSS_ALERT_UNVERIFIED for r in result.reasons)
+    assert any(r.code == GateReasonCode.PAYEE_VERIFICATION_REQUIRED for r in result.reasons) == (not confirmed)
+
+
+@pytest.mark.parametrize('confirmed', [False, True])
+def test_t13_release_callback_reason_preserves_the_existing_guard(confirmed):
+    from types import SimpleNamespace
+    vendor, account = make_coffee_vendor()
+    invoice = replace(make_coffee_invoice(), status='approved', purchase_order_id=PO_01,
+                      severity='yellow', reason_codes=('PAYEE_VERIFICATION_REQUIRED',))
+    escrow = SimpleNamespace(status=EscrowStatus.held, tenant_id=TENANT_A, purchase_order_id=PO_01,
+                             vendor_account_id=account.vendor_account_id, amount_vnd=invoice.total_vnd)
+    verification = VerificationRecord(called_phone_on_file=True, result='confirmed', note='Đã gọi', at=NOW_VN.isoformat()) if confirmed else None
+    approval = make_approval_for_invoice(invoice, payee_account_id=account.vendor_account_id,
+                                        channel='escrow', method='single', verification=verification)
+    result = validate_escrow_release(escrow=escrow, release_approval=approval, release_invoice=invoice,
+        goods_receipt=SimpleNamespace(purchase_order_id=PO_01, tenant_id=TENANT_A, store_id=STORE_01),
+        po=SimpleNamespace(vendor_id=invoice.vendor_id, store_id=STORE_01), vendor=vendor, vendor_account=account,
+        latest_completed_job_id=approval.job_id, has_settled_ledger=False,
+        mandate=make_default_mandate(), policy=_policy(), risk_signals=RiskSignals(), indicators=(), now=NOW_VN)
+    assert result.decision == (GateDecision.ALLOW if confirmed else GateDecision.DENY)
+    assert not any(r.code == GateReasonCode.CROSS_ALERT_UNVERIFIED for r in result.reasons)
+    assert any(r.code == GateReasonCode.PAYEE_VERIFICATION_REQUIRED for r in result.reasons) == (not confirmed)
+
+
+def test_t13b_suspension_reason_detail_hides_rule_code():
+    vendor, account = make_coffee_vendor()
+    result = evaluate_invoice(
+        invoice=make_coffee_invoice(), vendor=vendor, vendor_accounts=(account,),
+        mandate=make_default_mandate(), policy=_policy(), risk_signals=RiskSignals(),
+        indicators=(), daily_budget=DailyBudgetSnapshot(budget_date=NOW_VN.date()),
+        vendor_suspended=True, has_settled_ledger=False, held_po_escrow=None, now=NOW_VN,
+    )
+    reason = next(r for r in result.reasons if r.code == GateReasonCode.VENDOR_SUSPENDED)
+    assert reason.detail == 'Nhà cung cấp đang bị tạm loại khỏi danh sách tự chi.'

@@ -2439,7 +2439,7 @@ def create_merchant_app(
     ) -> list[dict[str, Any]]:
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             inv = conn.execute(
-                "SELECT invoice_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+                "SELECT invoice_id, status FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
                 (principal.tenant_id, invoice_id),
             ).fetchone()
             if inv is None:
@@ -2494,7 +2494,13 @@ def create_merchant_app(
                     """,
                     (principal.tenant_id, invoice_id),
                 ).fetchall()
-        return [serialize_finding(r) for r in rows]
+            approval = conn.execute(
+                """SELECT method FROM core.approvals
+                WHERE tenant_id = %s AND invoice_id = %s AND status IN ('active', 'consumed')
+                ORDER BY created_at DESC, approval_id DESC LIMIT 1""",
+                (principal.tenant_id, invoice_id),
+            ).fetchone()
+        return [serialize_finding(r, approval_method=approval["method"] if approval and job_id is None and (approval["method"] == "mandate" or inv["status"] in {"approved", "scheduled", "paying", "paid"}) else None, invoice_status=inv["status"] if job_id is None else None) for r in rows]
 
     @app.get("/m/invoices/{invoice_id}/jobs")
     def list_invoice_jobs(

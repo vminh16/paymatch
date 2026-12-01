@@ -85,8 +85,46 @@ it('shows every nested TTin with its origin and exact bank account text', async 
   const xml = `<HDon><DLHDon><TTChung/><NDHDon><NBan>${info('SellerBankAccount', '  001234  \n')}</NBan><NMua>${info('DiaChiSuDung', 'Quận 1')}</NMua><DSHHDVu><HHDVu><STT>1</STT>${info('Note', 'Dòng gốc')}</HHDVu></DSHHDVu><TToan/></NDHDon>${info('Memo', 'Cuối hóa đơn')}</DLHDon></HDon>`
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(xml, {headers:{'Content-Type':'application/xml'}}))))
   render(<QueryClientProvider client={client}><DocumentView invoice={invoice} highlight={null}/></QueryClientProvider>)
-  expect(await screen.findByText('SellerBankAccount:')).toBeVisible()
+  expect(await screen.findByText('Số tài khoản người bán:')).toBeVisible()
   expect(screen.getByText('001234').textContent).toBe('  001234  \n')
   for (const origin of ['Người bán', 'Người mua', 'Dòng 1', 'Hóa đơn']) expect(screen.getByText(origin)).toBeVisible()
-  for (const field of ['DiaChiSuDung:', 'Note:', 'Memo:']) expect(screen.getByText(field)).toBeVisible()
+  for (const field of ['Địa chỉ sử dụng:', 'Ghi chú:', 'Nội dung bổ sung:']) expect(screen.getByText(field)).toBeVisible()
+  for (const value of ['Quận 1', 'Dòng gốc', 'Cuối hóa đơn']) expect(screen.getByText(value)).toBeVisible()
+  expect(screen.queryByText(/SellerBankAccount|DiaChiSuDung|Note:|Memo:/)).toBeNull()
+})
+
+it('T13 translates XML field names and retains unknown values verbatim', async () => {
+  const invoice = firstInvoice()
+  invoice.parsed.untrusted.other_info = [
+    {field:'DiaChiSuDung', value:'  Quận 1  '},
+    {field:'UnknownInternalTag', value:'Ly nhựa PP 500ml đáy bằng'},
+  ]
+  const client = stored(invoice)
+  const view = render(<QueryClientProvider client={client}><DocumentView invoice={invoice} highlight={null}/></QueryClientProvider>)
+  expect(await screen.findByText('Địa chỉ sử dụng:')).toBeVisible()
+  expect(screen.getByText('Quận 1').textContent).toBe('  Quận 1  ')
+  expect(screen.getByText('Ly nhựa PP 500ml đáy bằng')).toBeVisible()
+  expect(view.container.textContent).not.toMatch(/DiaChiSuDung|UnknownInternalTag/)
+})
+
+it('T13b labels common demo TT78 fields and unknown fields without changing their values', async () => {
+  const invoice = firstInvoice()
+  invoice.parsed.untrusted.other_info = [
+    {field:'SellerBankName', value:'Ngân hàng Mẫu Thành Công'},
+    {field:'Amount', value:'1100.000046'},
+    {field:'MainCurrency', value:'VND'},
+    {field:'InvoiceTemplateID', value:'01GTKT0/001'},
+    {field:'UnknownTag', value:'  Nguyên văn tax F12  '},
+  ]
+  const client = stored(invoice)
+  const view = render(<QueryClientProvider client={client}><DocumentView invoice={invoice} highlight={null}/></QueryClientProvider>)
+  expect(await screen.findByText('Ngân hàng người bán:')).toBeVisible()
+  for (const label of ['Số tiền:', 'Đồng tiền thanh toán:', 'Mẫu số hóa đơn:', 'Thông tin khác:']) {
+    expect(screen.getByText(label)).toBeVisible()
+  }
+  for (const value of ['Ngân hàng Mẫu Thành Công', '1100.000046', 'VND', '01GTKT0/001']) {
+    expect(screen.getByText(value)).toBeVisible()
+  }
+  expect(screen.getByText('Nguyên văn tax F12').textContent).toBe('  Nguyên văn tax F12  ')
+  expect(view.container.textContent).not.toMatch(/SellerBankName|MainCurrency|InvoiceTemplateID|UnknownTag|Amount/)
 })

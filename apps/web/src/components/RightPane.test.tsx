@@ -897,3 +897,37 @@ describe('T11c2 purchase order pane on the merchant API', () => {
     expect(screen.queryByText(/Đã xác nhận nhận hàng\.|đã được ghi nhận/)).toBeNull()
   })
 })
+
+it('T13 shows paid as current state and yellow only as investigation history', async () => {
+  await showDecisionInvoice('inv_cups_0412', { detail: { status: 'paid', severity: 'yellow', payment: null, escrow: { escrow_id: 'esc_released', status: 'released' } } })
+  // The receipt fades in, so wait for visibility instead of asserting on the first frame.
+  await waitFor(() => expect(screen.getByText('Kết quả điều tra: Vàng')).toBeVisible())
+  expect(screen.getAllByText('Đã chi').length).toBeGreaterThan(0)
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Biên nhận' })).toBeVisible())
+})
+
+it.each([false, true])('T13 callback notice matches Gate cross-alert evidence: %s', async (crossAlert) => {
+  const backend = decisionFetch({ verification: true, detail: { reason_codes: ['PAYEE_VERIFICATION_REQUIRED'] } })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const response = await backend(url, init)
+    if (url === `${APPROVAL_API}/approval-preview`) {
+      const preview = await response.json()
+      return new Response(JSON.stringify({ ...preview, gate_reasons: [{
+        code: crossAlert ? 'CROSS_ALERT_UNVERIFIED' : 'PAYEE_VERIFICATION_REQUIRED', layer: 'hard_rule', detail: 'Cần gọi lại.',
+      }] }))
+    }
+    return response
+  }))
+  await showInvoice('inv_cups_0412')
+  if (crossAlert) expect(await screen.findByText(/Người nhận khớp cảnh báo chéo/)).toBeVisible()
+  else {
+    expect(await screen.findByText('Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi duyệt.')).toBeVisible()
+    expect(screen.queryByText(/Người nhận khớp cảnh báo chéo/)).toBeNull()
+  }
+})
+
+it('T13 preserves the unaffected queue route and invoice navigation', async () => {
+  const onPane = show({kind:'queue'})
+  fireEvent.click(await screen.findByRole('button', {name:/Bao bì Mẫu/}))
+  expect(onPane).toHaveBeenCalledWith({kind:'invoice', invoiceId:'inv_cups_0412'})
+})

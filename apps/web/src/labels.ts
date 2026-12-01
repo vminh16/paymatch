@@ -62,6 +62,7 @@ export const EXCLUDED: Record<ExclusionCode, string> = {
 // Why Payment Gate refuses a payment, in the owner's words (never the code or any id from its detail).
 export const GATE_REASON: Record<string, string> = {
   BLOCKED_INVOICE: 'Hóa đơn đang bị khóa hoặc chưa đủ dữ liệu để chi.',
+  PAYEE_VERIFICATION_REQUIRED: 'Cần gọi lại số điện thoại lưu sẵn của người bán để xác minh trước khi duyệt.',
   PAYEE_NOT_VERIFIED: 'Tài khoản nhận chưa được xác minh trong danh bạ người bán.',
   ABOVE_PER_INVOICE_LIMIT: 'Số tiền vượt hạn mức cho một hóa đơn.',
   ABOVE_DAILY_LIMIT: 'Tổng chi trong ngày sẽ vượt hạn mức ngày.',

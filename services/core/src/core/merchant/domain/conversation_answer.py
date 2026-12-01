@@ -102,6 +102,7 @@ def verify_answer(answer: dict[str, Any], tool_outputs: dict[str, Any]) -> Verif
         answer.get("text") or "",
         lambda token: any(_same_value(token, value) for value in verified_values),
         unverified,
+        protected=verified_values,
     )
     tables = [
         _verify_table(table, tool_outputs[table["tool_call_id"]], unverified)
@@ -139,10 +140,11 @@ def _verify_table(table: dict[str, Any], output: Any, unverified: list[str]) -> 
     def in_output(token: str) -> bool:
         return value_in_output(output, token)
 
+    protected = [leaf for leaf in _trusted_leaves(output) if isinstance(leaf, str)]
     title = table.get("title")
     return {
-        "title": None if title is None else _scrub(title, in_output, unverified),
-        "columns": [_scrub(column, in_output, unverified) for column in table["columns"]],
+        "title": None if title is None else _scrub(title, in_output, unverified, protected=protected),
+        "columns": [_scrub(column, in_output, unverified, protected=protected) for column in table["columns"]],
         "rows": [[_verify_cell(cell, output, unverified) for cell in row] for row in table["rows"]],
         "tool_call_id": table["tool_call_id"],
     }
@@ -150,7 +152,8 @@ def _verify_table(table: dict[str, Any], output: Any, unverified: list[str]) -> 
 
 def _verify_cell(cell: Any, output: Any, unverified: list[str]) -> Any:
     if isinstance(cell, str):
-        return _scrub(cell, lambda token: value_in_output(output, token), unverified)
+        return _scrub(cell, lambda token: value_in_output(output, token), unverified,
+                      protected=[leaf for leaf in _trusted_leaves(output) if isinstance(leaf, str)])
     if isinstance(cell, float) and cell.is_integer():
         cell = int(cell)
     number = Decimal(str(cell))
@@ -160,10 +163,14 @@ def _verify_cell(cell: Any, output: Any, unverified: list[str]) -> Any:
     return UNVERIFIED_PLACEHOLDER
 
 
-def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str]) -> str:
+def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str], *, protected: list[str] | None = None) -> str:
     text = format_answer_dates(text)
+    names = {value for value in (protected or []) if " " in value and any(c.isalpha() for c in value)}
+    pattern = re.compile("|".join(r"(?<!\w)" + re.escape(v) + r"(?!\w)" for v in sorted(names, key=len, reverse=True)) + "|" + _WORD.pattern) if names else _WORD
     def replace(match: re.Match[str]) -> str:
         word = match.group(0)
+        if word in names:
+            return word
         lead = len(word) - len(word.lstrip(".,:/"))
         trail = len(word) - len(word.rstrip(".,:/-"))
         inner = word[lead : len(word) - trail]
@@ -175,7 +182,7 @@ def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str])
         _add_unverified(unverified, core)
         return word[:lead] + UNVERIFIED_PLACEHOLDER + word[len(word) - trail :]
 
-    return _WORD.sub(replace, text)
+    return pattern.sub(replace, text)
 
 
 def _core(token: str) -> str:

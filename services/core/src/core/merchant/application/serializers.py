@@ -292,6 +292,13 @@ def build_full_invoice(
         (tenant_id, invoice_id),
     ).fetchone()
 
+    approval_method = (
+        apv_row["method"]
+        if include_upload_metadata and apv_row and apv_row["status"] in {"active", "consumed"}
+        and (apv_row["method"] == "mandate" or inv_row["status"] in {"approved", "scheduled", "paying", "paid"})
+        else None
+    )
+
     raw_untrusted = dict(inv_row.get("untrusted") or {})
     untrusted_payload = {
         "seller_name": raw_untrusted.get(
@@ -369,7 +376,11 @@ def build_full_invoice(
             {
                 "brief_id": brief_row["brief_id"],
                 "job_id": brief_row["job_id"],
-                "lines": [{**line, "text": humanize_question_text(line["text"])} for line in brief_row["lines"]],
+                "lines": [
+                    {**line, "text": finding_display_text(line["text"], approval_method=approval_method, invoice_status=inv_row["status"])
+                     if include_upload_metadata else humanize_question_text(line["text"])}
+                    for line in brief_row["lines"]
+                ],
                 "cited_evidence": list(brief_row["cited_evidence"]),
                 "model": brief_row["model"],
                 "prompt_hash": brief_row["prompt_hash"],
@@ -410,7 +421,7 @@ def build_full_invoice(
     }
 
 
-def serialize_finding(row: dict[str, Any]) -> dict[str, Any]:
+def serialize_finding(row: dict[str, Any], *, approval_method: str | None = None, invoice_status: str | None = None) -> dict[str, Any]:
     return {
         "finding_id": row["finding_id"],
         "job_id": row["job_id"],
@@ -422,7 +433,7 @@ def serialize_finding(row: dict[str, Any]) -> dict[str, Any]:
         "severity": row["severity"],
         "severity_reported": row["severity_reported"],
         "reason_codes": list(row["reason_codes"]),
-        "reason": {**row["reason"], "text": finding_display_text(row["reason"]["text"])},
+        "reason": {**row["reason"], "text": finding_display_text(row["reason"]["text"], approval_method=approval_method, invoice_status=invoice_status)},
         "evidence": list(row["evidence"]),
         "provenance": row["provenance"],
         "proposed_channel": row.get("proposed_channel"),

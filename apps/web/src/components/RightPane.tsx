@@ -213,8 +213,8 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
     <>
       <div className="px-5 pt-5 pb-4">
         <div className="flex items-center gap-2">
-          {sev && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', sev.pill)}>{sev.label}</span>}
-          <span className="text-xs text-muted">{STATUS_LABEL[invoice.status]}</span>
+          {sev && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', sev.pill)}>{invoice.status === 'paid' ? `Kết quả điều tra: ${sev.label}` : sev.label}</span>}
+          <span className={cn('text-xs', invoice.status === 'paid' ? 'rounded-full bg-green-soft px-2 py-0.5 font-semibold text-green' : 'text-muted')}>{STATUS_LABEL[invoice.status]}</span>
           <Button size="sm" variant="ghost" aria-label="Hỏi Kế toán trưởng về hóa đơn này" className="ml-auto text-muted" onClick={() => ask('chief-accountant')}>
             <MessageCircleQuestion size={16} aria-hidden /> Hỏi
           </Button>

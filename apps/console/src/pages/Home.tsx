@@ -39,7 +39,7 @@ export function Home() {
           tasks.push({
             key: r.request_id,
             kind: 'Duyệt',
-            title: `Gỡ ngắt khẩn cấp: ${SCOPE[k.scope].label.toLowerCase()} ${ksTargetLabel(k)}`,
+            title: `Gỡ ngắt khẩn cấp: ${SCOPE[k.scope].label.toLowerCase()}${k.scope === 'auto_pay_global' ? '' : ` ${ksTargetLabel(k)}`}`,
             meta: `${r.maker_name ?? 'Nhân viên rủi ro'} đề xuất`,
             at: r.created_at,
             action: 'Duyệt',

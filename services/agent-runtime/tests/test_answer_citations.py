@@ -177,3 +177,16 @@ def test_queue_guard_does_not_append_queue_advice_to_an_invoice_explanation():
               'pending_approval_summary':'Không có khoản chờ duyệt.',
               'blocked_summary':'Có khoản bị chặn.'}
     assert finalize_answer(text,{TCL_A:source}).submission.text == text
+
+
+def test_t13_business_sizes_are_cited_as_whole_names_without_blessing_other_numbers():
+    for name in ['Ly nhựa PP 500ml đáy bằng', 'Ly nhựa PP 500 ml đáy bằng']:
+        final = finalize_answer(json.dumps({'text': f'Mặt hàng tăng giá: {name}; tổng 500 đồng.'}),
+                                {TCL_A: {'item_name': name}})
+        assert final.stream_text == f'Mặt hàng tăng giá: {name}; tổng [?] đồng.'
+        assert any(name in c.values for c in final.submission.citations)
+
+
+def test_t13_partial_business_name_does_not_verify_a_different_unit():
+    final = finalize_answer(json.dumps({'text':'Ly 500 mlX'}), {TCL_A:{'item_name':'Ly 500 ml'}})
+    assert final.stream_text == 'Ly [?] mlX'

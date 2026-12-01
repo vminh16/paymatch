@@ -205,3 +205,57 @@ async def test_internal_invoice_payload_excludes_merchant_upload_metadata(docume
     assert 'original_filename' not in InvoiceSummary.model_fields
     assert 'received_at' not in InvoiceSummary.model_fields
     assert payload['document']['received_at']
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('method,expected', [('mandate', 'Đã tự duyệt theo quy tắc chi tiền.'), ('single', 'Đã được Chủ chuỗi duyệt.')])
+@pytest.mark.parametrize('invoice_type,reason', [
+    ('goods', 'Đủ chứng từ. Đề xuất chuyển Chủ chuỗi xem xét duyệt theo quy trình.'),
+    ('software', 'Đủ chứng từ. Payment Policy đã được tự duyệt; cần Chủ chuỗi duyệt trước khi chi.'),
+    ('software', 'Đủ chứng từ. Kiểm tra điều kiện thanh toán đã được tự duyệt.'),
+])
+async def test_t13_merchant_brief_and_treasury_use_recorded_approval(document_http, method, expected, invoice_type, reason):
+    h = document_http
+    h.db.invoice['invoice_type'] = invoice_type
+    h.db.invoice['status'] = 'paid'
+    h.db.approvals = [dict(approval_id=new_id('apr'), method=method, status='consumed', approver_user_id='person', created_at=h.db.now)]
+    h.db.findings = [dict(finding_id=new_id('fnd'), job_id=None, attempt=1, bot_id='treasury', bot_version=1,
+        skill_version=1, prompt_hash='fake', severity='green', severity_reported='green', reason_codes=['OK'],
+        reason={'text':reason, 'provenance':'untrusted', 'source':'bot_reason'}, evidence=[], provenance='untrusted', created_at=h.db.now)]
+    execute = h.db.execute
+    def with_brief(sql, params=()):
+        if 'FROM core.payment_intent_links' in sql:
+            return SimpleNamespace(fetchone=lambda:None, fetchall=lambda:[])
+        if 'FROM core.briefs' in sql:
+            row = dict(brief_id=new_id('brf'), job_id=new_id('job'), created_at=h.db.now,
+                       lines=[{'text':reason, 'provenance':'untrusted', 'source':'bot_reason'}],
+                       cited_evidence=[], model='fake', prompt_hash='fake')
+            return SimpleNamespace(fetchone=lambda: row, fetchall=lambda:[row])
+        if 'SELECT 1 FROM core.findings' in ' '.join(sql.split()):
+            return SimpleNamespace(fetchone=lambda:None)
+        return execute(sql, params)
+    h.db.execute = with_brief
+    invoice = await h.client.get(h.path, headers=h.headers())
+    assert invoice.status_code == 200, invoice.text
+    assert invoice.json()['brief']['lines'][0]['text'] == 'Đủ chứng từ. ' + expected
+    findings = await h.client.get(h.path+'/findings', headers=h.headers())
+    assert findings.status_code == 200, findings.text
+    assert findings.json()[0]['reason']['text'] == 'Đủ chứng từ. ' + expected
+    assert h.db.findings[0]['reason']['text'] == reason
+
+
+@pytest.mark.anyio
+async def test_t13_internal_brief_keeps_original_approval_text(document_http):
+    from core.merchant.application.serializers import build_full_invoice
+    h = document_http
+    reason = 'yêu cầu Chủ chuỗi duyệt trước khi chi.'
+    h.db.invoice['status'] = 'paid'
+    h.db.approvals = [dict(approval_id=new_id('apr'), method='mandate', status='consumed', approver_user_id=None, created_at=h.db.now)]
+    execute = h.db.execute
+    def with_brief(sql, params=()):
+        if 'FROM core.briefs' in sql:
+            row = dict(brief_id=new_id('brf'), job_id=new_id('job'), lines=[{'text':reason}], cited_evidence=[], model='fake', prompt_hash='fake')
+            return SimpleNamespace(fetchone=lambda:row)
+        return execute(sql, params)
+    h.db.execute = with_brief
+    assert build_full_invoice(h.db, h.db.invoice)['brief']['lines'][0]['text'] == reason

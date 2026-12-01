@@ -517,7 +517,7 @@ async def test_flow_includes_all_blocked_and_excludes_day_after_seven_day_window
 async def test_finding_http_uses_merchant_diagnostics_without_changing_evidence(money_http):
     h = money_http
     invoice_id = new_id('inv')
-    h.db.invoices = [{'invoice_id':invoice_id}]
+    h.db.invoices = [{'invoice_id':invoice_id, 'status':'pending_approval'}]
     h.db.findings = [dict(finding_id=new_id('fnd'),job_id=None,attempt=1,bot_id='system',bot_version=1,skill_version=1,prompt_hash='hash',severity='yellow',severity_reported='yellow',reason_codes=['CUSTOM'],reason={'text':'invoice_account_match: not_in_registry; delta_pct; out_of_range; mức độ green; Payment Gate','provenance':'untrusted','source':'bot_reason'},evidence=[{'kind':'tool_call','ref_id':'original','tool_call_id':'source'}],provenance='untrusted',created_at=h.db.now)]
     response = await h.client.get(f'/m/invoices/{invoice_id}/findings',headers=h.headers())
     assert response.status_code == 200, response.text
@@ -559,7 +559,7 @@ async def test_payment_metadata_survives_merchant_serialization_without_inventin
 async def test_pdf_finding_text_is_readable_without_mutating_business_data(money_http):
     h = money_http
     invoice_id = new_id('inv')
-    h.db.invoices = [{'invoice_id': invoice_id}]
+    h.db.invoices = [{'invoice_id': invoice_id, 'status':'pending_approval'}]
     raw = 'Hóa đơn PDF: amount_vnd = 0; DENY; prefetch bắt buộc. [Lỗi tool: INTERNAL_ERROR traceback secret]'
     original = dict(finding_id=new_id('fnd'), job_id=None, attempt=1, bot_id='ingest', bot_version=1,
         skill_version=1, prompt_hash='hash', severity='yellow', severity_reported='yellow',
@@ -579,7 +579,7 @@ async def test_pdf_finding_text_is_readable_without_mutating_business_data(money
 async def test_finding_display_names_the_bot_without_changing_normal_findings(money_http):
     h = money_http
     invoice_id = new_id('inv')
-    h.db.invoices = [{'invoice_id': invoice_id}]
+    h.db.invoices = [{'invoice_id': invoice_id, 'status':'pending_approval'}]
     original = dict(finding_id=new_id('fnd'), job_id=None, attempt=1, bot_id='system', bot_version=1,
         skill_version=1, prompt_hash='hash', severity='yellow', severity_reported='yellow',
         reason_codes=['NON_XML_SOURCE'], reason={'text':"Công cụ prefetch bắt buộc của bot 'tax' chưa hoàn tất.",

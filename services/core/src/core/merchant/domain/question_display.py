@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from html import unescape
 from typing import Any, Mapping
 
@@ -133,7 +134,7 @@ def humanize_question_text(
         atoms.append(match[0])
         return f"\ue000{len(atoms) - 1}\ue001"
 
-    text = re.sub(r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|[\w+-]+(?:\.[\w-]+)+", protect, text, flags=re.I)
+    text = re.sub(r"https?://[^\s<>]+|[\w.+-]+@[\w.-]+|[\w+-]+(?:\.[A-Za-z][\w-]*)+", protect, text, flags=re.I)
     for name in sorted(
         {n for n in (*business_names, *(labels or {}).values()) if n and any(ch.isalpha() for ch in n)},
         key=len,
@@ -144,12 +145,44 @@ def humanize_question_text(
             lambda m: m[0] if m[0].startswith("\ue000") else protect(m),
             text,
         )
+    text = re.sub(r"\s*\(QT-\d+\)", "", text)
+    text = re.sub(r"[Kk]ịch bản F\d+", "Hóa đơn đang xem", text)
+    text = text.replace("[Mã lý do không hợp lệ hoặc thiếu bằng chứng tích cực cho mã đỏ.]", "Chưa đủ bằng chứng để kết luận; cần kiểm tra lại.")
+    text = text.replace("[Đã loại mã lý do ngoài phạm vi hoặc thiếu bằng chứng tích cực.]", "Một số nhận định chưa có căn cứ phù hợp; cần kiểm tra lại.")
+    text = re.sub(r"<bot>\s*([\w-]+)\s*</bot>", lambda m: (labels or {}).get(m[1], BOT_LABELS.get(m[1], m[1])), text)
+    bot_aliases = {alias: label for bot, label in BOT_LABELS.items()
+                   for alias in {bot, bot.replace('-', '_')}}
+    text = re.sub(
+        r"(?<![\w-])(?:" + "|".join(re.escape(k) for k in sorted(bot_aliases, key=len, reverse=True)) + r")(?![\w-])",
+        lambda m: bot_aliases[m[0].lower()], text, flags=re.I,
+    )
+    text = re.sub(r"\bPayment Policy(?: Preview)?\b", "Kiểm tra điều kiện thanh toán", text, flags=re.I)
+    text = re.sub(r"\s*\b(?:F\d+|QT-\d+)\b", "", text)
+    text = re.sub(r"\bpack_qty\b", "số lượng trong một kiện", text)
+    text = re.sub(r"\b(red|yellow|green)(?=\s*:)", lambda m: {"red": "đỏ", "yellow": "vàng", "green": "xanh"}[m[1]], text)
+    text = re.sub(r"\bseverity\s+(green|yellow|red)\b", lambda m: "mức độ " + {"green": "xanh", "yellow": "vàng", "red": "đỏ"}[m[1]], text)
+    text = re.sub(r"\bduplicate_of\b", "Hóa đơn gốc bị trùng", text)
+    text = re.sub(r"\bdelta(?=\s+-?\d)", "chênh lệch", text)
+    text = re.sub(r"\bVND\b", "đồng", text)
+    text = re.sub(r"cờ ([^;,.\n]+?) là false\b", r"không có dấu hiệu \1", text)
+
+    def format_decimal(match):
+        raw = match[0]
+        percent = raw.endswith('%')
+        # A single Vietnamese thousands group must survive subsequent projections.
+        if not percent and re.fullmatch(r'-?\d{1,3}\.\d{3}', raw):
+            return raw
+        number = Decimal(raw.rstrip('%').replace(',', '.')).quantize(Decimal('0.1'))
+        formatted = f"{number:,.1f}".rstrip('0').rstrip('.')
+        formatted = formatted.replace(',', '\ue002').replace('.', ',').replace('\ue002', '.')
+        return formatted + ('%' if percent else '')
+
+    text = re.sub(r"(?<![\w.,])-?\d+[.,]\d+%?(?!\w|[.,]\d)", format_decimal, text)
     text = re.sub(r"(?<=Bot )system(?![\w-])", "Hệ thống", text)
     text = re.sub(r"\bPayment Gate\b", "cổng thanh toán PayMatch", text)
     text = re.sub(r"(mức độ\s+)(green|yellow|red)\b", lambda m: m[1] + {"green": "xanh", "yellow": "vàng", "red": "đỏ"}[m[2]], text)
     text = format_answer_dates(text)
     text = re.sub(r"&lt;.*?&gt;", lambda m: _TAG.sub(" ", unescape(m[0])), text)
-    text = re.sub(r"<bot>\s*([\w-]+)\s*</bot>", lambda m: (labels or {}).get(m[1], BOT_LABELS.get(m[1], m[1])), text)
     text = _TAG.sub(" ", _ID.sub("", text))
     catalog = {
         "invoice_account_match": "Đối chiếu tài khoản hóa đơn",
