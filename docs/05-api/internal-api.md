@@ -54,13 +54,13 @@ Token **điều phối** (`sub = "supervisor"`) bắt buộc `bot_version = null
 
 Tool chỉ-đọc, chỉ dữ liệu của `tenant_id` trong token, và với dữ liệu gắn hóa đơn thì chỉ của `invoice_id` trong token (hoặc `invoice_id` đã kiểm của lời gọi) hoặc NCC của nó. Mọi lần gọi ghi `tool_calls` (input, output, provenance, attempt).
 
-**Tool cần hóa đơn mà không có hóa đơn → lỗi, không bao giờ trả kết quả rỗng/âm tính.** `price_check`, `three_way_match`, `vendor_registry`, `cross_alerts`, `official_fraud_list`, `einvoice_portal`, `utility_baseline`, `payment_policy_preview` trả `ToolResult.error` `INVALID_INPUT` khi không có hóa đơn; `invoices` khi không có cả hóa đơn lẫn `invoice_ids`; `vendor_contracts`, `payables_ledger` khi không có cả hóa đơn lẫn `vendor_id`; `purchase_orders`, `goods_receipts` khi không có hóa đơn, `vendor_id` lẫn `purchase_order_id`; `tax_id_lookup`, `tax_risk_list` khi không có hóa đơn lẫn `tax_id`. Các tool còn lại không gắn hóa đơn (`price_history`, `inbox`, `chat_messages`, `utility_bills`, `momo_revenue`, `account_balance`, `spending_limits` và tool thống kê).
+**Tool cần hóa đơn mà không có hóa đơn → lỗi, không bao giờ trả kết quả rỗng/âm tính.** `price_check`, `three_way_match`, `vendor_registry`, `cross_alerts`, `official_fraud_list`, `einvoice_portal`, `utility_baseline`, `payment_policy_preview` trả `ToolResult.error` `INVALID_INPUT` khi không có hóa đơn; `invoices` khi không có hóa đơn, `invoice_ids` lẫn `purchase_order_id`; `vendor_contracts` khi không có cả hóa đơn lẫn `vendor_id`; `payables_ledger` khi không có hóa đơn, `vendor_id` lẫn `purchase_order_id`; `purchase_orders`, `goods_receipts` khi không có hóa đơn, `vendor_id` lẫn `purchase_order_id`; `tax_id_lookup`, `tax_risk_list` khi không có hóa đơn lẫn `tax_id`. Các tool còn lại không gắn hóa đơn (`price_history`, `inbox`, `chat_messages`, `utility_bills`, `momo_revenue`, `account_balance`, `spending_limits` và tool thống kê).
 
 **Danh mục tool v1 và nguồn** (bổ sung được khi phát triển, xem [tools.md](../03-agents/tools.md)):
 
 | Tool | Input | Nguồn | Provenance |
 |---|---|---|---|
-| `invoices` | `{}` (hóa đơn của job) hoặc `{invoice_ids}` cùng NCC | DB `core` | số trusted, `untrusted.*` untrusted |
+| `invoices` | `{}` (hóa đơn của job), `{invoice_ids}` cùng NCC hoặc `{purchase_order_id}` (hỏi đơn) | DB `core` | số trusted, `untrusted.*` untrusted |
 | `vendor_contracts` | `{vendor_id?}` | DB `core`, chỉ hợp đồng `active` | trusted |
 | `price_check` | `{mappings: [{line_id, sku}]}` | DB `core`. **Quy cách lấy từ `ContractItem.pack_qty`**, số trong hóa đơn do code parse từ `DVTinh`/tên hàng; LLM chỉ chọn `sku`. Trả `{line_id, sku, unit_price_invoice, unit_price_contract, delta_pct, pack_qty_contract, pack_qty_parsed \| null}` | trusted |
 | `price_history` | `{sku, months ≤ 12}` | DB `core` | trusted |
@@ -166,3 +166,7 @@ T10d8 — `utility_summary`: `current_month` = Tháng hiện tại theo giờ Vi
 T10d8 — `invoice_search.summary` là câu tiếng Việt do code dựng. Tìm khoản chưa trả đến hạn thành công và rỗng: không có hóa đơn chưa thanh toán đến hạn trong kỳ; `next_due_invoice` là hóa đơn chưa trả gần nhất sau `due_to` (số hóa đơn, số tiền, hạn trả cũng nằm trong câu), giữ phạm vi quán và bộ lọc khác; null nếu không có hoặc truy vấn không cần tìm kỳ tiếp. Chỉ lỗi mới nói chưa có dữ liệu.
 
 `utility_summary.compared_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại so được; `not_comparable_stores_count` đếm quán có ít nhất một bản ghi tháng hiện tại chưa đủ lịch sử. Hai tập có thể trùng khi quán có nhiều loại điện nước.
+
+T14: Subject lưu `purchase_order_id` từ hội thoại; subject công khai khi claim vẫn chỉ gồm conversation/message. Session hỏi đáp thêm `purchase_order_id?` sau khi kiểm lại tenant/quán như hóa đơn. Runtime truyền ngữ cảnh đơn vào điều phối và bot chuyên môn, gắn tham số `purchase_order_id` bằng code cho `purchase_orders`, `goods_receipts`, `payables_ledger`, `invoices`. Core kiểm quyền thấy đơn mỗi lần gọi. `invoices` nhận thêm `purchase_order_id?`; `payables_ledger` lọc hóa đơn gắn đúng đơn khi có tham số này (không kéo công nợ cũ không có liên kết). Không đổi envelope invoke, token hoặc payload điều tra.
+
+T14 — Dữ kiện hỏi đơn: chỉ session có đơn còn thấy được cấp thêm ba tool trusted `purchase_orders`, `goods_receipts`, `payables_ledger` cho điều phối (vẫn giao với tool_grants). Điều phối đọc trực tiếp trạng thái/lượng nhận và số, ký hiệu, trạng thái hóa đơn liên kết từ sổ công nợ; chuyên viên giữ tool `invoices` có chữ không tin cậy. Không mở quyền này cho điều tra hoặc câu hỏi không gắn đơn; giữ enum FactKey và schema ask bot để replay không đổi.

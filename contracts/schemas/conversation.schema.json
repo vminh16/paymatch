@@ -67,7 +67,17 @@
         "bot_id": {
           "type": "string",
           "minLength": 1
+        },
+        "purchase_order_id": {
+          "type": "string",
+          "pattern": "^po_[0-9A-HJKMNP-TV-Z]{26}$"
         }
+      },
+      "not": {
+        "required": [
+          "invoice_id",
+          "purchase_order_id"
+        ]
       }
     }
   }

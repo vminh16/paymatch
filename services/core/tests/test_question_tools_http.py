@@ -978,3 +978,126 @@ async def test_successful_empty_due_search_is_known_empty_and_names_next_unpaid(
         assert "00001425" in data["summary"] and "1.500.000đ" in data["summary"] and "03/12/2026" in data["summary"]
     else:
         assert data["next_due_invoice"] is None
+
+
+async def test_order_context_is_visible_in_session_and_rechecked(tool_http):
+    db, _, _, client, _, _ = tool_http
+    store, po = new_id('sto'), new_id('po')
+    db.job['subject'].update(purchase_order_id=po, user={'role': 'store_manager', 'store_ids': [store]})
+    visible_store = store
+
+    def query(sql, params):
+        if 'lookup_job_tenant' in sql:
+            return [{'tenant_id': db.tenant}]
+        if 'FROM core.purchase_orders' in sql:
+            assert params == (db.tenant, po)
+            return [{'store_id': visible_store}]
+        return []
+
+    db.query = query
+    async def session():
+        response = await client.post(f"/internal/jobs/{db.job['job_id']}/session", json={'worker_id': 'worker', 'attempt': 1}, headers={'X-Service-Key': 'test-key'})
+        assert response.status_code == 200, response.text
+        return response.json()['context']
+
+    assert (await session())['purchase_order_id'] == po
+    visible_store = new_id('sto')
+    assert 'purchase_order_id' not in await session()
+
+
+async def test_order_ledger_uses_only_linked_invoices_and_checks_store(tool_http):
+    db, _, invoke, *_ = tool_http
+    po, vendor, store = new_id('po'), new_id('ven'), new_id('sto')
+    row = dict(invoice_id=new_id('inv'), vendor_id=vendor, symbol='C26', number='123', issued_on=None, due_on=None, amount_vnd=5750000, status='paid', paid_at=None)
+
+    def query(sql, params):
+        if sql.startswith('SELECT store_id FROM core.purchase_orders'):
+            assert params == (db.tenant, po)
+            return [{'store_id': store}]
+        if 'FROM core.invoices' in sql:
+            assert 'purchase_order_id = %s' in sql
+            assert po in params and store in params[-1]
+            return [row]
+        if 'FROM core.payables' in sql:
+            pytest.fail('Unlinked old payables are not evidence for this order')
+        return []
+
+    db.query = query
+    result = await invoke('payables_ledger', {'purchase_order_id': po}, stores=[store])
+    assert result['error'] is None, result
+    assert result['data']['entries'][0]['amount_vnd'] == 5750000
+    assert result['data']['entries'][0]['status'] == 'paid'
+    for tool in ('purchase_orders', 'goods_receipts', 'payables_ledger', 'invoices'):
+        denied = await invoke(tool, {'purchase_order_id': po}, stores=[new_id('sto')])
+        assert denied['error']['code'] == 'NOT_FOUND'
+
+
+async def test_merchant_order_conversation_persists_and_queues_context(tool_http):
+    from core.entrypoints.merchant_api import create_merchant_app
+    db, _, _, _, keys, clock = tool_http
+    po, store, other_store = new_id('po'), new_id('sto'), new_id('sto')
+    conversation = None
+    queued = []
+    visible_store = store
+
+    def query(sql, params):
+        nonlocal conversation
+        if sql.startswith('SELECT store_id FROM core.purchase_orders'):
+            assert params == (db.tenant, po)
+            return [{'store_id': visible_store}]
+        if 'SELECT v.manifest' in sql:
+            return [{'manifest': {'task_types': ['question']}}]
+        if sql.startswith('INSERT INTO core.conversations'):
+            conversation = dict(conversation_id=params[0], tenant_id=params[1], user_id=params[2], title=params[3], context=params[4].obj, status='open', created_at=params[5], updated_at=params[6])
+            return [conversation]
+        if sql.startswith('SELECT * FROM core.conversations'):
+            return [conversation] if conversation else []
+        if sql.startswith('INSERT INTO core.jobs'):
+            queued.append(params[2].obj)
+        return []
+
+    db.query = query
+    app = create_merchant_app(CoreSettings(), db=db, session_keys=keys, clock=clock, security_clock=clock)
+    token = keys.sign(dict(iss='core', aud='merchant-api', sub=new_id('usr'), tenant_id=db.tenant, role='store_manager', store_ids=[store], exp=int(clock.now().timestamp()) + 3600))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test', headers={'Authorization': 'Bearer ' + token, 'Idempotency-Key': 'create-order'}) as client:
+        context = {'purchase_order_id': po, 'bot_id': 'accounts-payable'}
+        response = await client.post('/m/conversations', json={'context': context})
+        assert response.status_code == 201, response.text
+        cid = response.json()['conversation_id']
+        assert response.json()['context'] == context
+        loaded = await client.get(f'/m/conversations/{cid}')
+        assert loaded.status_code == 200 and loaded.json()['context'] == context
+        asked = await client.post(f'/m/conversations/{cid}/messages', json={'text': 'tình trạng đơn này thế nào'}, headers={'Idempotency-Key': 'ask-order'})
+        assert asked.status_code == 202, asked.text
+        assert queued[0]['purchase_order_id'] == po
+        assert queued[0]['bot_id'] == 'accounts-payable'
+        for bad in ({**context, 'invoice_id': new_id('inv')}, context):
+            visible_store = other_store
+            response = await client.post('/m/conversations', json={'context': bad}, headers={'Idempotency-Key': new_id('req')})
+            assert response.status_code == 400, response.text
+            assert response.json()['code'] == 'VALIDATION_FAILED'
+            assert response.json()['errors'][0]['field'] == 'context.purchase_order_id'
+
+
+async def test_only_visible_order_sessions_gain_trusted_document_tools(tool_http):
+    db, _, _, client, _, _ = tool_http
+    store, po = new_id('sto'), new_id('po')
+    tools = {'purchase_orders', 'goods_receipts', 'payables_ledger', 'invoices', 'invoice_search'}
+    def query(sql, params):
+        if 'lookup_job_tenant' in sql:
+            return [{'tenant_id': db.tenant}]
+        if sql.startswith('SELECT tool_id FROM control.tool_grants'):
+            return [{'tool_id': t} for t in tools]
+        if sql.startswith('SELECT store_id FROM core.purchase_orders'):
+            return [{'store_id': store}]
+        return []
+    db.query = query
+    async def granted():
+        response = await client.post(f"/internal/jobs/{db.job['job_id']}/session", json={'worker_id': 'worker', 'attempt': 1}, headers={'X-Service-Key': 'test-key'})
+        assert response.status_code == 200, response.text
+        return {t['tool_id'] for t in response.json()['supervisor']['tools']}
+    assert await granted() == {'invoice_search'}
+    db.job['subject'].update(purchase_order_id=po, user={'role': 'store_manager', 'store_ids': [store]})
+    assert await granted() == tools - {'invoices'}
+    db.job['subject']['user']['store_ids'] = [new_id('sto')]
+    assert await granted() == {'invoice_search'}

@@ -304,3 +304,46 @@ def test_demo_reset_clears_conversations(chat, demo_reset_db: Database):
             "SELECT (SELECT count(*) FROM core.conversations) AS c, (SELECT count(*) FROM core.conversation_messages) AS m"
         ).fetchone()
     assert (counts["c"], counts["m"]) == (0, 0)
+
+
+@pytest.mark.db
+def test_order_conversation_visibility_persistence_and_subject(chat):
+    with chat['db'].connect() as conn:
+        order = conn.execute(
+            'SELECT p.purchase_order_id FROM core.purchase_orders p JOIN core.invoices i '
+            'ON i.tenant_id = p.tenant_id AND i.vendor_id = p.vendor_id '
+            'WHERE p.tenant_id = %s AND i.invoice_id = %s LIMIT 1',
+            (TENANT_A, chat['own_invoice']),
+        ).fetchone()['purchase_order_id']
+        conn.execute('UPDATE core.purchase_orders SET store_id = %s WHERE tenant_id = %s AND purchase_order_id = %s', (MANAGER_STORE, TENANT_A, order))
+        conn.execute('UPDATE core.invoices SET purchase_order_id = %s WHERE tenant_id = %s AND invoice_id = %s', (order, TENANT_A, chat['own_invoice']))
+    context = {'purchase_order_id': order, 'bot_id': 'accounts-payable'}
+    cid = _open(chat, 'store_manager', {'context': context})
+    assert _detail(chat, 'store_manager', cid).context.model_dump(exclude_none=True) == context
+    both = _post(chat, '/m/conversations', {'context': {**context, 'invoice_id': chat['own_invoice']}}, 'store_manager')
+    assert both.status_code == 400 and both.json()['errors'][0]['field'] == 'context.purchase_order_id'
+    asked = _ask(chat, 'store_manager', cid, 'tình trạng đơn này thế nào')
+    claimed = _claim(chat)
+    assert claimed['subject'] == {'conversation_id': cid, 'message_id': asked['reply_message_id']}
+    session = _session(chat, asked['job_id'])
+    assert session['context']['purchase_order_id'] == order
+    assert [bot['bot_id'] for bot in session['bots']] == ['accounts-payable']
+    assert {'purchase_orders', 'goods_receipts', 'payables_ledger'} <= {tool['tool_id'] for tool in session['supervisor']['tools']}
+    token = session['bots'][0]['capability_token']
+    for tool in ('purchase_orders', 'goods_receipts', 'payables_ledger', 'invoices'):
+        result = chat['i'].post(f'/internal/tools/{tool}:invoke', json={'input': {'purchase_order_id': order}}, headers={'Authorization': f'Bearer {token}'})
+        assert result.status_code == 200 and result.json()['error'] is None, result.text
+        if tool == 'purchase_orders':
+            assert result.json()['data']['purchase_orders'][0]['purchase_order_id'] == order
+        if tool == 'invoices':
+            assert chat['own_invoice'] in {i['invoice_id'] for i in result.json()['data']['invoices']}
+        if tool == 'payables_ledger':
+            assert chat['own_invoice'] in {i['invoice_id'] for i in result.json()['data']['entries']}
+    with chat['db'].connect() as conn:
+        conn.execute('UPDATE core.purchase_orders SET store_id = %s WHERE tenant_id = %s AND purchase_order_id = %s', (OTHER_STORE, TENANT_A, order))
+    denied = _post(chat, '/m/conversations', {'context': context}, 'store_manager')
+    assert denied.status_code == 400 and denied.json()['errors'][0]['field'] == 'context.purchase_order_id'
+    assert _post(chat, '/m/conversations', {'context': context}, 'owner').status_code == 201
+    assert 'purchase_order_id' not in _session(chat, asked['job_id'])['context']
+    revoked = chat['i'].post('/internal/tools/purchase_orders:invoke', json={'input': {'purchase_order_id': order}}, headers={'Authorization': f'Bearer {token}'})
+    assert revoked.json()['error']['code'] == 'NOT_FOUND'

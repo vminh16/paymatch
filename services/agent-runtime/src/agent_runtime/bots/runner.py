@@ -414,6 +414,7 @@ class BotRunner:
         on_tool_called: Callable[[str], Awaitable[None]],
         output_schema: dict[str, Any],
         invoice_id: str | None = None,
+        purchase_order_id: str | None = None,
     ) -> str:
         """Run the bot's ReAct subgraph and return its final message text.
 
@@ -428,6 +429,7 @@ class BotRunner:
             recorded_calls=recorded_calls,
             on_tool_called=on_tool_called,
             invoice_id=invoice_id,
+            purchase_order_id=purchase_order_id,
         )
         tool_steps_used = {"count": 0}
 
@@ -467,6 +469,7 @@ class BotRunner:
         query: BotQueryInput,
         *,
         question_prompt: str,
+        purchase_order_id: str | None = None,
     ) -> BotAnswer:
         """Answer one structured question with facts only and submit them to core (POST /bot-answers).
 
@@ -503,7 +506,7 @@ class BotRunner:
 
         try:
             output = await asyncio.wait_for(
-                self._answer_question(bot, query, system_prompt, _on_tool_called),
+                self._answer_question(bot, query, system_prompt, _on_tool_called, purchase_order_id),
                 timeout=self._timeout_s,
             )
         except LeaseLostError:
@@ -538,9 +541,13 @@ class BotRunner:
         query: BotQueryInput,
         system_prompt: str,
         on_tool_called: Callable[[str], Awaitable[None]],
+        purchase_order_id: str | None = None,
     ) -> BotAnswerOutput:
         output_schema = bot_answer_json_schema(bot.bot_id)
-        query_json = json.dumps(query.model_dump(mode="json", exclude_none=True), ensure_ascii=False, sort_keys=True)
+        query_payload = query.model_dump(mode="json", exclude_none=True)
+        if purchase_order_id:
+            query_payload["purchase_order_id"] = purchase_order_id
+        query_json = json.dumps(query_payload, ensure_ascii=False, sort_keys=True)
         user_message = f"Câu hỏi có cấu trúc: {query_json}"
         raw_text = await self._run_react(
             bot=bot,
@@ -551,6 +558,7 @@ class BotRunner:
             on_tool_called=on_tool_called,
             output_schema=output_schema,
             invoice_id=query.invoice_id,
+            purchase_order_id=purchase_order_id,
         )
         try:
             return parse_bot_answer_output(raw_text)

@@ -212,6 +212,7 @@ def _make_tool_coroutine(
     on_tool_called: ToolCalledCallback | None,
     supervisor_boundary: bool,
     invoice_id: str | None,
+    purchase_order_id: str | None,
 ) -> Callable[..., Awaitable[str]]:
     """Bind `bound_tool_id` strictly in a closure (never in tool kwargs) and reject redirect args."""
     forbidden_keys = _RESERVED_REDIRECT_ARGS - allowed_schema_keys
@@ -238,12 +239,15 @@ def _make_tool_coroutine(
                 evidence_ref="error",
                 payload={"data": {}, "error": {"code": "INVALID_INPUT", "detail": detail}},
             )
+        tool_input = dict(kwargs)
+        if purchase_order_id and bound_tool_id in {"purchase_orders", "goods_receipts", "payables_ledger", "invoices"}:
+            tool_input["purchase_order_id"] = purchase_order_id
         return await invoke_internal_tool_safe(
             api=api,
             token_store=token_store,
             holder=holder,
             tool_id=bound_tool_id,
-            tool_input=dict(kwargs),
+            tool_input=tool_input,
             recorded_calls=recorded_calls,
             on_tool_called=on_tool_called,
             supervisor_boundary=supervisor_boundary,
@@ -263,6 +267,7 @@ def build_internal_tools(
     on_tool_called: ToolCalledCallback | None = None,
     supervisor_boundary: bool = False,
     invoice_id: str | None = None,
+    purchase_order_id: str | None = None,
 ) -> list[StructuredTool]:
     """Create thin LangChain StructuredTool wrappers for each granted ToolDefinition.
 
@@ -288,6 +293,7 @@ def build_internal_tools(
             on_tool_called=on_tool_called,
             supervisor_boundary=supervisor_boundary,
             invoice_id=invoice_id,
+            purchase_order_id=purchase_order_id,
         )
         lc_tools.append(
             StructuredTool.from_function(

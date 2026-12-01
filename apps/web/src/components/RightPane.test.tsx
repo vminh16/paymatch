@@ -931,3 +931,14 @@ it('T13 preserves the unaffected queue route and invoice navigation', async () =
   fireEvent.click(await screen.findByRole('button', {name:/Bao bì Mẫu/}))
   expect(onPane).toHaveBeenCalledWith({kind:'invoice', invoiceId:'inv_cups_0412'})
 })
+
+it('attaches the displayed purchase order when opening its payables chat', async () => {
+  const onChat = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(escrowFetch({ stage: 'held' })))
+  show({ kind: 'purchase_order', purchaseOrderId: 'po_fixture' }, vi.fn(), onChat)
+  const ask = await screen.findByRole('button', { name: /Hỏi Công nợ phải trả về đơn này/ })
+  await waitFor(() => expect(ask).toBeEnabled())
+  fireEvent.click(ask)
+  expect(onChat).toHaveBeenCalledWith(expect.objectContaining({ botId: 'accounts-payable', purchaseOrderId: 'po_fixture', fresh: true }))
+  expect(screen.getByText('Đặt và nhận')).toBeInTheDocument()
+})

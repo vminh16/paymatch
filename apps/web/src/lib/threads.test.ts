@@ -21,3 +21,11 @@ describe('findThread', () => {
     expect(findThread(convs, { botId: 'branch-operations', fresh: true })).toBeUndefined()
   })
 })
+
+it('keeps order threads separate from plain bot and invoice threads', () => {
+  const order = { ...convs[0], context: { bot_id: 'tax', purchase_order_id: 'po_one' } }
+  expect(findThread([order], { botId: 'tax' })).toBeUndefined()
+  expect(findThread([order], { botId: 'tax', purchaseOrderId: 'po_two' })).toBeUndefined()
+  expect(findThread([order], { botId: 'tax', purchaseOrderId: 'po_one' })).toBe(order)
+  expect(findThread(convs, { botId: 'chief-accountant', invoiceId: 'inv_cups_0412' })?.conversation_id).toBe('conv_cups')
+})

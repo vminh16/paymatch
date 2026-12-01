@@ -250,9 +250,9 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     }
     if (state.pending || state.mustRefresh || state.conflict || current?.status === 'archived' || current?.messages.some((m) => m.status === 'pending')) return false
     const request = state.attempt ?? { text, createKey: crypto.randomUUID(), sendKey: crypto.randomUUID(), id: state.createdId ?? activeId, before: current?.messages.map((m) => m.message_id) ?? [] }
-    update({ pending: true, attempt: request, text, target: current ? { botId: botOf(current), invoiceId: current.context?.invoice_id, conversationId: current.conversation_id } : draft })
+    update({ pending: true, attempt: request, text, target: current ? { botId: botOf(current), invoiceId: current.context?.invoice_id, purchaseOrderId: current.context?.purchase_order_id, conversationId: current.conversation_id } : draft })
     try {
-      const context = { ...(draft.botId !== CHIEF && { bot_id: draft.botId }), ...(draft.invoiceId && { invoice_id: draft.invoiceId }) }
+      const context = { ...(draft.botId !== CHIEF && { bot_id: draft.botId }), ...(draft.invoiceId && { invoice_id: draft.invoiceId }), ...(draft.purchaseOrderId && { purchase_order_id: draft.purchaseOrderId }) }
       if (!request.id) {
         const created = await createConversation((draft.title || text).slice(0, TITLE_MAX), Object.keys(context).length ? context : null, request.createKey)
         if (readSession()?.session_jwt !== session.session_jwt) return false
@@ -332,6 +332,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
               conversation={current}
               bot={bot}
               invoiceId={activeId ? undefined : draft.invoiceId}
+              purchaseOrderId={activeId ? undefined : draft.purchaseOrderId}
               draftTitle={activeId ? undefined : draft.title}
               sending={local.pending}
               draftText={local.text}
@@ -346,6 +347,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
               onAction={runAction}
               onUpload={upload}
               onOpenInvoice={(id) => setPane({ kind: 'invoice', invoiceId: id })}
+              onOpenPurchaseOrder={(id) => setPane({ kind: 'purchase_order', purchaseOrderId: id })}
               onOpenToday={() => setPane({ kind: 'today' })}
               onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}
               paneInvoiceId={pane?.kind === 'invoice' ? pane.invoiceId : null}

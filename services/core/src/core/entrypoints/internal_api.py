@@ -15,6 +15,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, Request, Response
 from psycopg.types.json import Jsonb
 
+from core.merchant.application.order_context import purchase_order_visible
 from core.merchant.application.bulk_eligibility import compute_bulk_eligible_invoice_ids
 from core.merchant.application.serializers import fmt_ts, public_job_subject
 from core.merchant.domain.question_display import humanize_question_answer, humanize_question_text
@@ -266,6 +267,8 @@ def _build_session_payload(
         if _question_invoice_visible(conn, tenant_id=tid, invoice_id=subject.get("invoice_id"), store_ids=store_ids_claim):
             invoice_id = subject["invoice_id"]
             context["invoice_id"] = invoice_id
+        if (po_id := subject.get("purchase_order_id")) and purchase_order_visible(conn, tid, po_id, store_ids_claim):
+            context["purchase_order_id"] = po_id
     else:
         context = {
             "report_id": subject["report_id"],
@@ -288,6 +291,8 @@ def _build_session_payload(
     sup_tool_ids = [
         t for t in SUPERVISOR_TRUSTED_TOOLS if t in granted_tools and t not in UNTRUSTED_TEXT_TOOLS
     ]
+    if task_type == "question" and context.get("purchase_order_id"):
+        sup_tool_ids += [t for t in ("purchase_orders", "goods_receipts", "payables_ledger") if t in granted_tools]
     assert not (set(sup_tool_ids) & UNTRUSTED_TEXT_TOOLS), "Supervisor must never receive untrusted text tools"
 
     now_ts = int(token_now.timestamp())

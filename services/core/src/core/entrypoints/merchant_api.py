@@ -24,6 +24,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter, ValidationError, field_validator
 
+from core.merchant.application.order_context import purchase_order_visible
 from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
 from core.merchant.application.invoice_trace import invoice_trace
 from core.merchant.application.serializers import (
@@ -512,6 +513,14 @@ def _validate_conversation_context(
     conn: psycopg.Connection, principal: SessionPrincipal, context: Any,
 ) -> dict[str, str] | None:
     values = context.model_dump(exclude_none=True) if context is not None else {}
+    po_id = values.get("purchase_order_id")
+    if po_id and (values.get("invoice_id") or not purchase_order_visible(
+        conn, principal.tenant_id, po_id, list(principal.store_ids) if principal.role == "store_manager" else None,
+    )):
+        raise ProblemError(
+            400, "VALIDATION_FAILED", "Order not available", "Chọn một hóa đơn hoặc một đơn nhập hàng bạn có quyền xem.",
+            errors=[{"field": "context.purchase_order_id", "code": "invalid"}],
+        )
     if bot_id := values.get("bot_id"):
         bot = conn.execute(
             """
@@ -3618,7 +3627,7 @@ def create_merchant_app(
                 "messages": _question_history(messages, body.text),
                 "user": {"role": principal.role, "store_ids": list(principal.store_ids)},
             }
-            for key in ("bot_id", "invoice_id"):
+            for key in ("bot_id", "invoice_id", "purchase_order_id"):
                 if context.get(key):
                     subject[key] = context[key]
             conn.execute(

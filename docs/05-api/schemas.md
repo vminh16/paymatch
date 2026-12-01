@@ -400,7 +400,7 @@ BotErrorGroup: {bot_id, tool_id | null, error: timeout | invalid_output | tool_e
 ## 9. Hội thoại và báo cáo
 
 ```yaml
-Conversation: {conversation_id, user_id, title: string | null, context: {invoice_id?, bot_id?} | null, status: open | archived, created_at, updated_at}   # title ≤ 200 ký tự
+Conversation: {conversation_id, user_id, title: string | null, context: {invoice_id?, purchase_order_id?, bot_id?} | null, status: open | archived, created_at, updated_at}   # title ≤ 200 ký tự
 Message:
   message_id, conversation_id
   role: user | assistant
@@ -453,3 +453,5 @@ T11b9: Merchant InvoiceSummary bổ sung `source` từ `core.invoices.source` (i
 
 T12b: `MerchantInvoice` thêm `rejection` tùy chọn nullable `{reason_code, at}`: chỉ có khi `status = rejected`; `reason_code` là `core.invoices.rejection_reason_code` (UI hiện nhãn tiếng Việt), `at` là thời điểm sự kiện `invoice.status_changed` sang `rejected` gần nhất. Ghi chú tự do của chủ chuỗi và trạng thái "đã gửi tín hiệu ẩn danh" không trả: core không lưu ghi chú, còn `indicator.flagged` là sự kiện mạng lưới (`tenant_id` NULL) mà vai merchant không đọc được.
 V2a: `MerchantSourcesResponse`, `SourceItem`, `DailyDigestResponse` được định nghĩa trong `core-merchant.yaml`; `DailyDigestInput` và `DailyDigestOutput` được định nghĩa trong `core-internal.yaml` (`V1ToolId` bổ sung `daily_digest`). `SourceItem` giữ toàn bộ chữ thô (`sender`, `title`, `content`) dưới dạng `UntrustedText` (`provenance = untrusted`) và không trộn số tiền tin cậy. `ProposedAction.kind` bổ sung `open_blocked_list`.
+
+T14: `QuestionSessionContext.purchase_order_id?` là đơn của hội thoại còn thấy được. `ConversationContext` chỉ có tối đa một trong invoice/order; core kiểm và trả lỗi field `context.purchase_order_id` nếu cả hai.

@@ -1,3 +1,4 @@
+import { PurchaseOrderContextCard } from './PurchaseOrderContextCard'
 import { useBotDisplay } from '../api/bots'
 import { operationMessage } from '../api/operation-errors'
 import { ActionFeedback } from './ui/action-feedback'
@@ -32,6 +33,8 @@ type Props = {
   conversation: ConversationDetail | null
   bot: BotId
   invoiceId?: string
+  purchaseOrderId?: string
+  onOpenPurchaseOrder?: (id: string) => void
   draftTitle?: string
   draftText?: string
   onDraftChange?: (text: string) => void
@@ -51,7 +54,9 @@ type Props = {
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+  const orderId = conversation?.context?.purchase_order_id ?? purchaseOrderId
+  const orderCard = orderId && <PurchaseOrderContextCard purchaseOrderId={orderId} onOpen={() => onOpenPurchaseOrder?.(orderId)} />
   const display = useBotDisplay(bot)
   const messages = conversation?.messages ?? []
   const pending = messages.some((m) => m.status === 'pending')
@@ -97,6 +102,7 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
       {messages.length === 0 ? (
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-[10vh]">
           <div className="my-auto w-full max-w-[680px] shrink-0">
+            {orderCard}
             <div className="mb-6 flex flex-col items-center text-center">
               <BotAvatar id={bot} size={88} />
               <h2 className="mt-3 text-2xl font-semibold tracking-tight">Nhắn {display.name}</h2>
@@ -132,6 +138,7 @@ export function ChatView({ conversation, bot, invoiceId, draftTitle, sending, on
             {questions.length > 1 && <QuestionNav questions={questions} scrollRef={scrollRef} />}
             <div ref={scrollRef} className="h-full overflow-y-auto">
               <ol className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-6 pb-10">
+                {orderCard && <li>{orderCard}</li>}
                 {messages.map((m) => (
                   <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} bot={bot} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}

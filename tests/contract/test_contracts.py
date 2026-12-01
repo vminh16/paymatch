@@ -1584,3 +1584,23 @@ def test_mandate_and_suspension_routes_and_step_up_contracts():
         ("lift_auto_pay_suspension", "ven_" + "2" * 26, {}),
     ):
         assert StepUpPreviewRequest.model_validate({"action": action, "resource_id": resource, "payload": body})
+
+
+def test_purchase_order_conversation_context_roundtrips():
+    from paymatch_contracts.merchant import CreateConversationRequest
+    from paymatch_contracts.internal import QuestionSessionContext, InvoicesInput
+
+    po = 'po_01M885AXP309SER6BAC46N5FJT'
+    request = CreateConversationRequest.model_validate({'context': {'purchase_order_id': po, 'bot_id': 'accounts-payable'}})
+    assert request.context.model_dump(exclude_none=True) == {'purchase_order_id': po, 'bot_id': 'accounts-payable'}
+    context = QuestionSessionContext.model_validate({'messages': [], 'user': {'role': 'owner', 'store_ids': []}, 'today': '2026-11-26', 'purchase_order_id': po})
+    assert context.purchase_order_id == po
+    assert InvoicesInput.model_validate({'purchase_order_id': po}).purchase_order_id == po
+
+
+def test_conversation_context_excludes_combined_invoice_and_order():
+    from jsonschema import Draft202012Validator
+    context_schema = json.loads((SCHEMAS_DIR / 'conversation.schema.json').read_text())['$defs']['ConversationContext']
+    validator = Draft202012Validator(context_schema)
+    assert not validator.is_valid({'invoice_id': 'inv_01M885AXP309SER6BAC46N5FJT', 'purchase_order_id': 'po_01M885AXP309SER6BAC46N5FJT'})
+    assert validator.is_valid({'invoice_id': 'inv_01M885AXP309SER6BAC46N5FJT', 'bot_id': 'tax'})

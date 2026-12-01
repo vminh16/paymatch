@@ -742,3 +742,59 @@ def test_fake_llm_daily_digest_wrong_number_in_table_and_missing_amount_guardrai
     ans2 = _answer_body(server2, fix2.job_id)
     assert "1 hóa đơn chờ duyệt chưa có số tiền" in ans2["text"]
     assert "chưa có tổng đầy đủ" in ans2["text"]
+
+
+def test_order_question_context_reaches_specialist_and_all_document_tools():
+    po = make_ulid('po', 701)
+    server = FakeInternalApiServer()
+    outputs = {
+        'purchase_orders': {'purchase_orders': [{'purchase_order_id': po, 'status': 'received', 'total_vnd': 5750000, 'lines': [{'quantity': '10'}]}]},
+        'goods_receipts': {'goods_receipts': [{'purchase_order_id': po, 'lines': [{'quantity_received': '10'}]}]},
+        'payables_ledger': {'entries': [{'invoice_id': INVOICE, 'symbol': 'C26', 'number': '123', 'amount_vnd': 5750000, 'status': 'paid'}]},
+        'invoices': {'invoices': [{'invoice_id': INVOICE, 'purchase_order_id': po, 'total_vnd': 5750000}]},
+    }
+    outputs['purchase_orders']['purchase_orders'][0].update(vendor_id=make_ulid('ven', 1), store_id=STORE, created_by=make_ulid('usr', 1), created_at='2026-11-26T09:00:00+07:00', lines=[{'sku': 'CUP', 'name': 'Ly nhựa PP 500ml', 'quantity': '10', 'unit_price': '575000'}])
+    outputs['goods_receipts']['goods_receipts'][0].update(goods_receipt_id=make_ulid('grn', 1), store_id=STORE, confirmed_by=make_ulid('usr', 1), confirmed_at='2026-11-26T09:00:00+07:00', lines=[{'sku': 'CUP', 'quantity_received': '10'}])
+    outputs['payables_ledger']['entries'][0].update(vendor_id=make_ulid('ven', 1), issued_on=None, due_on=None, paid_at=None)
+    from core.tools.domain.registry import V1_TOOL_SPECS
+    def document_tool(name):
+        spec = V1_TOOL_SPECS[name]
+        return ToolDefinition(tool_id=name, description=name, input_schema=spec.input_model.model_json_schema(), output_schema=spec.output_model.model_json_schema(), default_provenance=Provenance.trusted, scope='tenant')
+
+    fix = _job(701, context=_context([{'role': 'user', 'text_trusted': 'tình trạng đơn này thế nào'}], purchase_order_id=po),
+        active_bot_ids=['accounts-payable'], supervisor_tools=[document_tool(t) for t in ('purchase_orders', 'goods_receipts', 'payables_ledger')], tool_outputs=outputs)
+    server.enqueue_job(fix)
+    tcl = make_deterministic_ulid('tcl', f'{fix.job_id}:accounts-payable:purchase_orders:1')
+    llm = FakeLLM(by_agent={
+        'chief-accountant': [_call('purchase_orders', 'order-call-1', purchase_order_id=make_ulid('po', 999)), _call('goods_receipts', 'order-call-2'), _call('payables_ledger', 'order-call-3'), _call('ask_accounts-payable', 'order-call-4'),
+            _answer('Đơn đã nhận hàng, đặt 10, nhận 10; hóa đơn 123 đã thanh toán 5.750.000đ.')],
+        'accounts-payable': [_call('purchase_orders', 'order-call-5'), _call('goods_receipts', 'order-call-6'), _call('payables_ledger', 'order-call-7'), _call('invoices', 'order-call-8'),
+            LLMResponse(content=json.dumps({'facts': [{'key': 'po_total_vnd', 'value': 5750000, 'tool_call_id': tcl}], 'reason_codes': []}))],
+    })
+    result = asyncio.run(_run(server, llm))
+    assert result is not None and result.status == 'completed'
+    for agent in ('chief-accountant', 'accounts-payable'):
+        call = next(c for c in llm.calls if c.agent_id == agent)
+        assert any(po in m.content for m in call.messages if m.role == 'user')
+    assert len(server.tool_invocations) == 7, [m.content for c in llm.calls for m in c.messages if m.role == "tool"]
+    assert all(inp['purchase_order_id'] == po for _, _, inp, _ in server.tool_invocations)
+    assert '5.750.000đ' in _deltas(server)[0] and '[?]' not in _deltas(server)[0]
+    assert 'hóa đơn 123 đã thanh toán' in _answer_body(server, fix.job_id)['text']
+
+
+def test_invoice_question_still_binds_invoice_without_an_order_payload():
+    server = FakeInternalApiServer()
+    fix = _job(702, context=_context([{'role': 'user', 'text_trusted': 'Giá hóa đơn này thế nào?'}], invoice_id=INVOICE), active_bot_ids=['procurement'], tool_outputs={'price_check': {'items': []}})
+    server.enqueue_job(fix)
+    llm = FakeLLM(by_agent={
+        'chief-accountant': [_call('ask_procurement'), _answer('Chưa có đối chiếu giá.')],
+        'procurement': [_call('price_check', mappings=[]), LLMResponse(content='{"facts": [], "reason_codes": []}')],
+    })
+    result = asyncio.run(_run(server, llm))
+    assert result is not None and result.status == 'completed'
+    assert server.tool_invoice_ids == [('procurement', 'price_check', INVOICE)]
+    for call in llm.calls:
+        for message in call.messages:
+            if message.role == 'user':
+                assert 'purchase_order_id' not in message.content
+    assert server.tool_invocations[0][2] == {'mappings': []}

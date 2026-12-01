@@ -12,6 +12,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from core.merchant.application.order_context import purchase_order_visible
 from core.merchant.application.digest_queries import compute_daily_digest
 from core.merchant.application.serializers import (
     build_full_invoice,
@@ -294,6 +295,12 @@ def _dispatch_tool(
     tid = ctx.tenant_id
     inv = _get_invoice(conn, tid, ctx.invoice_id)
     is_investigation = ctx.invoice_id is not None
+    po_id = inp.get("purchase_order_id")
+    if is_investigation and tool_id in {"invoices", "payables_ledger"}:
+        po_id = None
+    if not is_investigation and po_id and tool_id in {"purchase_orders", "goods_receipts", "payables_ledger", "invoices"}:
+        if not purchase_order_visible(conn, tid, po_id, ctx.store_ids):
+            raise UpstreamToolError("NOT_FOUND", "Purchase order not found or not visible to this user.")
 
     # ---- 1. invoices (I6: bind strictly to job invoice/vendor on investigations) ----
     if tool_id == "invoices":
@@ -318,6 +325,12 @@ def _dispatch_tool(
                 ).fetchall()
             else:
                 rows = [inv]
+        elif po_id:
+            rows = conn.execute(
+                """SELECT * FROM core.invoices WHERE tenant_id = %s AND purchase_order_id = %s
+                AND (%s::text[] IS NULL OR store_id = ANY(%s))""",
+                (tid, po_id, ctx.store_ids, ctx.store_ids),
+            ).fetchall()
         elif req_ids:
             clauses = ["tenant_id = %s", "invoice_id = ANY(%s)"]
             params: list[Any] = [tid, req_ids]
@@ -611,8 +624,8 @@ def _dispatch_tool(
                 return {"entries": []}
         else:
             vid = inp.get("vendor_id")
-            _require_vendor_scope(vid)
-        if not vid:
+            _require_vendor_scope(vid, po_id)
+        if not vid and not po_id:
             return {"entries": []}
         p_rows = conn.execute(
             """
@@ -622,17 +635,17 @@ def _dispatch_tool(
             ORDER BY issued_on DESC NULLS LAST LIMIT 50
             """,
             (tid, vid),
-        ).fetchall() if ctx.store_ids is None else []
+        ).fetchall() if ctx.store_ids is None and not po_id else []
         i_rows = conn.execute(
-            """
+            f"""
             SELECT invoice_id, vendor_id, symbol, number, issued_on, due_on,
                    COALESCE(total_vnd, 0) AS amount_vnd, status, NULL::timestamptz AS paid_at
             FROM core.invoices
-            WHERE tenant_id = %s AND vendor_id = %s
+            WHERE tenant_id = %s AND {"purchase_order_id" if po_id else "vendor_id"} = %s
               AND (%s::text[] IS NULL OR store_id = ANY(%s))
             ORDER BY issued_on DESC NULLS LAST LIMIT 50
             """,
-            (tid, vid, ctx.store_ids, ctx.store_ids),
+            (tid, po_id or vid, ctx.store_ids, ctx.store_ids),
         ).fetchall()
         seen: set[str] = set()
         entries = []

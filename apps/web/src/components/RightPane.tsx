@@ -456,7 +456,7 @@ function PurchaseOrderView({ purchaseOrderId, onPane, onChat }: { purchaseOrderI
         </Section>
       )}
       <div className="px-5 py-4">
-        <Button variant="outline" className="w-full" disabled={!canAskPayables} onClick={() => onChat({ botId: 'accounts-payable', title: `Đơn nhập ${po.vendor_name}`, fresh: true })}>
+        <Button variant="outline" className="w-full" disabled={!canAskPayables} onClick={() => onChat({ botId: 'accounts-payable', purchaseOrderId: po.purchase_order_id, title: `Đơn nhập ${po.vendor_name}`, fresh: true })}>
           <BotAvatar id="accounts-payable" size={22} animated={false} /> Hỏi Công nợ phải trả về đơn này
         </Button>
       </div>

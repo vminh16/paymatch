@@ -184,3 +184,36 @@ it('T10c6 keeps new chats at the top and scrolls only the message viewport on ar
   intoView.mockRestore()
   focus.mockRestore()
 })
+
+it('restores the attached order above messages, preserves business names and opens its pane', async () => {
+  const po = { purchase_order_id: 'po_private', vendor_id: 'ven_private', vendor_name: 'Công ty Gate Foods', store_id: 'sto_private', store_name: 'Quán new goods', total_vnd: 5750000, status: 'received', lines: [{ sku: 'SKU_SECRET', name: 'Ly nhựa PP 500ml', quantity: '10', unit_price: '575000' }], goods_receipts: [{ purchase_order_id: 'po_private', lines: [{ sku: 'SKU_SECRET', quantity_received: '10' }] }], invoices: [] }
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/purchase-orders/po_private' ? Promise.resolve(new Response(JSON.stringify(po))) : fakeFetch(url, init)))
+  const open = vi.fn()
+  render(<QueryClientProvider client={new QueryClient()}><ChatView
+    conversation={{ conversation_id: 'con', user_id: 'usr', title: 'Đơn nhập', context: { bot_id: 'accounts-payable', purchase_order_id: 'po_private' }, status: 'open', created_at: '', updated_at: '', messages: [{ message_id: 'msg', conversation_id: 'con', role: 'user', text: 'tình trạng đơn này thế nào', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' }] }}
+    bot="accounts-payable" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()} onOpenPurchaseOrder={open}
+  /></QueryClientProvider>)
+  const card = await screen.findByRole('article', { name: 'Đơn nhập hàng trong cuộc trò chuyện' })
+  await waitFor(() => expect(card).toHaveTextContent('Công ty Gate Foods'))
+  expect(card).toHaveTextContent('Quán new goods')
+  expect(card).toHaveTextContent('5.750.000')
+  expect(card).toHaveTextContent('Đặt 10 · Đã nhận 10')
+  expect(card.textContent).not.toMatch(/po_private|sto_private|SKU_SECRET|received/)
+  expect(card.compareDocumentPosition(screen.getByText('tình trạng đơn này thế nào')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(within(card).getByRole('button', { name: 'Mở chi tiết đơn nhập hàng' }))
+  expect(open).toHaveBeenCalledWith('po_private')
+})
+
+it('lets the user retry an attached order read without losing the question', async () => {
+  let fail = true
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/purchase-orders/po_retry'
+    ? Promise.resolve(new Response(JSON.stringify(fail ? { code: 'UPSTREAM_UNAVAILABLE' } : { vendor_name: 'Bao bì Việt', store_name: 'Quán Một', total_vnd: 5750000, status: 'open', lines: [], goods_receipts: [] }), { status: fail ? 503 : 200 }))
+    : fakeFetch(url, init)))
+  render(<QueryClientProvider client={new QueryClient()}><ChatView conversation={null} purchaseOrderId="po_retry" bot="accounts-payable" sending={false} draftText="Câu hỏi đang soạn" onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()} onOpenPurchaseOrder={vi.fn()} /></QueryClientProvider>)
+  const retry = await screen.findByRole('button', { name: 'Thử tải lại đơn nhập hàng' })
+  expect(screen.getByRole('textbox', { name: 'Nhắn Công nợ phải trả' })).toHaveValue('Câu hỏi đang soạn')
+  fail = false
+  fireEvent.click(retry)
+  expect(await screen.findByText('Bao bì Việt')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Nhắn Công nợ phải trả' })).toHaveValue('Câu hỏi đang soạn')
+})

@@ -66,7 +66,7 @@ Người dùng hỏi bằng chữ; agent điều phối trả lời bằng dữ 
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
-| POST | `/m/conversations` | O A S | `{title?, context?: {invoice_id?, bot_id?}}` → `201 Conversation`. `bot_id` (một bot `active` của tenant, khác `chief-accountant`) = **kênh riêng với bot đó**: UI hiện hội thoại dưới tên bot, job `question` chỉ được gọi `ask_<bot_id>` và tool thống kê. Bot không tồn tại/không active → `400 VALIDATION_FAILED` field `context.bot_id` |
+| POST | `/m/conversations` | O A S | `{title?, context?: {invoice_id?, purchase_order_id?, bot_id?}}` → `201 Conversation`. `bot_id` (một bot `active` của tenant, khác `chief-accountant`) = **kênh riêng với bot đó**: UI hiện hội thoại dưới tên bot, job `question` chỉ được gọi `ask_<bot_id>` và tool thống kê (gắn đơn còn có ba tool chứng từ trusted theo T14 bên dưới). Bot không tồn tại/không active → `400 VALIDATION_FAILED` field `context.bot_id` |
 | GET | `/m/conversations` | O A S | trang `Conversation` của chính người dùng |
 | GET | `/m/conversations/{conversation_id}` | O A S | `Conversation` + `messages: [Message]` |
 | POST | `/m/conversations/{conversation_id}/messages` | O A S | `{text ≤ 2000 ký tự}` → `202 {message_id, reply_message_id, job_id}`. Tạo job `question`. Theo dõi câu trả lời qua SSE `GET /m/jobs/{job_id}/events` (`answer.delta`, rồi `job.completed`), sau đó `GET` hội thoại để lấy bản đã kiểm trích dẫn |
@@ -258,3 +258,5 @@ T12b kiểm cuối (01/12): `MerchantInvoice.brief_outdated` (chuỗi hoặc nul
 T13 (hiển thị): tên hàng chứa số được kiểm nguyên văn cả tên theo trích dẫn nguồn trusted; giữ nguyên tên/quy cách/đơn vị trong đoạn đó. Số liệu ở ngoài tên vẫn cần bằng chứng riêng. Tờ trình và kết luận Thủ quỹ trên merchant dùng hồ sơ duyệt còn hiệu lực/đã sử dụng để viết câu đã tự duyệt theo quy tắc hoặc Chủ chuỗi đã duyệt; nội dung lưu gốc và projection nội bộ không đổi. Nhãn trường XML đã biết dùng tiếng Việt, trường chưa biết hiển thị giá trị nguyên văn dưới nhãn “Thông tin khác”.
 
 T13b: Khi đã có duyệt theo quy tắc hoặc hóa đơn đã duyệt/đã chi, câu trạng thái do code dựng từ hồ sơ duyệt/trạng thái hóa đơn; bỏ câu bot về Chủ chuỗi hoặc chính sách duyệt để không trình bày đề xuất cũ như trạng thái hiện tại. Nội dung bot dịch mọi kiểu viết bot ID theo danh mục, tên trường nội bộ và bỏ mã kịch bản/quy tắc; số thập phân hiển thị kiểu Việt Nam tối đa một chữ số lẻ. Dữ liệu nghiệp vụ gốc không đổi.
+
+T14: Hội thoại gắn tối đa một trong `invoice_id` / `purchase_order_id`. Đơn phải thuộc tenant và, với quản lý quán, thuộc quán được phép xem; sai hoặc gắn cả hai → `400 VALIDATION_FAILED`, field `context.purchase_order_id`. Hội thoại trả lại ngữ cảnh khi tải lại. UI hiện thẻ đơn gọn ở đầu luồng (NCC, quán, tổng tiền, lượng đặt/nhận), bấm mở đơn; nút hỏi về đơn truyền id, không hiện id/SKU.

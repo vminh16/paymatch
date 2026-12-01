@@ -24,6 +24,9 @@ class ConversationContext(BaseModel):
         None
     )
     bot_id: Annotated[str | None, Field(min_length=1)] = None
+    purchase_order_id: Annotated[
+        str | None, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
 
 
 class Conversation(BaseModel):

@@ -5,7 +5,7 @@ export type Conversation = {
   conversation_id: string
   user_id: string
   title: string | null
-  context: { invoice_id?: string; bot_id?: BotId } | null
+  context: { invoice_id?: string; purchase_order_id?: string; bot_id?: BotId } | null
   status: 'open' | 'archived'
   created_at: string
   updated_at: string

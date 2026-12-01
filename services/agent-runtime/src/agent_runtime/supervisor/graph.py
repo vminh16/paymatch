@@ -378,7 +378,8 @@ class SupervisorRunner:
         )
         tools: list[StructuredTool] = [
             self._make_ask_bot_question_tool(
-                bot_grant=bot_grant, bot_runner=bot_runner, facts=facts, default_invoice_id=ctx.invoice_id
+                bot_grant=bot_grant, bot_runner=bot_runner, facts=facts,
+                default_invoice_id=ctx.invoice_id, purchase_order_id=ctx.purchase_order_id
             )
             for bot_grant in session.bots
         ]
@@ -389,6 +390,7 @@ class SupervisorRunner:
             tool_definitions=filter_supervisor_tools(session.supervisor.tools),
             recorded_calls=supervisor_tool_calls,
             supervisor_boundary=True,
+            purchase_order_id=ctx.purchase_order_id,
         )
 
         max_turns = session.budget.max_steps
@@ -422,6 +424,8 @@ class SupervisorRunner:
             "active_bots": [b.bot_id for b in session.bots],
             "messages": [m.model_dump(mode="json") for m in ctx.messages],
         }
+        if ctx.purchase_order_id:
+            user_payload["purchase_order_id"] = ctx.purchase_order_id
         user_prompt = "Ngữ cảnh hỏi đáp có cấu trúc:\n" + json.dumps(user_payload, ensure_ascii=False, sort_keys=True)
         raw_text = ""
         try:
@@ -458,6 +462,7 @@ class SupervisorRunner:
         bot_runner: BotRunner,
         facts: list[BotAnswerFactInput],
         default_invoice_id: str | None,
+        purchase_order_id: str | None = None,
     ) -> StructuredTool:
         bound_grant = bot_grant
 
@@ -469,7 +474,9 @@ class SupervisorRunner:
             query = BotQueryInput(
                 invoice_id=invoice_id or default_invoice_id, focus=focus, question_code=question_code
             )
-            answer = await bot_runner.run_question(bound_grant, query, question_prompt=self._bot_question_prompt)
+            answer = await bot_runner.run_question(
+                bound_grant, query, question_prompt=self._bot_question_prompt, purchase_order_id=purchase_order_id
+            )
             verified = [
                 BotAnswerFactInput(key=f.key.value, value=f.value, tool_call_id=f.tool_call_id)
                 for f in answer.facts

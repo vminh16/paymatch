@@ -1383,6 +1383,9 @@ class ConversationContext(BaseModel):
         None
     )
     bot_id: Annotated[str | None, Field(min_length=1)] = None
+    purchase_order_id: Annotated[
+        str | None, Field(pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
 
 
 class CreateConversationRequest(BaseModel):
@@ -2306,6 +2309,13 @@ class InvoicesInput(BaseModel):
         populate_by_name=True,
     )
     invoice_ids: list[InvoiceId] | None = None
+    purchase_order_id: Annotated[
+        str | None,
+        Field(
+            description='Đọc hóa đơn gắn đúng đơn nhập hàng, theo tenant và quán.',
+            pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$',
+        ),
+    ] = None
 
 
 class ManualFieldsMeta(BaseModel):
@@ -4358,6 +4368,13 @@ class QuestionSessionContext(BaseModel):
         Field(
             description='`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.',
             pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
+        ),
+    ] = None
+    purchase_order_id: Annotated[
+        str | None,
+        Field(
+            description='Đơn nhập hàng của hội thoại; bỏ trường khi người hỏi không còn thấy đơn.',
+            pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
 

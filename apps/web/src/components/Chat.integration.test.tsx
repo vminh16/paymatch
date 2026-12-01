@@ -658,3 +658,33 @@ it('T10c5 wraps unbroken source values and proposed action labels within the cha
   fireEvent.click(action)
   expect(await screen.findByRole('complementary', { name: 'Hóa đơn' })).toBeInTheDocument()
 })
+
+it('sends the attached order and restores it from the saved conversation on reload', async () => {
+  session('owner')
+  sessionStorage.setItem('paymatch.chat-target.usr_live', JSON.stringify({ botId: 'accounts-payable', purchaseOrderId: 'po_fixture', title: 'Đơn nhập', fresh: true }))
+  const saved: ConversationDetail = { ...base, context: { bot_id: 'accounts-payable', purchase_order_id: 'po_fixture' } }
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/m/conversations' && init?.method === 'POST') return response(saved, 201)
+    if (url.startsWith('/m/conversations?')) return response({ items: [saved], next_cursor: null })
+    if (url === '/m/conversations/cnv_live') return response(saved)
+    if (url.endsWith('/messages')) return response({ message_id: 'msg', reply_message_id: 'reply', job_id: 'job' }, 202)
+    if (url === '/m/purchase-orders/po_fixture') return response({ purchase_order_id: 'po_fixture', vendor_id: 'ven_1', store_id: 'sto_q1', created_at: ts, vendor_name: 'Bao bì Xanh Việt', store_name: 'Quán Quận 1', total_vnd: 5750000, status: 'received', lines: [], goods_receipts: [], invoices: [] })
+    return fakeFetch(url, init)
+  })
+  vi.stubGlobal('fetch', fetch)
+  const view = mount()
+  const composer = await screen.findByRole('textbox', { name: 'Nhắn Công nợ phải trả' })
+  fireEvent.change(composer, { target: { value: 'tình trạng đơn này thế nào' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+  await waitFor(() => expect(fetch.mock.calls.some(([url, init]) => url === '/m/conversations' && init?.method === 'POST')).toBe(true))
+  const create = fetch.mock.calls.find(([url, init]) => url === '/m/conversations' && init?.method === 'POST')!
+  expect(JSON.parse(String(create[1]?.body)).context).toEqual({ bot_id: 'accounts-payable', purchase_order_id: 'po_fixture' })
+  await waitFor(() => expect(sessionStorage.getItem('paymatch.chat.usr_live')).toBe('cnv_live'))
+  view.unmount()
+  sessionStorage.removeItem('paymatch.chat-target.usr_live')
+  mount()
+  const card = await screen.findByRole('article', { name: 'Đơn nhập hàng trong cuộc trò chuyện' })
+  await waitFor(() => expect(card).toHaveTextContent('Bao bì Xanh Việt'))
+  fireEvent.click(within(card).getByRole('button', { name: 'Mở chi tiết đơn nhập hàng' }))
+  expect(await screen.findByText('Đặt và nhận')).toBeInTheDocument()
+})

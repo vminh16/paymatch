@@ -1600,6 +1600,10 @@ components:
           type: string
           pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
           description: '`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.'
+        purchase_order_id:
+          type: string
+          pattern: ^po_[0-9A-HJKMNP-TV-Z]{26}$
+          description: 'Đơn nhập hàng của hội thoại; bỏ trường khi người hỏi không còn thấy đơn.'
     ReportSessionContext:
       title: ReportSessionContext
       type: object
@@ -2198,6 +2202,10 @@ components:
           items:
             type: string
             pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+        purchase_order_id:
+          type: string
+          pattern: ^po_[0-9A-HJKMNP-TV-Z]{26}$
+          description: 'Đọc hóa đơn gắn đúng đơn nhập hàng, theo tenant và quán.'
     InvoicesOutput:
       title: InvoicesOutput
       description: Danh sách hóa đơn chuẩn hóa (phần số trusted, `untrusted.*` untrusted).
