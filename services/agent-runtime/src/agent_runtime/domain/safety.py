@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal as PyDecimal, InvalidOperation
 from typing import Any, get_args, get_origin
 
@@ -539,16 +539,36 @@ def _account_candidates(text: str) -> set[str]:
 _CORRESPONDENCE_TOOLS = ("invoices", "inbox", "chat_messages", "vendor_registry")
 
 
-def _texts(value: Any) -> Iterable[str]:
-    """Every string inside a tool output, so no field can hide an account number."""
+def _text_of(value: Any) -> list[str]:
+    """An untrusted text field: either a plain string or a {"text": ...} wrapper."""
     if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for v in value.values():
-            yield from _texts(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from _texts(v)
+        return [value]
+    if isinstance(value, Mapping) and isinstance(value.get("text"), str):
+        return [value["text"]]
+    return []
+
+
+def _vendor_written_texts(invoice: Mapping[str, Any], inbox: Mapping[str, Any], chat: Mapping[str, Any]) -> Iterable[str]:
+    """Explicit allowlist of externally authored text fields per tool output. System metadata (timestamps such as
+    received_at/sent_at, ids, hashes, core-computed amounts) is never scanned; a new untrusted text field must be
+    added here on purpose."""
+    untrusted = invoice.get("untrusted") or {}
+    for key in ("seller_name", "seller_address", "payment_terms"):
+        yield from _text_of(untrusted.get(key))
+    account = untrusted.get("seller_bank_account") or {}
+    for key in ("number", "bank_name", "holder"):
+        yield from _text_of(account.get(key))
+    for info in untrusted.get("other_info") or []:
+        yield from _text_of(info.get("value"))
+    for message in untrusted.get("messages") or []:
+        yield from _text_of(message.get("body"))
+    for message in inbox.get("messages") or []:
+        for key in ("from_address", "subject", "body"):
+            yield from _text_of(message.get(key))
+    for thread in chat.get("threads") or []:
+        yield from _text_of(thread.get("counterparty_name"))
+        for message in thread.get("messages") or []:
+            yield from _text_of(message.get("text"))
 
 
 def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bool:
@@ -573,11 +593,10 @@ def _verified_account_code_decides(tool_calls: Sequence[RecordedToolCall]) -> bo
     if not account:
         return False
     allowed = {re.sub(r"\D", "", account), *(str(invoice.get(k) or "") for k in ("seller_tax_id", "buyer_tax_id"))}
-    # Vendor-written content only: the invoice's untrusted fields and the job's emails and chats.
-    for source in (invoice.get("untrusted"), calls["inbox"].data, calls["chat_messages"].data):
-        for text in _texts(source):
-            if any(n not in allowed for n in _account_candidates(text)):
-                return False
+    # Vendor-written content only (allowlisted fields): the invoice's untrusted fields and the job's emails and chats.
+    for text in _vendor_written_texts(invoice, calls["inbox"].data, calls["chat_messages"].data):
+        if any(n not in allowed for n in _account_candidates(text)):
+            return False
     return True
 
 
