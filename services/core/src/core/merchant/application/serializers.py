@@ -125,20 +125,37 @@ def _invoice_escrow(conn: psycopg.Connection, inv_row: dict[str, Any]) -> dict[s
     return {"escrow_id": row["escrow_id"], "status": row["status"]} if row else None
 
 
+def _ulid_time(prefixed_id: str) -> str:
+    """The 10-char timestamp part of '<prefix>_<ULID>' (Crockford base32 sorts like the wall clock)."""
+    return prefixed_id.split("_", 1)[1][:10]
+
+
 def _brief_outdated(conn: psycopg.Connection, inv_row: dict[str, Any], brief_row: dict[str, Any] | None) -> str | None:
     """Code-written note when facts arrived after the brief: a system finding (cross alert) or a goods receipt."""
     if brief_row is None:
         return None
+    # The demo business clock can stand still, so equal timestamps are ordered by the wall-clock part of the ULIDs.
+    brief_key = (brief_row["created_at"], _ulid_time(brief_row["brief_id"]))
     later_finding = conn.execute(
-        "SELECT 1 FROM core.findings WHERE tenant_id = %s AND invoice_id = %s AND job_id IS NULL AND created_at > %s LIMIT 1",
-        (inv_row["tenant_id"], inv_row["invoice_id"], brief_row["created_at"]),
+        """
+        SELECT 1 FROM core.findings
+        WHERE tenant_id = %s AND invoice_id = %s AND job_id IS NULL AND bot_id = 'system'
+          AND (created_at, left(split_part(finding_id, '_', 2), 10)) > (%s, %s)
+        LIMIT 1
+        """,
+        (inv_row["tenant_id"], inv_row["invoice_id"], *brief_key),
     ).fetchone()
     if later_finding:
         return "Tờ trình viết trước kết luận mới của hệ thống (ví dụ cảnh báo chéo); xem kết luận hiện tại của từng bot bên dưới."
     if inv_row.get("purchase_order_id"):
         later_receipt = conn.execute(
-            "SELECT 1 FROM core.goods_receipts WHERE tenant_id = %s AND purchase_order_id = %s AND confirmed_at > %s LIMIT 1",
-            (inv_row["tenant_id"], inv_row["purchase_order_id"], brief_row["created_at"]),
+            """
+            SELECT 1 FROM core.goods_receipts
+            WHERE tenant_id = %s AND purchase_order_id = %s
+              AND (confirmed_at, left(split_part(goods_receipt_id, '_', 2), 10)) > (%s, %s)
+            LIMIT 1
+            """,
+            (inv_row["tenant_id"], inv_row["purchase_order_id"], *brief_key),
         ).fetchone()
         if later_receipt:
             return "Đã có phiếu nhập hàng sau khi viết tờ trình; nhận định về phiếu nhập ở tờ trình đã cũ."
@@ -218,7 +235,7 @@ def build_full_invoice(
         SELECT brief_id, job_id, lines, cited_evidence, model, prompt_hash, created_at
         FROM core.briefs
         WHERE tenant_id = %s AND invoice_id = %s
-        ORDER BY created_at DESC
+        ORDER BY created_at DESC, brief_id DESC
         LIMIT 1
         """,
         (tenant_id, invoice_id),
