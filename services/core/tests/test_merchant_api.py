@@ -3115,3 +3115,39 @@ def test_brief_is_marked_outdated_after_a_later_system_finding(invoice_actions, 
     stale = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
     assert "Tờ trình viết trước kết luận mới" in stale["brief_outdated"]
     assert "cxa_" not in stale["brief_outdated"]
+
+
+@pytest.mark.db
+def test_brief_outdated_orders_equal_business_timestamps_by_id(invoice_actions, seeded_db, fixed_clock):
+    """The demo business clock can stand still: a system finding written after the brief at the same timestamp still counts."""
+    import time
+
+    from psycopg.types.json import Jsonb
+
+    client, invoice_id, headers = invoice_actions
+    now = fixed_clock.now()
+    finding_sql = """
+        INSERT INTO core.findings (finding_id, tenant_id, job_id, invoice_id, attempt, bot_id, bot_version, skill_version,
+                                   prompt_hash, severity, severity_reported, reason_codes, reason, evidence, provenance, created_at)
+        VALUES (%s, %s, NULL, %s, 0, 'system', 1, 1, 'cross-alert-reval', 'yellow', 'yellow', ARRAY['CROSS_ALERT_HIT'],
+                %s, '[]'::jsonb, 'trusted', %s)
+    """
+    reason = Jsonb({"text": "x", "provenance": "untrusted", "source": "bot_reason"})
+    earlier_finding = new_id("fnd")
+    time.sleep(0.005)
+    brief_id = new_id("brf")
+    with seeded_db.connect() as conn:
+        job = conn.execute("SELECT job_id FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()["job_id"]
+        conn.execute(finding_sql, (earlier_finding, TENANT_A, invoice_id, reason, now))
+        conn.execute(
+            "INSERT INTO core.briefs (brief_id, tenant_id, job_id, invoice_id, lines, model, prompt_hash, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, 'm', 'h', %s)",
+            (brief_id, TENANT_A, job, invoice_id,
+             Jsonb([{"text": "Các kiểm tra đều OK.", "provenance": "untrusted", "source": "bot_reason"}]), now),
+        )
+    assert client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()["brief_outdated"] is None
+    time.sleep(0.005)
+    with seeded_db.connect() as conn:
+        conn.execute(finding_sql, (new_id("fnd"), TENANT_A, invoice_id, reason, now))
+    stale = client.get(f"/m/invoices/{invoice_id}", headers=headers["owner"]).json()
+    assert "Tờ trình viết trước kết luận mới" in stale["brief_outdated"]

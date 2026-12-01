@@ -38,9 +38,8 @@ test('F12 branch: vendor not reachable -> warning, invoice stays red', async ({ 
 // really moves to a new company account and the invoice carries exactly that account, so it is red (not in the registry).
 // The owner records the account, the vendor confirms it on the phone number in the contract, the owner signs the change,
 // the invoice is investigated again (now matching the registry) and the owner approves and pays to the new account.
-// Chờ chủ dự án quyết: email NCC báo đổi sang đúng TK đã xác minh F12 có được coi là đã giải quyết không (30/11).
-// Code đối chiếu TK (T12d) tạm tắt 01/12 (điều phối viên): cách tự đối chiếu số TK chưa chặn được mọi dạng viết tách.
-test.fixme('F12: vendor confirms a new company account -> verified -> re-investigated -> approve -> paid to the new account', async ({ page }) => {
+// On again 01/12 (owner, demo priority): code arbitration of the verified account (T12d) clears the payee alert.
+test('F12: vendor confirms a new company account -> verified -> re-investigated -> approve -> paid to the new account', async ({ page }) => {
   test.setTimeout(1_200_000)
   const err = watchErrors(page)
   await signIn(page)

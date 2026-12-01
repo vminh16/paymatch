@@ -13,7 +13,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 export const SHOTS = process.env.E2E_SHOTS_DIR ?? 'e2e/.results/shots'
 // Seed accounts (sim-world identity.json). The sign-in page lists only the two chain owners (decision 6C);
 // the accountant and the store manager sign in by typing their phone number and the demo password.
-export const ACCOUNTS = { owner: 'Nguyễn Thị Lan', accountant: 'Trần Thu Trang', manager: 'Vũ Thành Long' } as const
+export const ACCOUNTS = { owner: 'Nguyễn Thị Lan', accountant: 'Trần Thu Trang', manager: 'Vũ Thành Long', cuong: 'Lê Quốc Cường' } as const
 const TYPED_SIGN_IN: Partial<Record<keyof typeof ACCOUNTS, string>> = { accountant: '0901000002', manager: '0901000019' }
 export const DEMO_PASSWORD = 'demo1234'
 export const SAMPLE_ACCOUNTS = ['Nguyễn Thị Lan', 'Lê Quốc Cường']

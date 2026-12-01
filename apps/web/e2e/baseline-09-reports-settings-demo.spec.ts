@@ -269,35 +269,7 @@ test('demo dock reads the real scenario catalog and business clock; reset needs 
   err.expectNone()
 })
 
-// Needs the MoMo console to raise the cross alert (TRAP_02 is inbox+console): stays fixme until task T13 (Console MoMo
-// tối thiểu, docs/handoff/tasks/T13-console-draft.md) ships the cross-alert action.
-test.fixme('demo dock: cross alert pulls the scheduled bread invoice back and demands a verification call', async ({ page }) => {
-  const err = watchErrors(page)
-  await signIn(page)
-  await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
-  const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
-  await expect(dock).toContainText('Giờ giả lập: ')
-  await shot(page, '15-demo-dock-open')
-  await dock.getByRole('button', { name: /MoMo phát cảnh báo chéo/ }).click()
-  await expect(dock.getByRole('status')).toHaveText('Đã chạy: MoMo phát cảnh báo chéo')
-
-  const pane = await openInvoice(page, 'Bánh mì', '0000418')
-  const head = pane.locator('div.flex-1 > div').first()
-  await expect(head.getByText('Chờ duyệt', { exact: true })).toBeVisible()
-  await expect(head.getByText('Vàng', { exact: true })).toBeVisible() // CROSS_ALERT_HIT is capped at yellow
-  await expect(pane.getByText('Người nhận khớp cảnh báo chéo của MoMo. Duyệt cần ghi kết quả gọi số lưu sẵn.')).toBeVisible()
-  await pane.getByRole('button', { name: 'Duyệt 6.696.000đ' }).click()
-  // Cannot proceed without recording a confirmed call.
-  await expect(pane.getByRole('button', { name: 'Xác thực và duyệt' })).toBeDisabled()
-  await pane.getByLabel('Người bán nói không phải họ').check()
-  await expect(pane.getByRole('button', { name: 'Xác thực và duyệt' })).toBeDisabled()
-  await pane.getByLabel('Người bán xác nhận đúng tài khoản và số tiền').check()
-  await expect(pane.getByRole('button', { name: 'Xác thực và duyệt' })).toBeEnabled()
-  await shot(page, '15-cross-alert-verification')
-  const notif = await railPanel(page, 'Thông báo')
-  await expect(notif).toContainText('Cảnh báo chéo từ MoMo')
-  err.expectNone()
-})
+// The cross-alert flow now runs against console-api: see cross-alert-console.spec.ts.
 
 // Live: the POS software invoice (BRD_05) is green and scheduled by the mandate for a later day. Moving the business
 // clock day by day reaches that day and Gate pays it by virtual card; the dock's reset then empties the tenant again.
