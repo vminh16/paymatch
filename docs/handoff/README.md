@@ -1,4 +1,4 @@
-# Bàn giao: nối web vào backend thật (cập nhật 30/11/2026, sau bước 11c1)
+# Bàn giao: nối web vào backend thật (cập nhật 01/12/2026, sau bước 12 và Console C3)
 
 Hạn: **03/12/2026**, demo chạy đúng quan trọng hơn nhiều tính năng. Nhánh: `feat/web-merchant-ui`. Đọc [AGENTS.md](../../AGENTS.md) trước.
 
@@ -8,7 +8,9 @@ Yêu cầu gốc của chủ dự án (28/11):
 
 > "sửa toàn diện hết để UI khớp với backend theo đúng lộ trình đã vạch ra, chưa tối ưu prompt hay v2 gì cả, tập trung hoàn thiện nốt cho tôi phần nối, đảm bảo agent chạy thật, không mock, xóa hết data mock, gội lại thành 1 hoặc 2 account sau khi nối xong."
 
-Đang làm v1 (nối web). Sau v1: kế hoạch ở [mục 4a](#4a-kế-hoạch-sau-khi-nối-xong-eval--prompt--memory--v2).
+Phần nối web v1 đã xong (01/12, `feat/web-merchant-ui` đã push). Còn lại trước demo: dọn backlog lộ mã, tập dượt (mục 4). Sau v1: kế hoạch ở [mục 4a](#4a-kế-hoạch-sau-khi-nối-xong-eval--prompt--memory--v2).
+
+**Nhật ký 30/11–01/12** (đã làm gì, review tìm ra gì, vì sao chọn như vậy): [log-30-11-01-12.md](log-30-11-01-12.md).
 
 ## 2. Trạng thái
 
@@ -19,10 +21,12 @@ Yêu cầu gốc của chủ dự án (28/11):
 | **11a** | Các màn tiền: ví, chi ngoài hóa đơn, tóm tắt ngày, thống kê, lịch sử, dòng tiền | Đã commit 30/11 (sau 3 vòng Sonnet) |
 | 11b | Xem chứng từ gốc + nhập tay cho PDF/ảnh | Đã commit 30/11 (3 vòng Sonnet, 9 lượt Codex: lỗi chủ yếu chỉ lộ với DB thật và test kịch bản agent) |
 | 11c1 | Truy vết hóa đơn (`GET /m/invoices/{id}/trace`, do code dựng) | Đã commit 30/11 (2 vòng Sonnet; sửa tận gốc giờ bắt đầu điều tra lấy theo đồng hồ DB thay vì đồng hồ nghiệp vụ, migration 015) |
-| **11c2** | Mua hàng, bỏ nốt chỗ đọc sandbox ở màn thật | **Việc tiếp theo.** Đề sẵn: [T11c2](tasks/T11c2-purchasing.md) |
-| 12 | Bảng demo → sim-world, xóa sandbox, reset | Đề sẵn: [T12a bảng demo + reset](tasks/T12a-demo-dock.md), [T12b xóa sandbox](tasks/T12b-delete-sandbox.md) |
-| Console | Console MoMo bản tối thiểu | Chưa viết đề (mục 4) |
-| Kiểm cuối | Backlog + so toàn bộ baseline | Chưa làm |
+| 11c2 | Mua hàng, bỏ nốt chỗ đọc sandbox ở màn thật (quyết định 1A) | Đã commit 30/11 (`d019fe1`) |
+| 12a | Bảng demo gọi sim-world thật, reset đầy đủ cả Gate (dấu DB demo, kiểm lệnh đang chi trước), luật thư "liên quan" có căn cứ | Đã commit 30/11 (`6be571a`) |
+| 12b | Xóa sandbox web, e2e chạy thật tuần tự, đăng nhập chỉ Lan/Cường, F7 gắn PO (cùng quán, đúng số cọc), F12 kịch bản đổi TK thật + luật "code phân xử", sửa chọn job mới nhất khớp Gate | Đã commit 01/12 (`be23b07` … `352137b`) |
+| Console C1–C3 | Phiên nhân viên, cảnh báo, cảnh báo chéo, kill switch hai người, case, chặn cứng, tra bằng chứng CSKH, nhật ký truy cập | Đã commit (`5b98c59`, `6e8b413`, `da99c20`). Trang Nền tảng (§6) và Sự cố (§7) vẫn là lộ trình |
+| V2a | Lát v2 "Hôm nay có gì?": tab nguồn vào, tóm tắt ngày do code tính, tool `daily_digest` (P1–P5 đã chốt) | Đã commit 01/12 (`3126744`, `d48d88c`) |
+| Kiểm cuối | Bản tích hợp `7de4d80`: e2e 58/58 trên stack thật, Sonnet so F1–F13 + console + V2a, 6 lỗi chặn đã sửa | Xong 01/12; còn backlog (mục 6) và tập dượt |
 
 ### Kết quả kiểm 11a
 
@@ -120,17 +124,14 @@ systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
 
 ## 4. Kế hoạch còn lại (theo thứ tự)
 
-1. **11c2**: giao đề đã soạn (bản sao ở `docs/handoff/tasks`; đề nằm trong repo nên đường dẫn tương đối).
-2. **Bước 12**:
-   - Bảng demo (`apps/web/src/demo/DemoDock.tsx`) gọi sim-world thật. Sau reset hộp thư trống, kịch bản gửi từng cái, agent xử lý trực tiếp (quyết định 5A).
-   - Xóa `apps/web/src/sandbox` và mọi import: `main.tsx`, `api/{decisions,invoices,operations,queries}.ts`, `components/{Decision,DocumentView,Evidence,RightPane,Sidebar,StepUp}.tsx`, `demo/DemoDock.tsx`. `Decision.tsx` có cặp `Sandbox*`/`Real*`; hai nơi đang gọi đều truyền `remoteOnly`.
-   - Bật lại test `fixme`/`skip` trong `apps/web/e2e`.
-   - Màn đăng nhập chỉ hiện Lan (0901000001) và Cường (0901000020), giữ nguyên tài khoản seed (6C).
-   - Reset đầy đủ (**hỏi trước**; đã hỏi 30/11, chủ dự án chưa trả lời): dọn 8 lệnh Gate mồ côi (46.199.395đ, "Chưa biết nhà cung cấp"), hội thoại thử, khoản chi thử "Cô Ba 150.000đ".
-   - Ký/gỡ quy tắc chi và duyệt lô **thật** trên stack.
-   - Agent kiểm so **toàn bộ** baseline F1–F13.
-3. **Console MoMo** (4A, [problem-definition §6c](../01-requirements/problem-definition.md), [console-api.md](../05-api/console-api.md)): luồng cảnh báo, case đơn giản, cảnh báo chéo (1 người), kill switch (1 người bật, 2 người gỡ), tra bằng chứng có mã ticket. **Chưa có** service `console-api` trong compose, chưa có `contracts/openapi/core-console.yaml`; `apps/console` đang chạy sandbox. Thiếu thời gian thì làm cảnh báo chéo trước.
-4. **Kiểm cuối** + backlog (mục 6).
+Đã xong 11c2, bước 12, Console C1–C3, lát V2a và kiểm cuối (xem mục 2 và [nhật ký](log-30-11-01-12.md)). Còn lại trước demo 03/12:
+
+1. **Dọn backlog lộ mã hoặc lỗi hiện trên màn demo** (mục 6): chữ thô trong câu trả lời trợ lý, giờ "15:00:00", 404 `adjustment-request`, chữ `[?]` trong câu trả lời "Hôm nay"; `GET /m/bots` cho quản lý quán (mục 7).
+2. **Tập dượt** theo [sandbox-demo.md](../04-data/sandbox-demo.md); kiểm nốt trên trình duyệt: OTP nhập sai, TRAP_01 (quẹt thẻ ảo), các hiệu ứng E1–E45.
+3. **Chờ chủ dự án quyết:** `EDGE_THREE_WAY_SHORTAGE` ra đỏ vì Zalo giả của BRD_02 đến từ cùng SĐT NCC; thiết kế an toàn hơn cho luật F12 (rủi ro còn lại ghi ở [agent-runtime.md](../03-agents/agent-runtime.md) và dòng T12d).
+4. Nếu còn giờ: eval nhỏ khoảng 10 ca BRD để có số liệu khi thuyết trình.
+
+Cách bật stack tích hợp: như mục 5, nhưng lần đầu trên phiên bản này chạy `docker compose ... down -v` một lần (dấu DB demo và migration 016–018); `LLM_MODE=live` khi chạy agent thật. Console chạy ở cổng 8002, đăng nhập bằng 2 tài khoản nhân viên trong `services/sim-world/data/demo/identity.json`.
 
 ## 4a. Kế hoạch sau khi nối xong: eval → prompt → memory → v2
 
@@ -197,6 +198,8 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_co
 - Câu trả lời treo "đang chờ" nếu mọi worker chết; job `report` còn là stub.
 - Công nợ cũ hiện giờ "15:00:00" vô nghĩa; "Email · ·"; công nợ cũ không có trang chi tiết.
 - e2e chập chờn khi chạy 2 worker, chạy riêng thì đạt: báo cáo (`baseline-09`), tải PDF (`baseline-07`, 412 khi agent cập nhật hóa đơn đúng lúc lưu).
+- Từ kiểm cuối 01/12: ô "Mã ngân hàng" khi đổi TK là chữ tự do (người dùng phải biết mã); panel "Nhập hàng" lúc mở hiện "Đang tải"; nhãn kill switch ẩn danh khó đọc; chữ `[?]` trong câu trả lời "Hôm nay"; nút duyệt hàng loạt mờ không giải thích khi không có hóa đơn đủ điều kiện; ở 900 px header chat bị cắt chip hóa đơn.
+- Test chập chờn: BRD_05 đôi khi vàng (`PAYEE_VERIFICATION_REQUIRED` do bot nghi ngờ không trích dẫn, cần giai đoạn P); test "daily summary" ở spec 09 phụ thuộc thứ tự khi chạy cả bộ (chạy riêng đạt).
 - Từ 11c1: tờ trình hóa đơn PDF còn hiện tên bot dạng mã "Fraud-control"; chữ "(shrinkflation)"; lỗi 404 `adjustment-request` trên màn hóa đơn (có từ trước); các lần điều tra chạy trước migration 015 lưu giờ bắt đầu theo giờ máy (hết sau reset demo).
 - Từ 11b: "đ" sau số tiền dòng hàng; thẻ HTML trong XML độc hại bị bỏ; bot còn viết mã thô (`BLOCKED_INVOICE`, `amount_vnd`); hai hóa đơn thử của Sonnet và e2e còn trong DB (dọn khi reset).
 - Test web thỉnh thoảng lỗi do thời gian khi máy thiếu RAM; manifest plugin lệch `default_bots`.
@@ -208,4 +211,6 @@ curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_co
 - Eval 36 ca × 3 cấu hình thuộc phạm vi v1 nhưng **không** nằm trong kế hoạch nối.
 - v2, Q1–Q3, đọc chữ hóa đơn, kiến trúc prompt, memory: xem kế hoạch mục 4a.
 - `GET /m/bots` đang mở cho quản lý quán (đã báo chủ dự án).
-- Nhánh này chưa gộp `origin/main` (main mới hơn một PR chỉ sửa BRD).
+- Đã gộp `origin/main` (01/12).
+- Luật F12 "code phân xử" có rủi ro còn lại đã biết (TK lạ viết tách nhóm ghép qua dấu phẩy); bật cho demo theo quyết định chủ dự án 01/12, cần thiết kế lại sau demo.
+- Branch phụ chỉ ở máy người điều phối, không push (nội dung đã nằm trong nhánh này): `loanhviet/t12b`, `loanhviet/console`, `loanhviet/v2-today`, `loanhviet/integration`.
