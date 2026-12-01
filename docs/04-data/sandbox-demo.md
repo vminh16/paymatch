@@ -77,7 +77,7 @@ Kịch bản sẵn: cảnh báo thẻ ảo bị quẹt nơi khác (đã ngắt, 
 | D-CLOCK | Khung giờ tự chi phụ thuộc giờ thật | Ngày sandbox bắt đầu 10:00 và chạy theo thời gian thật; console cũng vậy, nên mọi thao tác ghi sau các mốc seed buổi sáng | Chỉ cho demo |
 | D-NOTIF | Không có `NotificationKind` cho "đã chi" hay "tạm dừng tự chi" | Biên nhận hiện trong hội thoại và khung phải; tạm dừng hiện trong Quy tắc chi tiền | Có cần thêm kind không |
 | D-AUDIT | Truy vết dùng thêm nhãn `auto_pay.suspended`, `auto_pay.lifted`, `vendor_verification.callback`, `vendor_verification.rejected`, `mandate.created`, `day.advanced` ngoài catalog events.md | Chỉ là dòng audit của sandbox, không phải sự kiện outbox | Đưa vào events.md nếu core cũng phát |
-| D-ESCROW-AUTO | Mandate có thể cho tự chi hóa đơn giải ngân cọc không | Không: giải ngân luôn cần chủ chuỗi duyệt kênh `escrow` | payment-gate.md §3 |
+| D-ESCROW-AUTO | Mandate có thể cho tự chi hóa đơn giải ngân cọc không | Không: giải ngân luôn cần chủ chuỗi duyệt kênh `escrow`. Cọc đã hoàn hoặc thất bại thì hóa đơn trả như thường | payment-gate.md §3 |
 | D-FRAUD-REJECT | **Đã chốt 28/11/2026 (F39)** | Dùng `OTHER` cho lừa đảo; không soạn/trả thư nếu `OTHER` hoặc có mã trong `FRAUD_INDICATOR_REASON_CODES`, kể cả chọn lý do khác hoặc thư đã lưu. `:reject` trả thư null, GET `404 NOT_FOUND`; giữ luồng `indicator.flagged` hiện có | merchant-api.md `:reject` |
 | D-LOGOUT | merchant-api không có endpoint thu hồi phiên | Đăng xuất chỉ xóa phiên ở trình duyệt; token còn hạn đến `expires_at` | Có cần `POST /m/auth/session:revoke` |
 | D-PREFS | Không có API lưu tùy chọn hiển thị | Lưu trên máy (`localStorage`), đổi máy là mất | Có cần đồng bộ giữa thiết bị |

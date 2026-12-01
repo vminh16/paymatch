@@ -180,3 +180,15 @@ def test_queue_counts_and_preview_share_eligibility(batch_pg):
     response = h.client.get('/m/approval-queue?group_by=reason_code', headers=h.headers())
     assert response.status_code == 200
     assert any(g['key'] == 'HIDDEN_INSTRUCTION' and g['label'] != 'Untrusted label' for g in response.json()['groups'])
+
+
+@pytest.mark.db
+@pytest.mark.parametrize('status, linked', [('pending', True), ('held', True), ('released', True),
+                                            ('refunded', False), ('failed', False)])
+def test_escrow_guard_blocks_only_while_the_escrow_can_still_pay(batch_pg, status, linked):
+    from core.risk.application.escrow_guard import invoice_escrow_linked
+    h = batch_pg
+    with h.db.connect() as conn:
+        conn.execute('UPDATE core.escrow_links SET status = %s WHERE escrow_id = %s', (status, h.ids['esc']))
+        tenant = conn.execute('SELECT tenant_id FROM core.escrow_links WHERE escrow_id = %s', (h.ids['esc'],)).fetchone()['tenant_id']
+        assert invoice_escrow_linked(conn, tenant, h.ids['po']) is linked
