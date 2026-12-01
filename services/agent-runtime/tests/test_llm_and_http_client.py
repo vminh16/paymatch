@@ -351,9 +351,10 @@ def test_b2_miscited_fraud_red_is_not_downgraded(code):
         assert sub.severity_reported.value == "red"
         assert [c.value for c in sub.reason_codes] == [code.value]
     else:
-        # Payee suspicion without a content citation: yellow, but approval needs a call-back (decision 28/11/2026).
-        assert sub.severity_reported.value == "yellow"
-        assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+        # Payee suspicion without a content citation stays red unless the code check of the verified account passes
+        # (tightened 01/12/2026; this job read no registry, inbox or chat, so the check cannot pass).
+        assert sub.severity_reported.value == "red"
+        assert [c.value for c in sub.reason_codes] == [code.value]
 
 
 def test_b2_official_fraud_list_positive_forces_red_even_if_llm_says_ok():
