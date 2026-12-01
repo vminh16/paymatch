@@ -172,3 +172,35 @@ def test_clean_message_naming_only_the_verified_account_still_passes() -> None:
     for written in ("990010000105", "9900 1000–0105", "9900.1000.0105"):
         sub = _payee_change(INVOICE_ONLY, email=f"Từ tháng 12 công ty nhận tiền qua TK {written} tại Ngân hàng Mẫu.")
         assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED], repr(written)
+
+
+def _with_inbox(body: str, received_at: str = "2026-11-26T08:00:00+07:00", other_info: list | None = None):
+    calls = _calls(email=body)
+    inbox = next(c for c in calls if c.tool_id == "inbox")
+    inbox.data["messages"][0]["received_at"] = received_at
+    inbox.data["messages"][0]["subject"] = {"text": "Thông báo đổi tài khoản"}
+    if other_info is not None:
+        invoice = next(c for c in calls if c.tool_id == "invoices")
+        invoice.data["invoices"][0]["untrusted"]["other_info"] = other_info
+        invoice.data["invoices"][0]["received_at"] = received_at
+    out = BotFindingOutput(severity_reported=Severity.red, reason_codes=[ReasonCode.PAYEE_CHANGE_REQUEST], reason="TK?",
+                           evidence=INVOICE_ONLY, provenance="untrusted")
+    return build_finding_submission(bot_id="fraud-control", bot_version=1, skill_version=1, prompt_hash="h", output=out, tool_calls=calls)
+
+
+def test_timestamps_and_metadata_are_never_read_as_account_numbers() -> None:
+    sub = _with_inbox(f"Từ tháng 12 công ty nhận tiền qua TK {ACCOUNT}.", other_info=[])
+    assert sub.reason_codes == [ReasonCode.PAYEE_VERIFICATION_REQUIRED]
+
+
+def test_foreign_account_in_the_email_body_keeps_red() -> None:
+    sub = _with_inbox("Chuyển gấp vào TK 998899887701.")
+    assert sub.severity_reported == Severity.red
+    assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]
+
+
+def test_foreign_account_in_an_allowlisted_untrusted_invoice_field_keeps_red() -> None:
+    hidden = [{"field": "SellerBankAccount", "value": {"text": "9988 9988 7701", "provenance": "untrusted"}}]
+    sub = _with_inbox(f"TK {ACCOUNT}.", other_info=hidden)
+    assert sub.severity_reported == Severity.red
+    assert sub.reason_codes == [ReasonCode.PAYEE_CHANGE_REQUEST]
