@@ -53,3 +53,5 @@ docs/04-data/
 ```
 
 Dữ liệu đã sinh nằm ở `services/sim-world/data/`, không nằm trong `docs/`.
+
+T16: demo mở đầu với lịch sử ba tháng và 18 chứng từ chờ phân tích; xem [sandbox-demo.md](sandbox-demo.md) và `living_spec.json`/`living_demo.json` trong data demo.

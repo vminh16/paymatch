@@ -1235,3 +1235,29 @@ def test_t13_verified_account_callback_does_not_invent_cross_alert(db_env):
     codes = {reason.code.value for reason in result.reasons}
     assert 'PAYEE_VERIFICATION_REQUIRED' in codes
     assert 'CROSS_ALERT_UNVERIFIED' not in codes
+
+
+@pytest.mark.db
+def test_db_living_history_restores_settlements_as_gate_role_and_resets_identically(db_env):
+    admin_url, gate_url, *_ = db_env
+    dataset = Path(__file__).resolve().parents[2] / 'sim-world/data/demo'
+    store = PostgresLedgerStore(gate_url, demo_history_dir=str(dataset))
+    _set_demo_marker(admin_url, True)
+    try:
+        store.reset_demo_data()
+        tenant = json.loads((dataset / 'manifest.json').read_text())['primary_tenant_id']
+        first = store.list_settled_payments(tenant_id=tenant)
+        assert len(first) == 324
+        assert sum(p['amount_vnd'] for p in first) == 3_087_649_332
+        assert {p['approval_method'] for p in first} == {'mandate', 'single', 'bulk'}
+        store.reset_demo_data(check_only=True)
+        assert store.list_settled_payments(tenant_id=tenant) == first
+        store.restore_demo_history()
+        assert store.list_settled_payments(tenant_id=tenant) == first
+        store.reset_demo_data()
+        assert store.list_settled_payments(tenant_id=tenant) == first
+        with psycopg.connect(gate_url) as conn:
+            assert conn.execute("SELECT count(*) FROM ledger.ledger_entries").fetchone()[0] == 381
+            assert conn.execute("SELECT count(*) FROM ledger.invoice_claims WHERE status='settled'").fetchone()[0] == 381
+    finally:
+        _set_demo_marker(admin_url, False)

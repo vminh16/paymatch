@@ -137,7 +137,7 @@ class SimWorldStore:
         self._escrow_action_keys: dict[tuple[str, str], str] = {}
         self._webhooks: list[WebhookRecord] = []
 
-    def reset(self, dataset: str, seed: int = 42, empty_inbox: bool = False) -> dict[str, Any]:
+    def reset(self, dataset: str, seed: int = 42, empty_inbox: bool = False, living_demo: bool = False) -> dict[str, Any]:
         if not DATASET_NAME_RE.fullmatch(dataset):
             raise ProblemError(
                 status=400,
@@ -159,9 +159,12 @@ class SimWorldStore:
         def load_json(rel: str) -> dict[str, Any]:
             return json.loads((dataset_dir / rel).read_text(encoding="utf-8"))
 
+        living = load_json("living_demo.json") if living_demo else None
+        if living_demo:
+            empty_inbox = True
         manifest = load_json("manifest.json")
         identity = load_json("identity.json")
-        wallets_data = load_json("wallets.json")
+        wallets_data = load_json("living_wallets.json" if living_demo else "wallets.json")
         inbox_data = load_json("inbox/messages.json")
         bills_data = load_json("bills/bills.json")
         chat_data = load_json("chat.json")
@@ -328,9 +331,12 @@ class SimWorldStore:
             self._webhooks = []
             self.ready = True
 
+            if living is not None:
+                self._restore_collected_batch(dataset_dir, living)
             return {
                 "loaded_at": self.loaded_at,
                 "counts": {
+                    **({"living_documents": len(living["morning"])} if living is not None else {}),
                     "merchant_users": len(self._merchant_users),
                     "staff_users": len(self._staff_users),
                     "wallets": len(self._wallets),
@@ -1045,6 +1051,32 @@ class SimWorldStore:
                     }
                 )
         return result
+
+    def _restore_collected_batch(self, dataset_dir: Path, living: dict[str, Any]) -> None:
+        """Restore only the batch and original chat evidence; collection never calls an agent."""
+        for row in living["morning"]:
+            template = row.get("template_id")
+            if template:
+                self.send_scenario_invoice(template_id=template)
+                continue
+            bill = row.get("bill")
+            if bill:
+                self._deliver_bill_template(bill["bill_id"], None)
+                continue
+            message = row["message"]
+            message_id = message["message_id"]
+            if message_id not in self._inbox_templates:
+                attachments = []
+                for attachment in message["attachments"]:
+                    raw = _safe_dataset_file(dataset_dir, attachment["file_path"]).read_bytes()
+                    self._attachment_bytes[attachment["attachment_id"]] = (attachment["content_type"], raw)
+                    attachments.append({key: attachment[key] for key in ("attachment_id", "filename", "content_type")})
+                    attachments[-1]["size"] = len(raw)
+                self._inbox_templates[message_id] = {
+                    **{key: message[key] for key in ("message_id", "mailbox", "from", "subject", "body_text", "received_at")},
+                    "attachments": attachments,
+                }
+            self._deliver_inbox_template(message_id, None)
 
     def list_chat_messages(self, thread_id: str, *, since: str | None = None) -> list[dict[str, Any]]:
         since_dt = _parse_rfc3339(since, "since") if since is not None else None

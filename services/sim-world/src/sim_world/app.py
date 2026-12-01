@@ -34,7 +34,7 @@ def create_app(
         webhooks=dispatcher,
         demo_mode=cfg.demo_mode,
     )
-    store.reset(dataset=cfg.default_dataset, seed=cfg.default_seed)
+    store.reset(dataset=cfg.default_dataset, seed=cfg.default_seed, living_demo=cfg.demo_mode and cfg.living_demo)
 
     app = FastAPI(
         title="PayMatch sim-world API",

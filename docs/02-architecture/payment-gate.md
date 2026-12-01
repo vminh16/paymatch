@@ -106,3 +106,8 @@ created ──► authorized ──► executing ──► settled
 `PaymentRail` là port; mỗi kênh một adapter: `bank_transfer`, `virtual_card` (gắn merchant + số tiền + một lần), `escrow` (giữ → giải ngân / hoàn). Thêm kênh mới = thêm adapter; Gate kiểm kênh có được policy cho phép.
 
 T13: `verification_required` giữ nguyên. `CROSS_ALERT_UNVERIFIED` chỉ dùng khi có cảnh báo chéo (risk hit hoặc `CROSS_ALERT_HIT`); yêu cầu gọi lại do thay tài khoản đã xác minh dùng `PAYEE_VERIFICATION_REQUIRED`. Không đổi quyết định, phương thức duyệt hay điều kiện chi.
+
+T16: Gate tự sở hữu việc khôi phục lịch sử demo từ `GATE_DEMO_HISTORY_DIR`;
+core không có quyền ghi ledger. Mỗi hóa đơn đã chi có intent settled, claim settled,
+một bút toán settled và số dùng ngân sách đúng method; khôi phục không phát lại lệnh rail.
+Số dư ví nằm ở sim-world (opening trừ tổng Gate và công nợ đã trả bằng closing).

@@ -1902,7 +1902,12 @@ components:
           default: false
           description: |
             true → không giao sẵn email/hóa đơn điện nước `delivered_by_default` (quyết định 5A: hộp thư trống
-            sau `POST /m/demo:reset`; người trình diễn gửi từng kịch bản bằng `POST /sim/scenario/invoices:send`).
+            chỉ khi `living_demo: false`; T16 khôi phục riêng lô sáng khi `living_demo: true`).
+
+        living_demo:
+          type: boolean
+          default: false
+          description: T16 — restore the committed collected morning batch, its chat evidence and closing wallets; overrides empty_inbox for this batch only.
 
     ScenarioResetResponse:
       type: object

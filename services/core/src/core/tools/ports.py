@@ -52,7 +52,7 @@ class SimWorldToolPort(Protocol):
     def get_wallet_balance(self, *, wallet_id: str) -> dict[str, Any]: ...
 
     def reset_scenario(
-        self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False
+        self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False, living_demo: bool = False
     ) -> dict[str, Any]: ...
 
 

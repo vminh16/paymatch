@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<HDon>
+  <DLHDon Id="ID1">
+    <TTChung>
+      <PBan>2.1.0</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>C26LIV</KHHDon>
+      <SHDon>900272</SHDon>
+      <NLap>2026-09-25</NLap>
+      <HDCTTChinh>0</HDCTTChinh>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>Chuyển khoản</HTTToan>
+      <MSTTCGP>0999900001</MSTTCGP>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CHI NHÁNH ĐIỆN LỰC KHU VỰC NAM THÀNH PHỐ MẪU</Ten>
+        <MST>0999010040-003</MST>
+        <DChi>Số 30 Đường Mẫu Điện Lực, Quận 7, TP. Hồ Chí Minh</DChi>
+        <DCTDTu>ketoan@dienlucnamtp.example</DCTDTu>
+        <STKNHang>990010000047</STKNHang>
+        <TNHang>Ngân hàng Mẫu Á Châu</TNHang>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY TNHH CHUỖI CÀ PHÊ &amp; BÁNH LÁ XANH</Ten>
+        <MST>0999000001</MST>
+        <DChi>Số 18 Đường Mẫu Đồng Khởi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh</DChi>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>1</STT>
+          <MHHDVu>ELEC_TOU_NORMAL</MHHDVu>
+          <THHDVu>ELEC_TOU_NORMAL</THHDVu>
+          <DVTinh>kWh</DVTinh>
+          <SLuong>1394.000000</SLuong>
+          <DGia>3089</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>4306066</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>2</STT>
+          <MHHDVu>ELEC_TOU_PEAK</MHHDVu>
+          <THHDVu>ELEC_TOU_PEAK</THHDVu>
+          <DVTinh>kWh</DVTinh>
+          <SLuong>520.000000</SLuong>
+          <DGia>5313</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>2762760</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>3</STT>
+          <MHHDVu>ELEC_TOU_OFFPEAK</MHHDVu>
+          <THHDVu>ELEC_TOU_OFFPEAK</THHDVu>
+          <DVTinh>kWh</DVTinh>
+          <SLuong>166.000000</SLuong>
+          <DGia>1880</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>312080</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <THTTLTSuat>
+          <LTSuat>
+            <TSuat>8%</TSuat>
+            <ThTien>7380906</ThTien>
+            <TThue>590472</TThue>
+          </LTSuat>
+        </THTTLTSuat>
+        <TgTCThue>7380906</TgTCThue>
+        <TgTThue>590472</TgTThue>
+        <TTCKTMai>0</TTCKTMai>
+        <TgTTTBSo>7971378</TgTTTBSo>
+        <TgTTTBChu>Bảy triệu chín trăm bảy mươi mốt nghìn ba trăm bảy mươi tám đồng</TgTTTBChu>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+  <MCCQT Id="ID2">0012EAA30E996099C13BAEAC2D9D104D68</MCCQT>
+  <DLQRCode>00020101021238560010A0000007270126000699990101129900100000470208QRIBFTTA5303704540779713785802VN996501130999010040003020110306C26LIV04069002720508202609250607797137863045F58</DLQRCode>
+  <DSCKS>
+    <NBan>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CHI NHÁNH ĐIỆN LỰC KHU VỰC NAM THÀNH PHỐ MẪU, O=CHI NHÁNH ĐIỆN LỰC KHU VỰC NAM THÀNH PHỐ MẪU</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <SignatureProperties>
+            <SignatureProperty Target="#ID1">
+              <SigningTime>2026-09-25T09:15:00</SigningTime>
+            </SignatureProperty>
+          </SignatureProperties>
+        </Object>
+      </Signature>
+    </NBan>
+    <CQT>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CUC THUE GIA LAP, O=CUC THUE GIA LAP</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <SignatureProperties>
+            <SignatureProperty Target="#ID1">
+              <SigningTime>2026-09-25T09:15:05</SigningTime>
+            </SignatureProperty>
+          </SignatureProperties>
+        </Object>
+      </Signature>
+    </CQT>
+  </DSCKS>
+</HDon>

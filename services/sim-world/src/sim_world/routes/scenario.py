@@ -31,7 +31,7 @@ router = APIRouter(
 @router.post("/scenario:reset", response_model=ScenarioResetResponse)
 def reset_scenario(body: ScenarioResetRequest, request: Request) -> dict:
     store: SimWorldStore = request.app.state.store
-    return store.reset(dataset=body.dataset, seed=body.seed, empty_inbox=body.empty_inbox)
+    return store.reset(dataset=body.dataset, seed=body.seed, empty_inbox=body.empty_inbox, living_demo=body.living_demo)
 
 
 @router.get("/scenario/state", response_model=ScenarioStateResponse)

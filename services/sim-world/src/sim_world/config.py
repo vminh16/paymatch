@@ -26,6 +26,7 @@ class Settings:
     gate_service_key: str | None = None
     core_internal_url: str | None = None
     webhook_service_key: str | None = None
+    living_demo: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -36,6 +37,7 @@ class Settings:
             data_dir=data_dir,
             default_dataset=os.getenv("SIM_DATASET", "demo"),
             default_seed=int(os.getenv("SIM_SEED", "42")),
+            living_demo=_parse_bool(os.getenv("SIM_LIVING_DEMO"), default=False),
             demo_mode=_parse_bool(os.getenv("DEMO_MODE"), default=False),
             core_service_key=os.getenv("SIM_CORE_SERVICE_KEY") or None,
             gate_service_key=os.getenv("SIM_GATE_SERVICE_KEY") or None,

@@ -2533,6 +2533,15 @@ def generate_dataset(out_dir: Path, seed: int = 42) -> dict[str, Any]:
         },
     )
 
+    from living_dataset import generate_living_dataset
+
+    prefixes = dict(invoice="inv", document="doc", job="job", finding="fnd", approval="apv",
+                    payment_intent="pi", entry="led", rail_txn="rtx", batch="abt")
+    generate_living_dataset(
+        out_dir, seed=seed, render_xml=build_invoice_xml,
+        make_id=lambda seed_value, key: ids.make(prefixes[key.rsplit(":", 1)[1]], key),
+        write_json=write_json,
+    )
     return manifest
 
 

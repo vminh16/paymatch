@@ -48,7 +48,7 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or Settings.from_env()
     r_store = read_store or PostgresCoreReadStore(cfg.database_url)
-    l_store = ledger_store or PostgresLedgerStore(cfg.database_url)
+    l_store = ledger_store or PostgresLedgerStore(cfg.database_url, demo_history_dir=cfg.demo_history_dir if cfg.demo_mode else None)
     p_rail = rail or SimWorldPaymentRail(
         sim_url=cfg.sim_url,
         service_key=cfg.sim_gate_service_key,
@@ -81,6 +81,8 @@ def create_app(
             applied = await asyncio.to_thread(apply_migrations, cfg.database_url)
             if applied:
                 logger.info("Applied Payment Gate ledger migrations: %s", applied)
+        if cfg.demo_mode and cfg.demo_history_dir and ledger_store is None:
+            await asyncio.to_thread(l_store.restore_demo_history)
         stop_event = asyncio.Event()
         task: asyncio.Task[None] | None = None
 

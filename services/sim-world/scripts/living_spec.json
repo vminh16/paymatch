@@ -1,0 +1,13 @@
+{
+  "mandate_effective_at": "2026-08-31T08:00:00+07:00",
+  "history_time": "10:00:00+07:00",
+  "morning_due_on": "2026-11-30",
+  "start": "2026-09-01", "end": "2026-11-25", "interval_days": 3,
+  "goods_vendors_per_tenant": [8, 2], "quantity": 12,
+  "price_factors": ["0.96", "0.98", "1.00"], "rising_vendor_count": 3,
+  "goods_line_name_format": "{name} ({pack_spec})",
+  "rejection_every": 47, "yellow_every": 19,
+  "morning_count": 18, "morning_bill_count": 4,
+  "rejected_payee_account_number": "998812345601",
+  "auto_investigate": false
+}

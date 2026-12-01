@@ -4175,7 +4175,7 @@ def create_merchant_app(
                 try:
                     with admin_database.connect() as conn:
                         conn.execute(f"SET LOCAL lock_timeout = {int(cfg.demo_reset_lock_timeout_ms)}")
-                        return load_core_seed(conn, seed_dir=cfg.seed_dir, reset=True)
+                        return load_core_seed(conn, seed_dir=cfg.seed_dir, reset=True, living=True)
                 except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
                     if attempt == cfg.demo_reset_core_attempts:
                         raise
@@ -4184,9 +4184,8 @@ def create_merchant_app(
             raise AssertionError("unreachable")
 
         def _run_demo_reset() -> dict[str, Any]:
-            # Order matters: refuse while a payment is in flight before anything is destroyed, then empty
-            # the sim inbox so core-worker cannot ingest an old message mid-reset, then Gate's ledger,
-            # then core. A failed step stops here and says what is left.
+            # Refuse in-flight payments before restoring sim, Gate, then core. Collection may replay
+            # the morning batch during reset; SHA idempotency and the core transaction arbitrate it.
             try:
                 gate_adapter.reset_demo(check_only=True)
             except UpstreamToolError as exc:
@@ -4197,7 +4196,7 @@ def create_merchant_app(
                     ) from exc
                 raise _demo_reset_failed("Không kiểm được cổng thanh toán; chưa phần nào được đặt lại.") from exc
             try:
-                sim_res = sim_adapter.reset_scenario(dataset="demo", seed=42, empty_inbox=True)
+                sim_res = sim_adapter.reset_scenario(dataset="demo", seed=42, empty_inbox=True, living_demo=True)
             except UpstreamToolError as exc:
                 raise _demo_reset_failed(
                     "Chưa rõ đã đặt lại hộp thư mô phỏng hay chưa; dữ liệu PayMatch và cổng thanh toán chưa bị đụng tới."
@@ -4210,14 +4209,19 @@ def create_merchant_app(
                 ) from exc
             try:
                 sim_counts = {k: int(v) for k, v in sim_res["counts"].items()}
-                leftover = sum(sim_counts[k] for k in DEMO_RESET_EMPTY_SIM_COUNTS)
+                expected = len(json.loads((cfg.seed_dir.parent / "living_demo.json").read_text())["morning"])
+                delivered = {key: sim_counts[key] for key in DEMO_RESET_EMPTY_SIM_COUNTS}
+                leftover = int(
+                    sim_counts["living_documents"] != expected
+                    or delivered["delivered_inbox_messages"] + delivered["delivered_bills"] != expected
+                )
             except Exception as exc:
                 raise _demo_reset_failed(
                     "Chưa rõ đã đặt lại hộp thư mô phỏng hay chưa; dữ liệu PayMatch và cổng thanh toán chưa bị đụng tới."
                 ) from exc
             if leftover:
                 raise _demo_reset_failed(
-                    "Thế giới mô phỏng vẫn còn thư hoặc tin nhắn được giao sẵn; cổng thanh toán và dữ liệu PayMatch chưa bị đụng tới."
+                    "Lô chứng từ của thế giới mô phỏng chưa khớp dữ liệu khôi phục; cổng thanh toán và dữ liệu PayMatch chưa bị đụng tới."
                 )
             try:
                 gate_adapter.reset_demo()

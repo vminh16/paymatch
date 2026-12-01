@@ -26,7 +26,7 @@ Mỗi lần đổi trạng thái là compare-and-set, mỗi trạng thái đích
 ```
 email kèm XML HĐĐT về hộp thư hóa đơn (demo: sim-world /scenario gửi) / tải XML lên / MoMo bill pay
   ──► core ingest: lưu file gốc (hash) → parse XML → kiểm tổng, chống trùng (MST bán + ký hiệu + số), NCC đã biết?
-      → invoices + invoice_lines; thân email gắn kèm (untrusted); lỗi → Finding `ingest` → tạo job
+      → invoices + invoice_lines; thân email gắn kèm (untrusted); lỗi → Finding `ingest` → tạo job nếu tenant `auto_investigate=true`; nếu false giữ `new`, thu thập vẫn chạy (T16, lệnh phân tích T18)
 agent-worker claim ──► plan (bot bắt buộc + bot khớp trigger) ──► các bot chạy song song ──► Finding
   ──► gộp màu (code) ──► tờ trình; core đẩy tiến trình qua GET /m/jobs/{id}/events (SSE)
 core: invoice.status = auto_pay_eligible (🟢) | pending_approval (🟡) | blocked (🔴)

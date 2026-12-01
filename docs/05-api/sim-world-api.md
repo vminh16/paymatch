@@ -75,7 +75,7 @@ Sự kiện phía rail (thẻ bị quẹt sai, chuyển khoản xong) được s
 
 | Method | Path | Body → Kết quả |
 |---|---|---|
-| POST | `/sim/scenario:reset` | `{dataset: string, seed: integer, empty_inbox?: boolean = false}` → `{loaded_at, counts}`. `empty_inbox: true` bỏ qua email, hóa đơn điện nước và tin chat `delivered_by_default` (mẫu vẫn gửi được); `counts` có `delivered_inbox_messages`, `delivered_bills`, `delivered_chat_messages` (quyết định 5A, `POST /m/demo:reset` dùng) |
+| POST | `/sim/scenario:reset` | `{dataset: string, seed: integer, empty_inbox?: boolean = false}` → `{loaded_at, counts}`. `empty_inbox: true` bỏ qua email, hóa đơn điện nước và tin chat `delivered_by_default` (mẫu vẫn gửi được); `counts` có `delivered_inbox_messages`, `delivered_bills`, `delivered_chat_messages` (chế độ cô lập 5A; T16 `POST /m/demo:reset` thêm `living_demo: true`) |
 | GET | `/sim/scenario/state` | đồng hồ, số tin trong hộp thư, ví, thẻ |
 | GET | `/sim/scenario/catalog` | `[{template_id, title, expected_severity, expected_reason_codes, group?, channel?, notes?, tenant_id?, tenant_name?}]` (6 kịch bản BRD §14, Bẫy cuối, ca tấn công). `title` là tiếng Việt dễ đọc, không chứa mã/thẻ (có test quét); `tenant_*` là chuỗi nhận hóa đơn (null nếu kịch bản không có hóa đơn) |
 | POST | `/sim/scenario/invoices:send` | `{template_id, overrides?}` → `{message_id \| bill_id}`. Đặt email kèm XML vào hộp thư, hoặc thêm hóa đơn điện nước |
@@ -99,3 +99,5 @@ Không đặt secret cứng trong mã nguồn; mọi khóa và địa chỉ lấ
 | `SIM_GATE_SERVICE_KEY` | *(rỗng)* | Khóa `X-Service-Key` dành cho `gate` |
 | `CORE_INTERNAL_URL` | *(rỗng)* | Địa chỉ `internal-api` (vd `http://internal-api:8003/internal`) để đẩy webhook `/webhooks/rails`. Nếu để trống, sự kiện chỉ được ghi trong `/sim/scenario/state` và không gọi HTTP |
 | `SIM_WEBHOOK_SERVICE_KEY` | *(rỗng)* | Khóa gửi trong header `X-Service-Key` khi gọi `CORE_INTERNAL_URL/webhooks/rails` |
+
+T16: `POST /sim/scenario:reset` nhận thêm `living_demo?: boolean = false`. Khi true, chỉ giao lô sáng trong `living_demo.json` và chat liên quan, dùng ví closing; `counts.living_documents` bằng số chứng từ lô sáng. Cờ này ưu tiên hơn `empty_inbox` cho lô sáng, không phát sinh điều tra/chi tiền. Mặc định cũ giữ nguyên.

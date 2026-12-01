@@ -976,10 +976,11 @@ paths:
       operationId: resetDemoLedger
       x-allowed-callers:
         - merchant-api
-      summary: Xóa sạch dữ liệu ledger demo (chỉ khi DEMO_MODE=true)
+      summary: Khôi phục dữ liệu ledger demo (chỉ khi DEMO_MODE=true)
       description: |
         Chỉ mount khi Gate chạy `DEMO_MODE=true`; ngoài demo route không tồn tại (`404`).
         Bên gọi được phép: **chỉ `merchant-api`** (bước 2 của `POST /m/demo:reset`).
+        T16: nếu cấu hình `GATE_DEMO_HISTORY_DIR`, sau truncate khôi phục intent settled, ledger, claim và ngân sách lịch sử từ dữ liệu đã lưu, trong cùng giao dịch; không phát lệnh rail. Không cấu hình thì giữ hành vi xóa sạch.
         Xóa mọi dòng dữ liệu của schema `ledger` (payment intent, token, escrow, invoice claim,
         bút toán, ngân sách ngày, nhật ký rail, outbox) qua hàm hẹp `ledger.truncate_for_demo_reset()`;
         giữ `ledger.schema_migrations`. Một DB demo chỉ chứa tenant demo.

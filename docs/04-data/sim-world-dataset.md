@@ -497,3 +497,31 @@ Mọi con số trong bộ dữ liệu `demo/` phải truy ngược được về
 | Đơn giá nguyên liệu & bao bì (18 nhóm hàng), quy cách đóng gói, shrinkflation, tỷ lệ sỉ/lẻ (`0,91–0,99×` FMCG; `0,70–0,90×` bao bì/pha chế; đá 20kg `25.000–35.000 đ`) | 144 dòng giá đo ngày `26/11/2026` (đổi toàn bộ tên thương hiệu thật khi sinh) | [sources.md §3](sources.md#3-giá-hàng-hóa-nguyên-liệu-và-bao-bì), [references/prices-2026-11.csv](references/prices-2026-11.csv), [research/claude/prices-2026-11.csv](research/claude/prices-2026-11.csv), [research/prices-and-scams.md §1](research/prices-and-scams.md), [research/claude/report.md §4](research/claude/report.md#4-giá-nguyên-liệu-và-bao-bì) |
 | Thủ đoạn lừa đảo (`P01`–`P08` / `P1`–`P8`), template email/Zalo và 22 mẫu prompt injection hư cấu (`PI_01`–`PI_12`, `I1`–`I10`) | >20 nguồn cảnh báo công an/ngân hàng/MoMo; template viết mới 100% giả lập | [sources.md §4](sources.md#4-tin-nhắn-và-email-lừa-đảo), [research/prices-and-scams.md §2](research/prices-and-scams.md), [research/claude/report.md §5](research/claude/report.md#5-thủ-đoạn-lừa-đảo-nhắm-vào-thanh-toán-ncc) |
 | 10 mã trạng thái MST (`00`–`10` trừ `08`; `04` hết hiệu lực), cổng HĐĐT (`tthai` `1`–`6`, `ttxly` `0`–`8`, `bhphap`), danh sách DN rủi ro | TT 90/2026/TT-BTC (PL I gốc) & bundle JS live `hoadondientu.gdt.gov.vn` | [research/verify-einvoice-claims.md §3](research/verify-einvoice-claims.md#3-kiểm-chứng-khẳng-định-3-10-mã-trạng-thái-mst-0010-không-có-08-dưới-tt-862024-và-tt-902026), [research/einvoice-and-tax.md §3](research/einvoice-and-tax.md), [research/claude/report.md §6](research/claude/report.md#6-tra-cứu-thuế), [sim-world-api.md §5](../05-api/sim-world-api.md#5-tra-cứu-chính-thức) |
+
+## T16 — dữ liệu demo sống (01/12/2026)
+
+`living_spec.json` (seed 42) sinh `living_demo.json` và `history/*.xml` cùng generator hiện có.
+Lịch sử 01/09–25/11/2026 dùng NCC, hợp đồng, quán và baseline điện nước có sẵn;
+đơn giá ba tháng tăng nhẹ ở ít nhất ba cặp (NCC, SKU) của tenant chính.
+`goods_line_name_format` ghi rõ `pack_spec` và đơn vị đóng gói từ hợp đồng: giá
+trên XML là giá một kiện, để `price_trend` quy về đơn vị cơ sở và so trung bình
+tháng 11 với tháng 10 trong cửa sổ ba tháng, không bỏ sữa/ly do thiếu quy cách. `reason_codes` là dữ liệu, core áp
+`compute_finding_severity` để gán màu. Xanh chi bằng mandate, single hoặc bulk;
+vàng được chủ chuỗi duyệt single; đỏ bị từ chối, không có lệnh chi.
+Core nạp hóa đơn, dòng hàng, kết luận, công việc hoàn thành, duyệt và liên kết lệnh;
+Gate tự nạp intent đã settled và ledger (không gửi lại tiền qua rail).
+Ví sim có số dư mở đầu trừ tổng lịch sử Gate và công nợ cũ đã trả.
+
+Reset giữ thứ tự check → sim (`empty_inbox: true, living_demo: true`, chỉ lô sáng + chat bằng chứng) → Gate → core.
+Core nạp sẵn 18 chứng từ buổi sáng, `new`, chưa có kết luận/duyệt/job điều tra,
+gồm sáu ca BRD và TRAP_02 ở tenant B, hóa đơn thường và điện nước.
+Nguồn portal dùng `scenario` hiện có (contract v1 chưa có enum portal).
+Core nạp nguyên XML nguồn; gửi lại từ Dock dùng SHA idempotency, không nhân đôi.
+Cờ nội bộ `core.tenants.auto_investigate` mặc định true, demo living seed đặt false
+cho cả hai tenant: thu thập vẫn chạy, chỉ xếp job khi true. Không đổi payload agent.
+Công cụ T18 sẽ tạo job theo lệnh người dùng; T16 không thêm nút/lệnh phân tích.
+Base seed cho test vẫn không có hóa đơn; startup và demo reset nạp thêm living seed.
+
+Compose demo bật `SIM_LIVING_DEMO=true` và `GATE_DEMO_HISTORY_DIR` để startup khớp reset. Mẫu xanh hàng hóa có PO/GRN lịch sử tương ứng; mẫu vàng thiếu GRN có duyệt single của chủ chuỗi.
+
+Lịch sử tự chi áp đúng trần từng hóa đơn/ngày trong mandate và PlatformLimits: 134 mandate, 164 single, 83 bulk. Mandate demo có hiệu lực từ `mandate_effective_at` trong spec (trước tháng 9). Gate khôi phục cả daily budgets; XML lịch sử và hóa đơn thường buổi sáng có dữ liệu tra cứu cổng HĐĐT tương ứng.

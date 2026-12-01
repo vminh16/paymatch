@@ -178,8 +178,16 @@ class PostgresLedgerStore:
             """, (tenant_id,)).fetchall()
             return [dict(row) for row in rows]
 
-    def __init__(self, conninfo: str) -> None:
+    def __init__(self, conninfo: str, *, demo_history_dir: str | None = None) -> None:
         self._conninfo = conninfo
+        self._demo_history_dir = demo_history_dir
+
+    def restore_demo_history(self) -> None:
+        if self._demo_history_dir:
+            from pathlib import Path
+            from gate.adapters.postgres.demo_history import load_demo_history
+            with self._connect() as conn:
+                load_demo_history(conn, Path(self._demo_history_dir))
 
     def reset_demo_data(self, *, check_only: bool = False) -> None:
         if check_only:
@@ -194,6 +202,10 @@ class PostgresLedgerStore:
         try:
             with self._connect() as conn:
                 conn.execute("SELECT ledger.truncate_for_demo_reset()")
+                if self._demo_history_dir:
+                    from pathlib import Path
+                    from gate.adapters.postgres.demo_history import load_demo_history
+                    load_demo_history(conn, Path(self._demo_history_dir))
         except psycopg.Error as exc:
             if exc.sqlstate == "PMD09":
                 raise DemoResetBusyError() from exc

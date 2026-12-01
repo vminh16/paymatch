@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<HDon>
+  <DLHDon Id="ID1">
+    <TTChung>
+      <PBan>2.1.0</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>C26LIV</KHHDon>
+      <SHDon>900254</SHDon>
+      <NLap>2026-09-25</NLap>
+      <HDCTTChinh>0</HDCTTChinh>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>Chuyển khoản</HTTToan>
+      <MSTTCGP>0999900001</MSTTCGP>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CÔNG TY CP CẤP NƯỚC KHU VỰC BẮC THÀNH PHỐ MẪU</Ten>
+        <MST>0999010042</MST>
+        <DChi>Số 25 Đường Mẫu Cấp Nước, Quận Bình Thạnh, TP. Hồ Chí Minh</DChi>
+        <DCTDTu>ketoan@capnuocbactp.example</DCTDTu>
+        <STKNHang>990010000042</STKNHang>
+        <TNHang>Ngân hàng Mẫu Thành Công</TNHang>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY TNHH CHUỖI CÀ PHÊ &amp; BÁNH LÁ XANH</Ten>
+        <MST>0999000001</MST>
+        <DChi>Số 18 Đường Mẫu Đồng Khởi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh</DChi>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>1</STT>
+          <MHHDVu>WATER_SUPPLY_BIZ</MHHDVu>
+          <THHDVu>WATER_SUPPLY_BIZ</THHDVu>
+          <DVTinh>m3</DVTinh>
+          <SLuong>30.000000</SLuong>
+          <DGia>21300</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>639000</ThTien>
+          <TSuat>5%</TSuat>
+        </HHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>2</STT>
+          <MHHDVu>WASTEWATER_SERVICE_30PCT</MHHDVu>
+          <THHDVu>WASTEWATER_SERVICE_30PCT</THHDVu>
+          <DVTinh>m3</DVTinh>
+          <SLuong>30.000000</SLuong>
+          <DGia>6390</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>191700</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <THTTLTSuat>
+          <LTSuat>
+            <TSuat>5%</TSuat>
+            <ThTien>639000</ThTien>
+            <TThue>31950</TThue>
+          </LTSuat>
+          <LTSuat>
+            <TSuat>8%</TSuat>
+            <ThTien>191700</ThTien>
+            <TThue>15336</TThue>
+          </LTSuat>
+        </THTTLTSuat>
+        <TgTCThue>830700</TgTCThue>
+        <TgTThue>47286</TgTThue>
+        <TTCKTMai>0</TTCKTMai>
+        <TgTTTBSo>877986</TgTTTBSo>
+        <TgTTTBChu>Tám trăm bảy mươi bảy nghìn chín trăm tám mươi sáu đồng</TgTTTBChu>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+  <MCCQT Id="ID2">00787A9FEE35C1725BD43C56B53C1D6667</MCCQT>
+  <DLQRCode>00020101021238560010A0000007270126000699990301129900100000420208QRIBFTTA530370454068779865802VN996101100999010042020110306C26LIV040690025405082026092506068779866304B5D1</DLQRCode>
+  <DSCKS>
+    <NBan>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CÔNG TY CP CẤP NƯỚC KHU VỰC BẮC THÀNH PHỐ MẪU, O=CÔNG TY CP CẤP NƯỚC KHU VỰC BẮC THÀNH PHỐ MẪU</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <SignatureProperties>
+            <SignatureProperty Target="#ID1">
+              <SigningTime>2026-09-25T09:15:00</SigningTime>
+            </SignatureProperty>
+          </SignatureProperties>
+        </Object>
+      </Signature>
+    </NBan>
+    <CQT>
+      <Signature xmlns="http://www.w3.org/2000/09/xmldsig#">
+        <SignedInfo>
+          <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <Reference URI="#ID1">
+            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <DigestValue>DEMO-DIGEST-STUB</DigestValue>
+          </Reference>
+        </SignedInfo>
+        <SignatureValue>DEMO-SIGNATURE-STUB</SignatureValue>
+        <KeyInfo>
+          <X509Data>
+            <X509SubjectName>CN=CUC THUE GIA LAP, O=CUC THUE GIA LAP</X509SubjectName>
+            <X509Certificate>DEMO-CERT-STUB</X509Certificate>
+          </X509Data>
+        </KeyInfo>
+        <Object Id="ID_SIGNING_TIME">
+          <SignatureProperties>
+            <SignatureProperty Target="#ID1">
+              <SigningTime>2026-09-25T09:15:05</SigningTime>
+            </SignatureProperty>
+          </SignatureProperties>
+        </Object>
+      </Signature>
+    </CQT>
+  </DSCKS>
+</HDon>

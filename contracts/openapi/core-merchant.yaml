@@ -3294,8 +3294,8 @@ paths:
       description: |
         Vai được phép — **chỉ `owner`**, chỉ khả dụng khi `DEMO_MODE=true` (ngoài demo endpoint này không được mount và trả `404`).
         Bắt buộc `Idempotency-Key`.
-        Thứ tự cố định: (0) `POST /gate/demo:reset?check_only=true` (còn khoản chi đang chạy → `409`, chưa đụng gì), (1) `POST /sim/scenario:reset` với `empty_inbox: true` (hộp thư trống, quyết định 5A),
-        (2) `POST /gate/demo:reset` (xóa ledger demo), (3) xóa dữ liệu tenant demo và nạp lại `core_seed`.
+        Thứ tự cố định: (0) `POST /gate/demo:reset?check_only=true` (còn khoản chi đang chạy → `409`, chưa đụng gì), (1) `POST /sim/scenario:reset` với `empty_inbox: true, living_demo: true` (T16: chỉ lô sáng và bằng chứng chat),
+        (2) `POST /gate/demo:reset` (khôi phục ledger lịch sử), (3) nạp `core_seed` và `living_demo.json` (lịch sử + chứng từ `new`, chờ lệnh phân tích).
         Bước nào lỗi → `503` với lý do tiếng Việt nói rõ phần nào chưa được đặt lại; không bao giờ trả `200` khi mới
         đặt lại một phần. Gate còn khoản chi chờ ngân hàng, hoặc một lần reset khác đang chạy → `409`.
         Cùng `Idempotency-Key` sau khi thành công (10 phút, trong tiến trình) trả lại kết quả đầu, không xóa lần nữa.

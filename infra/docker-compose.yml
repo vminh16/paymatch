@@ -42,6 +42,7 @@ services:
       SIM_PORT: "8200"
       SIM_DATASET: demo
       SIM_SEED: "42"
+      SIM_LIVING_DEMO: "true"
       DEMO_MODE: "true"
       SIM_CORE_SERVICE_KEY: ${SIM_CORE_SERVICE_KEY:-dev-core-key}   # chỉ dùng cho local/demo
       SIM_GATE_SERVICE_KEY: ${SIM_GATE_SERVICE_KEY:-dev-gate-key}   # chỉ dùng cho local/demo
@@ -60,6 +61,7 @@ services:
         condition: service_started
     environment:
       GATE_PORT: "8100"
+      GATE_DEMO_HISTORY_DIR: /app/services/sim-world/data/demo
       DATABASE_URL: ${GATE_DATABASE_URL:-postgresql://gate:gate@postgres:5432/paymatch}
       GATE_AUTO_MIGRATE: ${GATE_AUTO_MIGRATE:-true}
       SIM_URL: ${SIM_URL:-http://sim-world:8200/sim}

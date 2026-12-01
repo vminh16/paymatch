@@ -206,6 +206,7 @@ def load_core_seed(
     seed_dir: pathlib.Path = DEFAULT_SEED_DIR,
     *,
     reset: bool = True,
+    living: bool = False,
 ) -> dict[str, int]:
     """Load core_seed JSON files into Postgres core & control schemas."""
     tenant_data = _load_json(seed_dir, "tenant_and_stores.json")
@@ -570,7 +571,13 @@ def load_core_seed(
                 )
             staff_count += 1
 
+        living_counts = {}
+        if living:
+            from core.persistence.living_demo import load_living_demo
+            living_counts = load_living_demo(conn, seed_dir.parent)
+
     return {
+        **living_counts,
         "tenants": len(tenant_data["tenants"]),
         "stores": len(tenant_data["stores"]),
         "users": len(tenant_data["users"]),
@@ -594,7 +601,7 @@ def seed_dsn(dsn: str, seed_dir: pathlib.Path = DEFAULT_SEED_DIR, *, reset: bool
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         apply_migrations(conn)
-        return load_core_seed(conn, seed_dir=seed_dir, reset=reset)
+        return load_core_seed(conn, seed_dir=seed_dir, reset=reset, living=True)
 
 
 if __name__ == "__main__":

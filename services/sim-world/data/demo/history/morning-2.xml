@@ -1,0 +1,117 @@
+<HDon xmlns:ns0="http://www.w3.org/2000/09/xmldsig#">
+  <DLHDon Id="ID1">
+    <TTChung>
+      <PBan>2.1.0</PBan>
+      <THDon>Hóa đơn giá trị gia tăng</THDon>
+      <KHMSHDon>1</KHMSHDon>
+      <KHHDon>C26LIV</KHHDon>
+      <SHDon>980002</SHDon>
+      <NLap>2026-11-26</NLap>
+      <HDCTTChinh>0</HDCTTChinh>
+      <DVTTe>VND</DVTTe>
+      <TGia>1</TGia>
+      <HTTToan>Chuyển khoản</HTTToan>
+      <MSTTCGP>0999900001</MSTTCGP>
+    </TTChung>
+    <NDHDon>
+      <NBan>
+        <Ten>CÔNG TY TNHH BAO BÌ NHỰA XANH VIỆT</Ten>
+        <MST>0999010003</MST>
+        <DChi>Lô C8 KCN Mẫu Vĩnh Lộc, Huyện Bình Chánh, TP. Hồ Chí Minh</DChi>
+        <DCTDTu>ketoan@baobinhuaxanh.example</DCTDTu>
+        <STKNHang>990010000003</STKNHang>
+        <TNHang>Ngân hàng Mẫu Nam Việt</TNHang>
+      </NBan>
+      <NMua>
+        <Ten>CÔNG TY TNHH CHUỖI CÀ PHÊ &amp; BÁNH LÁ XANH</Ten>
+        <MST>0999000001</MST>
+        <DChi>Số 18 Đường Mẫu Đồng Khởi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh</DChi>
+      </NMua>
+      <DSHHDVu>
+        <HHDVu>
+          <TChat>1</TChat>
+          <STT>1</STT>
+          <MHHDVu>CUP-PP500-1000</MHHDVu>
+          <THHDVu>Ly nhựa PP 500ml đáy bằng in logo Lá Xanh (thùng 1.000 cái)</THHDVu>
+          <DVTinh>thùng</DVTinh>
+          <SLuong>12</SLuong>
+          <DGia>511111.111111</DGia>
+          <TLCKhau>0</TLCKhau>
+          <STCKhau>0</STCKhau>
+          <ThTien>6133333</ThTien>
+          <TSuat>8%</TSuat>
+        </HHDVu>
+      </DSHHDVu>
+      <TToan>
+        <THTTLTSuat>
+          <LTSuat>
+            <TSuat>8%</TSuat>
+            <ThTien>6133333</ThTien>
+            <TThue>490667</TThue>
+          </LTSuat>
+        </THTTLTSuat>
+        <TgTCThue>6133333</TgTCThue>
+        <TgTThue>490667</TgTThue>
+        <TTCKTMai>0</TTCKTMai>
+        <TgTTTBSo>6624000</TgTTTBSo>
+        <TgTTTBChu>Sáu triệu sáu trăm hai mươi bốn nghìn đồng</TgTTTBChu>
+      </TToan>
+    </NDHDon>
+  </DLHDon>
+  <MCCQT Id="ID2">00D07506E8B023566E359E7E08F1AFF028</MCCQT>
+  <DLQRCode>00020101021238560010A0000007270126000699990201129900100000030208QRIBFTTA5303704540766240005802VN996201100999010003020110306C26LIV0406900002050820260901060766240006304BCE4</DLQRCode>
+  <DSCKS>
+    <NBan>
+      <ns0:Signature>
+        <ns0:SignedInfo>
+          <ns0:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <ns0:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <ns0:Reference URI="#ID1">
+            <ns0:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <ns0:DigestValue>DEMO-DIGEST-STUB</ns0:DigestValue>
+          </ns0:Reference>
+        </ns0:SignedInfo>
+        <ns0:SignatureValue>DEMO-SIGNATURE-STUB</ns0:SignatureValue>
+        <ns0:KeyInfo>
+          <ns0:X509Data>
+            <ns0:X509SubjectName>CN=CÔNG TY TNHH BAO BÌ NHỰA XANH VIỆT, O=CÔNG TY TNHH BAO BÌ NHỰA XANH VIỆT</ns0:X509SubjectName>
+            <ns0:X509Certificate>DEMO-CERT-STUB</ns0:X509Certificate>
+          </ns0:X509Data>
+        </ns0:KeyInfo>
+        <ns0:Object Id="ID_SIGNING_TIME">
+          <ns0:SignatureProperties>
+            <ns0:SignatureProperty Target="#ID1">
+              <ns0:SigningTime>2026-09-01T09:15:00</ns0:SigningTime>
+            </ns0:SignatureProperty>
+          </ns0:SignatureProperties>
+        </ns0:Object>
+      </ns0:Signature>
+    </NBan>
+    <CQT>
+      <ns0:Signature>
+        <ns0:SignedInfo>
+          <ns0:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
+          <ns0:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" />
+          <ns0:Reference URI="#ID1">
+            <ns0:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
+            <ns0:DigestValue>DEMO-DIGEST-STUB</ns0:DigestValue>
+          </ns0:Reference>
+        </ns0:SignedInfo>
+        <ns0:SignatureValue>DEMO-SIGNATURE-STUB</ns0:SignatureValue>
+        <ns0:KeyInfo>
+          <ns0:X509Data>
+            <ns0:X509SubjectName>CN=CUC THUE GIA LAP, O=CUC THUE GIA LAP</ns0:X509SubjectName>
+            <ns0:X509Certificate>DEMO-CERT-STUB</ns0:X509Certificate>
+          </ns0:X509Data>
+        </ns0:KeyInfo>
+        <ns0:Object Id="ID_SIGNING_TIME">
+          <ns0:SignatureProperties>
+            <ns0:SignatureProperty Target="#ID1">
+              <ns0:SigningTime>2026-09-01T09:15:05</ns0:SigningTime>
+            </ns0:SignatureProperty>
+          </ns0:SignatureProperties>
+        </ns0:Object>
+      </ns0:Signature>
+    </CQT>
+  </DSCKS>
+</HDon>

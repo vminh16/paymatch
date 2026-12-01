@@ -14,9 +14,13 @@ Bảng §2 cũ (10 hóa đơn giả của sandbox) đã bỏ: bảng điều khi
 
 **Lần đầu chạy phiên bản này:** chạy một lần `docker compose -f infra/docker-compose.yml down -v` rồi `make up` để có volume sạch. Volume cũ còn 8 lệnh chi mồ côi đang ở trạng thái "đang chi"; chúng làm khôi phục bị từ chối. Mỗi lần khởi động demo, bước core-migrate tự đặt lại dấu demo cho DB (cũng áp cho volume cũ).
 
-**Bước 0 — khôi phục.** Đăng nhập bằng **chủ chuỗi**, bấm "Khôi phục dữ liệu demo" rồi "Khôi phục". Hệ thống làm trống hộp thư mô phỏng, xóa lệnh chi cũ ở cổng thanh toán, rồi nạp lại dữ liệu PayMatch (giữ tài khoản, nhà cung cấp, hợp đồng, đơn hàng, phiếu nhập kho, công nợ cũ, quy tắc chi). Sau đó **hộp thư trống**. **Chỉ khôi phục khi không có khoản chi nào đang chạy** (không có hóa đơn "Đang chi"); nếu còn, hệ thống từ chối và nói rõ, chờ khoản chi xong rồi bấm lại. Nếu báo lỗi, câu báo nói phần nào chưa khôi phục; bấm khôi phục lại (làm lại từ đầu, an toàn). Khôi phục xong trang tự tải lại.
+**Bước 0 — khôi phục.** Đăng nhập bằng **chủ chuỗi**, bấm "Khôi phục dữ liệu demo" rồi "Khôi phục". Thứ tự check → sim → Gate → core được giữ. Chỉ khôi phục khi không có khoản chi đang chạy; lỗi từng bước vẫn báo rõ phần chưa khôi phục, có thể thử lại.
 
-**Bước 1…n — gửi từng kịch bản.** Bấm tên kịch bản trong mục "Gửi kịch bản". Bảng hiện "Đang chờ PayMatch nhận thư…", vài giây sau hiện hóa đơn vừa đến cùng trạng thái; bấm **Mở hóa đơn** để mở khung bên phải và xem các trợ lý điều tra trực tiếp (có thể mất vài chục giây vì agent chạy model thật). Chờ có màu rồi mới gửi kịch bản tiếp.
+**Mở app sau T16:** giờ nghiệp vụ 08:00 ngày 26/11/2026. Có **386 hóa đơn lịch sử** 01/09–25/11: Lá Xanh 328 (324 đã chi), Bếp Phố Xanh 58 (57 đã chi); 5 hóa đơn đỏ bị từ chối. Lịch sử gồm 96 hóa đơn điện/nước (ba tháng × 32 tài khoản). **381 khoản chi** có intent settled và ledger thật của Gate: 134 mandate, 164 single, 83 bulk. Ví còn 350 triệu / 180 triệu; số dư mở đầu và tổng đã trừ nằm trong `living_wallets.json`, gồm cả công nợ cũ đã trả.
+
+**Lô sáng:** **18 chứng từ đã nhận** (17 Lá Xanh, 1 Bếp Phố Xanh), gồm 7 ca BRD/Bẫy cuối, hóa đơn hàng hóa thường và 4 bill điện nước. Có 14 email/portal và 4 bill; portal dùng nguồn `scenario` theo contract v1. Tất cả trạng thái `new`, chưa có màu, kết luận, duyệt hoặc job điều tra. Chat Zalo gốc của BRD_02/04 cũng sẵn để tra. Thẻ **Hôm nay** đếm chứng từ đã nhận, không nhận vơ các khoản chi lịch sử thành chi hôm nay. Hỏi chi tuần/tháng và mặt hàng tăng giá dùng dữ liệu lịch sử thật.
+
+**Phân tích chờ lệnh:** cờ tenant `auto_investigate=false` cho hai chuỗi demo. Thu thập vẫn chạy; lệnh phân tích thuộc T18. Dock giữ nguyên mọi nút và ca: gửi lại ca đã có không tạo trùng; các ca mới vẫn được nhận và chờ lệnh trong chế độ này. Muốn chạy trình diễn tự phân tích như cũ, đặt `core.tenants.auto_investigate=true` cho tenant trước khi gửi **ca mới**. API sim vẫn hỗ trợ reset `empty_inbox=true, living_demo=false` để diễn từng ca từ hộp thư trống.
 
 | # | Kịch bản (tên trên bảng) | Màu kỳ vọng | Bấm gì tiếp |
 |---|---|---|---|

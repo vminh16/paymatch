@@ -313,6 +313,7 @@ class ScenarioResetRequest(BaseModel):
     dataset: str = "demo"
     seed: int = 42
     empty_inbox: bool = False
+    living_demo: bool = False
 
 
 class ScenarioResetResponse(BaseModel):

@@ -38,3 +38,17 @@ def test_sim_reset_sends_empty_inbox_flag() -> None:
     sim = HttpSimWorldAdapter("http://sim.test/sim", "k", client=httpx.Client(transport=httpx.MockTransport(handler)))
     sim.reset_scenario(dataset="demo", seed=42, empty_inbox=True)
     assert bodies == [{"dataset": "demo", "seed": 42, "empty_inbox": True}]
+
+
+def test_sim_living_reset_explicitly_opts_in_without_changing_default_request() -> None:
+    import httpx
+    from core.tools.adapters.http_sim_world import HttpSimWorldAdapter
+
+    bodies = []
+    def respond(request):
+        import json
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={'counts': {'living_documents': 18}})
+    sim = HttpSimWorldAdapter('http://sim.test/sim', 'key', client=httpx.Client(transport=httpx.MockTransport(respond)))
+    sim.reset_scenario(empty_inbox=True, living_demo=True)
+    assert bodies == [{'dataset': 'demo', 'seed': 42, 'empty_inbox': True, 'living_demo': True}]

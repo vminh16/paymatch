@@ -1,6 +1,6 @@
 # Kế hoạch v2: đội kế toán làm việc cùng người dùng
 
-Trạng thái: **duyệt một phần (30/11/2026)** — nguyên tắc P1–P5 đã chốt theo nguyên văn và lát cắt demo "Hôm nay có gì?" (hiện đủ nguồn không tin cậy, tóm tắt ngày do code tính, thẻ Hôm nay, công cụ hỏi đáp `daily_digest`) đã duyệt triển khai (ghi nhận tại [architecture.md §9](../02-architecture/architecture.md)). Các phần còn lại (chế độ chờ lệnh phân tích, chuyển giao giữa bot P3, dự báo nâng cao, trí nhớ dài hạn) vẫn là **bản nháp** chưa triển khai. Phạm vi v1: [problem-definition.md](problem-definition.md).
+Trạng thái: **duyệt một phần (30/11/2026)** — nguyên tắc P1–P5 đã chốt theo nguyên văn và lát cắt demo "Hôm nay có gì?" (hiện đủ nguồn không tin cậy, tóm tắt ngày do code tính, thẻ Hôm nay, công cụ hỏi đáp `daily_digest`) đã duyệt triển khai (ghi nhận tại [architecture.md §9](../02-architecture/architecture.md)). Các phần còn lại (lệnh phân tích lô T18 (cờ chờ lệnh đã có ở T16), chuyển giao giữa bot P3, dự báo nâng cao, trí nhớ dài hạn) vẫn là **bản nháp** chưa triển khai. Phạm vi v1: [problem-definition.md](problem-definition.md).
 
 ## 1. Luồng mong muốn
 
@@ -72,7 +72,7 @@ Nguồn tham khảo (chủ yếu blog bên bán phần mềm, không có số gi
 | Phần | Đã có | Còn thiếu | Cỡ |
 |---|---|---|---|
 | Tab hiện đủ nguồn | Danh sách hóa đơn thật | API và UI cho thư, bill, Zalo | Vừa |
-| Chờ lệnh phân tích | Trạng thái `new` | Cấu hình, lệnh phân tích cả lô | Vừa |
+| Chờ lệnh phân tích | Trạng thái `new`, cờ tenant (T16) | Lệnh phân tích cả lô (T18) | Vừa |
 | Chat điều phối | API hội thoại đã thiết kế; internal-api nhận câu trả lời; 8 tool thống kê có trong registry | merchant-api; agent-runtime đang trả stub | Lớn (đường găng) |
 | Báo cáo, biểu đồ | `Message.tables`; một biểu đồ tự vẽ trong UI | Trường biểu đồ trong contract, dữ liệu thật | Vừa |
 | Duyệt lô | API đã thiết kế | core và UI | Vừa |
@@ -97,4 +97,7 @@ Nguồn tham khảo (chủ yếu blog bên bán phần mềm, không có số gi
 ## 8. Còn mở
 
 - Console MoMo và bộ eval 36 ca (thuộc phạm vi v1) có còn trong demo không.
-- Thời điểm triển khai các phần ngoài lát cắt V2a (chế độ chờ lệnh phân tích, chuyển giao giữa bot P3, trí nhớ dài hạn).
+- Thời điểm triển khai các phần ngoài lát cắt V2a (lệnh phân tích lô T18 (cờ chờ lệnh đã có ở T16), chuyển giao giữa bot P3, trí nhớ dài hạn).
+
+T16 (01/12/2026): V1 có cờ tenant `auto_investigate` và dữ liệu demo chờ lệnh;
+thu thập vẫn chạy. Lệnh/nút phân tích lô thuộc T18, chưa triển khai ở T16.

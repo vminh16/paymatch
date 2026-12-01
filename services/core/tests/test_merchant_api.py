@@ -244,9 +244,9 @@ class StubGate:
 
 
 class StubSim:
-    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False):
+    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False, living_demo: bool = False):
         return {"loaded_at": "2026-11-26T08:00:00+07:00", "counts": {
-            "scenarios": 49, "delivered_inbox_messages": 0, "delivered_bills": 0, "delivered_chat_messages": 0}}
+            "scenarios": 49, "living_documents": 18, "delivered_inbox_messages": 14, "delivered_bills": 4, "delivered_chat_messages": 2}}
 
     def __getattr__(self, name: str):
         raise AssertionError(f"Unexpected sim call: {name}")
@@ -627,19 +627,19 @@ def test_mark_notification_read(
 
 
 _UPSTREAM = {"down": "UPSTREAM_UNAVAILABLE", "timeout": "UPSTREAM_TIMEOUT", "busy": "INVALID_STATE"}
-EMPTY_SIM_COUNTS = {"scenarios": 49, "delivered_inbox_messages": 0, "delivered_bills": 0, "delivered_chat_messages": 0}
+EMPTY_SIM_COUNTS = {"scenarios": 49, "living_documents": 18, "delivered_inbox_messages": 14, "delivered_bills": 4, "delivered_chat_messages": 2}
 
 
 class _RecordingResetSim(StubSim):
     def __init__(self, log: list, fail: str | None = None, during=None) -> None:
         self.log, self.fail, self.during = log, fail, during
 
-    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False):
+    def reset_scenario(self, *, dataset: str = "demo", seed: int = 42, empty_inbox: bool = False, living_demo: bool = False):
         self.log.append(("sim", empty_inbox))
         if self.during:
             self.during()
         if self.fail == "leftover":
-            return {"counts": {**EMPTY_SIM_COUNTS, "delivered_bills": 4}}
+            return {"counts": {**EMPTY_SIM_COUNTS, "delivered_bills": 5}}
         if self.fail == "garbage":
             raise ValueError("not json")
         if self.fail == "nocounts":

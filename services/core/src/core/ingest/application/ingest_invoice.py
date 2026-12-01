@@ -502,6 +502,12 @@ def ingest_invoice(
         matched_store_id = _match_store_id(conn, tenant_id=cmd.tenant_id, store_id_hint=cmd.store_id_hint, parsed=parsed)
         store_id = matched_store_id or _default_store_id(conn, cmd.tenant_id)
 
+        tenant = conn.execute(
+            "SELECT auto_investigate FROM core.tenants WHERE tenant_id = %s", (cmd.tenant_id,),
+        ).fetchone()
+        auto_investigate = tenant["auto_investigate"] if tenant else True
+        status = "investigating" if auto_investigate else "new"
+
         # Arbitrate same-byte SHA race atomically on insert (B5)
         inserted_doc = conn.execute(
             """
@@ -556,7 +562,7 @@ def ingest_invoice(
                 %s, %s, %s, 'VND',
                 %s, %s, %s, %s,
                 %s, %s, %s,
-                %s, 'investigating', NULL, %s, FALSE,
+                %s, %s, NULL, %s, FALSE,
                 %s, %s, %s, %s, %s
             )
             """,
@@ -583,6 +589,7 @@ def ingest_invoice(
                 parsed.einvoice_provider_tax_id if parsed else None,
                 Jsonb(related_invoice) if related_invoice is not None else None,
                 Jsonb(untrusted_json),
+                status,
                 [rc for rc, _, _ in ingest_findings],
                 duplicate_of,
                 due_on,
@@ -678,7 +685,8 @@ def ingest_invoice(
             )
 
         # Create job queued in same transaction
-        job_id = queue_invoice_investigation(conn, tenant_id=cmd.tenant_id, invoice_id=invoice_id, now=now)
+        job_id = (queue_invoice_investigation(conn, tenant_id=cmd.tenant_id, invoice_id=invoice_id, now=now)
+                  if auto_investigate else None)
 
         # Store ingest system findings linked to this invoice & job
         for rc, sev, reason_txt in ingest_findings:
@@ -734,7 +742,7 @@ def ingest_invoice(
         invoice_id=invoice_id,
         document_id=document_id,
         job_id=job_id,
-        status="investigating",
+        status=status,
         already_existed=False,
         duplicate_of=duplicate_of,
         ingest_reason_codes=tuple(rc for rc, _, _ in ingest_findings),
