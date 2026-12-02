@@ -128,7 +128,11 @@ test('cash-flow rail collapses empty days and opens live seven-day detail', asyn
   const rail = await railPanel(page,'Dòng tiền')
   await expect(rail.getByRole('heading',{name:'Sắp đến hạn'})).toBeVisible({ timeout: 30000 })
   await expect(rail.getByText('Số dư ví',{exact:true}).locator('..')).toContainText(money(data.balance_vnd))
-  await expect(rail.getByText('Phải trả trong 7 ngày',{exact:true}).locator('..')).toContainText(data.due.total_vnd === null ? '—' : money(data.due.total_vnd))
+  // Auto-pay settles bills while other specs run, so compare against a fresh read each try.
+  await expect(async () => {
+    const due = (await apiGet<import('../src/api/money').CashFlow>(page, '/m/cash-flow')).due.total_vnd
+    await expect(rail.getByText('Phải trả trong 7 ngày',{exact:true}).locator('..')).toContainText(due === null ? '—' : money(due), { timeout: 2000 })
+  }).toPass({ timeout: 30000 })
   for (const day of data.days) {
     const label = `${day.date.slice(8)}/${day.date.slice(5,7)}/${day.date.slice(0,4)}`
     await expect(rail.getByText(label,{exact:true})).toHaveCount(day.invoices.length ? 1 : 0)

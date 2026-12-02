@@ -80,12 +80,15 @@ test('pay the auto-paid coffee invoice today, then its trace lists ingest, bots,
   expect(await apiGet<Mandate>(page, '/m/mandate')).toMatchObject({ mode: 'auto_pay', auto_pay_vendor_ids: [seededCoffee.vendor_id] })
   const [coffee] = await scenario(page, 'BRD_01_COFFEE_26M5')
   const path = `/m/invoices/${coffee.invoice_id}`
-  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: Number(process.env.E2E_PAYMENT_TIMEOUT_MS ?? 600_000), intervals: [2_000, 5_000], message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}: ${coffee.reason_codes.join(', ')}` })
-    .toContain('pay_now')
+  // A schedule due today is paid by core-worker on its next tick; only a later schedule leaves "pay now" to click.
+  await expect.poll(async () => { const i = await apiGet<ApiInvoice>(page, path); return i.status === 'paid' || i.allowed_actions.includes('pay_now') }, { timeout: Number(process.env.E2E_PAYMENT_TIMEOUT_MS ?? 600_000), intervals: [2_000, 5_000], message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}: ${coffee.reason_codes.join(', ')}` })
+    .toBe(true)
   const invoice = await apiGet<ApiInvoice>(page, path)
-  expect(invoice.approval).toMatchObject({ method: 'mandate', status: 'active' })
-  const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
-  await pane.getByRole('button', { name: 'Trả ngay hôm nay' }).click()
+  expect(invoice.approval).toMatchObject({ method: 'mandate' })
+  if (invoice.status !== 'paid') {
+    const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
+    await pane.getByRole('button', { name: 'Trả ngay hôm nay' }).click()
+  }
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status, { timeout: 180_000, intervals: [2_000, 5_000] }).toBe('paid')
 
   const history = await apiGet<InvoiceTraceData>(page, `${path}/trace`)

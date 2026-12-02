@@ -12,7 +12,8 @@ test('cancel a scheduled payment sends the invoice back to the queue', async ({ 
   // Own the clock, daily budget and mandate even when another spec left auto-pay off.
   await resetDemo(page)
   await page.reload()
-  await signMandateMode(page, 'auto_pay')
+  // The seeded mandate after reset is already auto-pay; saving an unchanged rule is disabled, so sign only when needed.
+  if ((await apiGet<Mandate>(page, '/m/mandate')).mode !== 'auto_pay') await signMandateMode(page, 'auto_pay')
   expect((await apiGet<Mandate>(page, '/m/mandate')).mode).toBe('auto_pay')
   // The analysis command includes the morning batch. EVN may already be settled (Treasury can propose today).
   // Cancellation is a read/intercept test: select an actual future schedule, without changing another spec's invoice.
@@ -32,8 +33,10 @@ test('cancel a scheduled payment sends the invoice back to the queue', async ({ 
   expect(invoice.payment?.status).not.toBe('settled')
   expect(invoice.allowed_actions, 'the scheduled bill can be cancelled').toContain('cancel_payment')
   const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
-  await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
-  await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
+  // Reads keep the real invoice until the owner cancels, so a refetch never hides the button before the click.
+  let cancelled = false
+  await page.route(`**${path}:cancel-payment`, (route) => { cancelled = true; return route.fulfill({ json: { ...invoice, status: 'pending_approval' } }) })
+  await page.route(`**${path}`, (route) => cancelled ? route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }) : route.continue())
   await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
   await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
   await shot(page, '09-schedule-cancelled')
