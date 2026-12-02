@@ -50,6 +50,8 @@ Luồng step-up (một lần cho mỗi hành động nhạy cảm):
 | POST | `/m/invoices/{invoice_id}:cancel-payment` | O | `{}` → `InvoiceSummary`. Từ `approved`/`scheduled` → `pending_approval`; approval → `superseded`; core-worker hủy intent `authorized` với `OWNER_CANCELLED` khi xử lý `invoice.status_changed`; merchant-api không gọi Gate. Đang `paying` → `409 INVALID_STATE` |
 | POST | `/m/invoices/{invoice_id}:reinvestigate` | O A | `{}` → `202 {job_id}`. Chỉ khi `pending_approval`, `blocked`, `approved`, `scheduled`, `payment_failed`. Hóa đơn → `investigating`, approval → `superseded`, xếp hàng job `investigate_invoice` mới. Core-worker hủy intent `authorized` với `INVOICE_REINVESTIGATED` khi xử lý `invoice.status_changed`; merchant-api không gọi Gate. Gỡ 🔴 qua F12/F7 thì core tự điều tra lại |
 
+Khi core tự đặt `scheduled_for` sau duyệt, chọn `proposed_pay_on` của treasury, nếu không có thì `due_on`, nếu không có thì hôm nay theo đồng hồ nghiệp vụ. Ngày thứ Bảy/Chủ nhật được lùi về thứ Sáu liền trước để không trễ hạn; nếu thứ Sáu đó trước hôm nay thì dùng hôm nay. Ngày thường giữ nguyên. Lịch người dùng chọn qua `:schedule` giữ nguyên; `:pay-now` vẫn đặt hôm nay. Chưa xử lý ngày lễ Việt Nam.
+
 `verification` dùng schema `Verification`; client **không gửi số điện thoại**, core hiển thị số lưu sẵn đã che trong `approval-preview`. `verification` nằm trong `payload_hash` của `auth_proof`.
 
 ## 3. Tiến trình điều tra
