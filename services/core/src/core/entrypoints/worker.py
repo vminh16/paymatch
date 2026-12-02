@@ -2028,7 +2028,7 @@ def process_ledger_outbox_once(
                 if pi_id:
                     deferred_intents.add(str(pi_id))
                 continue
-                processed += 1
+            processed += 1
 
         if len(rows) < batch_size:
             break
