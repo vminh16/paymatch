@@ -29,9 +29,11 @@ import { forgetReceiptKey, useConfirmGoodsReceipt } from '../api/goods-receipts'
 import { listEscrows } from '../api/escrows'
 import { uncertainWrite } from '../api/operation-errors'
 import { BotAvatar } from './BotAvatar'
+import { BotMemoryPane } from './BotMemoryPane'
 import { DecisionArea } from './Decision'
 import { DocumentView } from './DocumentView'
 import { EvidenceList } from './Evidence'
+import { MemoryReferences } from './MemoryReferences'
 import { BulkEntry, OperationError, BulkView, HistoryView, MandateView, SummaryView } from './Operations'
 import { ExpensesView, StatsView, CashFlowView } from './Reports'
 import { TodayDigestPane } from './TodayDigest'
@@ -54,6 +56,7 @@ export type Pane =
   | { kind: 'mandate' }
   | { kind: 'stats'; period?: ReportPeriod }
   | { kind: 'expenses' }
+  | { kind: 'bot_memory'; botId: string }
 
 const TITLE: Record<Pane['kind'], string> = {
   invoice: 'Hóa đơn',
@@ -69,6 +72,7 @@ const TITLE: Record<Pane['kind'], string> = {
   mandate: 'Quy tắc chi tiền',
   stats: 'Thống kê chi tiêu',
   expenses: 'Chi ngoài hóa đơn',
+  bot_memory: 'Ghi nhớ của bot',
 }
 export const RECEIPT_LABEL: Record<ReceiptState, { label: string; cls: string }> = {
   waiting: { label: 'Chờ nhận hàng', cls: 'bg-ground text-muted' },
@@ -87,7 +91,7 @@ type Props = { pane: Pane; userName: string; onClose: () => void; onPane: (p: Pa
 
 export function RightPane({ pane, onClose, onPane, onChat }: Props) {
   const [paneWidth, setPaneWidth] = usePaneWidth()
-  if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (['mandate', 'cashflow', 'history', 'summary', 'stats', 'expenses'].includes(pane.kind) && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
+  if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (['mandate', 'cashflow', 'history', 'summary', 'stats', 'expenses', 'bot_memory'].includes(pane.kind) && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
   const title = TITLE[pane.kind]
   return (
     <motion.aside
@@ -125,6 +129,7 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
         {pane.kind === 'mandate' && <MandateView />}
         {pane.kind === 'stats' && <StatsView key={pane.period?.openKey ?? 'default'} period={pane.period} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'expenses' && <ExpensesView />}
+        {pane.kind === 'bot_memory' && <BotMemoryPane key={pane.botId} botId={pane.botId} onSelectBot={(botId) => onPane({ kind: 'bot_memory', botId })} />}
       </div>
     </motion.aside>
   )
@@ -324,6 +329,7 @@ function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?:
           ))}
         </div>
       )}
+      <div className="ml-[54px] mr-2"><MemoryReferences notes={f.memory_references} /></div>
     </li>
   )
 }

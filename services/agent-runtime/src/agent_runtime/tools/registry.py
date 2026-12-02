@@ -6,7 +6,14 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from langchain_core.tools import StructuredTool
-from paymatch_contracts.internal import Provenance, ToolDefinition
+from paymatch_contracts.internal import (
+    Provenance,
+    ToolDefinition,
+    TraceErrorCode,
+    TraceSpanKind,
+    TraceSpanName,
+    TraceSpanStatus,
+)
 
 from agent_runtime.domain.models import RecordedToolCall
 from agent_runtime.domain.safety import (
@@ -22,6 +29,7 @@ from agent_runtime.session.port import (
     ToolNotGrantedError,
 )
 from agent_runtime.session.token_store import TokenStore
+from agent_runtime.session.tracing import TraceEmitter
 
 ToolCalledCallback = Callable[[str], Awaitable[None]]
 
@@ -54,6 +62,9 @@ async def invoke_internal_tool_safe(
     on_tool_called: ToolCalledCallback | None = None,
     supervisor_boundary: bool = False,
     invoice_id: str | None = None,
+    trace: TraceEmitter | None = None,
+    parent_span_id: str | None = None,
+    bot_version: int | None = None,
 ) -> str:
     """Invoke a single internal-api tool using holder's capability token.
 
@@ -66,15 +77,46 @@ async def invoke_internal_tool_safe(
       * Projects trusted tool output through its contract `<ToolId>Output` schema, recursively
         dropping any nested `untrusted` fields/objects.
     """
-    token = token_store.get(holder)
     if on_tool_called is not None:
         await on_tool_called(tool_id)
 
+    span = (
+        await trace.start_span(
+            kind=TraceSpanKind.tool,
+            name=TraceSpanName.tool_invoke,
+            parent_span_id=parent_span_id,
+            bot_id=holder if holder != "supervisor" else "chief-accountant",
+            bot_version=bot_version,
+            tool_id=tool_id,
+        )
+        if trace is not None
+        else None
+    )
+
     try:
-        result = await api.invoke_tool(tool_id, token, tool_input, invoice_id=invoice_id)
+        result = await api.invoke_tool(
+            tool_id,
+            token_store.get(holder),
+            tool_input,
+            invoice_id=invoice_id,
+            trace_span_id=span.span_id if span is not None else None,
+            trace_parent_span_id=parent_span_id,
+        )
     except LeaseLostError:
+        if trace is not None and span is not None:
+            try:
+                await trace.end_span(span, status=TraceSpanStatus.denied, error_code=TraceErrorCode.LEASE_LOST)
+            except LeaseLostError:
+                pass
         raise
     except (ToolNotGrantedError, KillSwitchActiveError, InternalApiError) as exc:
+        if trace is not None and span is not None:
+            is_denied = isinstance(exc, (ToolNotGrantedError, KillSwitchActiveError)) or exc.status_code in {403, 423}
+            await trace.end_span(
+                span,
+                status=TraceSpanStatus.denied if is_denied else TraceSpanStatus.error,
+                error_code=exc.code,
+            )
         recorded_calls.append(
             RecordedToolCall(
                 tool_call_id=None,
@@ -100,6 +142,15 @@ async def invoke_internal_tool_safe(
     prov = Provenance(result.provenance.value)
     err_code = result.error.code.value if result.error is not None else None
     err_detail = result.error.detail if result.error is not None else None
+
+    if trace is not None and span is not None:
+        await trace.end_span(
+            span,
+            status=TraceSpanStatus.error if err_code is not None else TraceSpanStatus.ok,
+            error_code=err_code,
+            tool_call_id=result.evidence_ref,
+            provenance=prov,
+        )
 
     if supervisor_boundary:
         if prov == Provenance.untrusted:
@@ -213,6 +264,9 @@ def _make_tool_coroutine(
     supervisor_boundary: bool,
     invoice_id: str | None,
     purchase_order_id: str | None,
+    trace: TraceEmitter | None = None,
+    parent_span_id: str | None = None,
+    bot_version: int | None = None,
 ) -> Callable[..., Awaitable[str]]:
     """Bind `bound_tool_id` strictly in a closure (never in tool kwargs) and reject redirect args."""
     forbidden_keys = _RESERVED_REDIRECT_ARGS - allowed_schema_keys
@@ -221,6 +275,14 @@ def _make_tool_coroutine(
         bad_keys = sorted(forbidden_keys & set(kwargs.keys()))
         if bad_keys:
             detail = f"Rejected forbidden argument(s): {', '.join(bad_keys)}"
+            if trace is not None:
+                await trace.emit_local_denial(
+                    parent_span_id=parent_span_id,
+                    bot_id=holder if holder != "supervisor" else "chief-accountant",
+                    bot_version=bot_version,
+                    tool_id=bound_tool_id,
+                    error_code=TraceErrorCode.INVALID_INPUT,
+                )
             recorded_calls.append(
                 RecordedToolCall(
                     tool_call_id=None,
@@ -252,6 +314,9 @@ def _make_tool_coroutine(
             on_tool_called=on_tool_called,
             supervisor_boundary=supervisor_boundary,
             invoice_id=invoice_id,
+            trace=trace,
+            parent_span_id=parent_span_id,
+            bot_version=bot_version,
         )
 
     return _call_tool
@@ -268,6 +333,9 @@ def build_internal_tools(
     supervisor_boundary: bool = False,
     invoice_id: str | None = None,
     purchase_order_id: str | None = None,
+    trace: TraceEmitter | None = None,
+    parent_span_id: str | None = None,
+    bot_version: int | None = None,
 ) -> list[StructuredTool]:
     """Create thin LangChain StructuredTool wrappers for each granted ToolDefinition.
 
@@ -294,6 +362,9 @@ def build_internal_tools(
             supervisor_boundary=supervisor_boundary,
             invoice_id=invoice_id,
             purchase_order_id=purchase_order_id,
+            trace=trace,
+            parent_span_id=parent_span_id,
+            bot_version=bot_version,
         )
         lc_tools.append(
             StructuredTool.from_function(

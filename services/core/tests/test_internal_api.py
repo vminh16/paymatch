@@ -153,6 +153,7 @@ def _make_client(
     security_clock: FixedClock | None = None,
     agent_key: str = AGENT_KEY,
     webhook_key: str = WEBHOOK_KEY,
+    memory_agent_enabled: bool = False,
 ) -> tuple[TestClient, Ed25519KeyManager]:
     # B1: internal-api tests always connect using the non-superuser internal_api login role!
     role_db = Database(dsn_for_role(db.dsn, "internal_api", "internal_api_dev"))
@@ -161,6 +162,7 @@ def _make_client(
         database_url=role_db.dsn,
         internal_agent_service_key=agent_key,
         internal_sim_webhook_key=webhook_key,
+        memory_agent_enabled=memory_agent_enabled,
     )
     app = create_internal_app(
         cfg,

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/trace-skill-used.schema.json",
+  "title": "TraceSkillUsed",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "skill_id",
+    "version"
+  ],
+  "properties": {
+    "skill_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "content_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "default": null
+    }
+  }
+}

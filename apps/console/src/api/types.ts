@@ -276,6 +276,239 @@ export interface AccessLogEntry {
   accessed_at: string
 }
 
+// ---------- Phase 2 A2: Read-only Console agent traces ----------
+
+export type TaskType = 'investigate_invoice' | 'question' | 'report'
+export type JobStatus = 'queued' | 'running' | 'completed' | 'failed'
+
+export type TraceErrorCode =
+  | 'TOOL_NOT_GRANTED'
+  | 'TOOL_NOT_GRANTED_LOCAL'
+  | 'SKILL_NOT_GRANTED'
+  | 'UNKNOWN_TOOL'
+  | 'KILL_SWITCH_ACTIVE'
+  | 'LEASE_LOST'
+  | 'INVALID_INPUT'
+  | 'NOT_FOUND'
+  | 'BOT_TIMEOUT'
+  | 'BOT_INVALID_OUTPUT'
+  | 'BOT_NOT_RUN'
+  | 'BOT_DISABLED'
+  | 'UPSTREAM_TIMEOUT'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'UNTRUSTED_DATA_BLOCKED'
+  | 'LLM_ERROR'
+  | 'RUNTIME_ERROR'
+  | 'TOOL_ERROR'
+  | 'UNSUPPORTED_TASK_TYPE'
+
+export interface TraceSkillUsed {
+  skill_id: string
+  version: number
+  content_sha256?: string | null
+}
+
+export type ConsoleTraceSpanKind = 'supervisor' | 'bot' | 'tool' | 'rewrite' | 'load_skill'
+export type ConsoleTraceSpanSource = 'core' | 'runtime' | 'runtime_local'
+export type ConsoleTraceSpanStatus =
+  | 'running'
+  | 'ok'
+  | 'error'
+  | 'denied'
+  | 'timeout'
+  | 'invalid_output'
+  | 'incomplete'
+
+export interface ConsoleTraceSpan {
+  span_id: string
+  parent_span_id?: string | null
+  kind: ConsoleTraceSpanKind
+  name: string
+  source: ConsoleTraceSpanSource
+  bot_id?: string | null
+  bot_version?: number | null
+  tool_id?: string | null
+  tool_call_id?: string | null
+  correlation_id?: string | null
+  model?: string | null
+  prompt_hash?: string | null
+  skills_used: TraceSkillUsed[]
+  started_at: string
+  ended_at?: string | null
+  duration_ms?: number | null
+  status: ConsoleTraceSpanStatus
+  error_code?: TraceErrorCode | null
+  provenance?: 'trusted' | 'untrusted' | null
+  missing_end: boolean
+}
+
+export interface ConsoleTraceToolCall {
+  tool_call_id: string
+  tool_id: string
+  bot_id: string
+  bot_version?: number | null
+  provenance: 'trusted' | 'untrusted'
+  status: 'ok' | 'error'
+  error_code?: TraceErrorCode | null
+  started_at: string
+  ended_at?: string | null
+  duration_ms?: number | null
+  parent_span_id?: string | null
+  correlation_id?: string | null
+  source: 'core_evidence'
+}
+
+export interface ConsoleTraceDeniedToolCall {
+  event_id: string
+  tool_id: string
+  bot_id: string
+  bot_version?: number | null
+  source: 'core_gateway' | 'runtime_local'
+  status: 'denied'
+  error_code: TraceErrorCode
+  at: string
+  duration_ms?: number | null
+  parent_span_id?: string | null
+  correlation_id?: string | null
+}
+
+export interface ConsoleTraceSkippedBot {
+  bot_id: string
+  reason: 'KILL_SWITCH' | 'DISABLED'
+}
+
+export interface ConsoleTraceBotSummary {
+  bot_id: string
+  bot_version?: number | null
+  prompt_hash?: string | null
+  skills_used: TraceSkillUsed[]
+  model?: string | null
+  status: ConsoleTraceSpanStatus
+  error_code?: TraceErrorCode | null
+  started_at?: string | null
+  ended_at?: string | null
+  duration_ms?: number | null
+}
+
+export type ConsoleJobAttemptStatus =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'lease_lost'
+  | 'superseded'
+  | 'legacy'
+
+export type ConsoleTraceMissingReason =
+  | 'legacy_no_trace_rows'
+  | 'incomplete_span'
+  | 'missing_runtime_spans'
+  | 'lease_lost'
+
+export interface ConsoleJobAttemptTrace {
+  attempt: number
+  worker_id?: string | null
+  status: ConsoleJobAttemptStatus
+  started_at?: string | null
+  ended_at?: string | null
+  lease_expires_at?: string | null
+  duration_ms?: number | null
+  error_code?: TraceErrorCode | null
+  model?: string | null
+  required_bot_ids: string[]
+  skipped_bots: ConsoleTraceSkippedBot[]
+  bots: ConsoleTraceBotSummary[]
+  has_missing_logs: boolean
+  missing_reasons: ConsoleTraceMissingReason[]
+  spans: ConsoleTraceSpan[]
+  tool_calls: ConsoleTraceToolCall[]
+  denied_tool_calls: ConsoleTraceDeniedToolCall[]
+  timeline_total: number
+  timeline_offset: number
+  timeline_limit: number
+  has_more_timeline: boolean
+}
+
+export interface ConsoleJobSummary {
+  job_id: string
+  trace_id: string
+  task_type: TaskType
+  status: JobStatus
+  tenant_ref: string
+  current_attempt: number
+  attempt_count: number
+  bot_ids: string[]
+  denied_count: number
+  error_code?: TraceErrorCode | null
+  has_missing_logs: boolean
+  legacy_data: boolean
+  created_at: string
+  started_at?: string | null
+  completed_at?: string | null
+  duration_ms?: number | null
+}
+
+export interface ConsoleJobTrace {
+  job_id: string
+  trace_id: string
+  task_type: TaskType
+  status: JobStatus
+  tenant_ref: string
+  current_attempt: number
+  created_at: string
+  started_at?: string | null
+  completed_at?: string | null
+  has_missing_logs: boolean
+  legacy_data: boolean
+  spans: ConsoleTraceSpan[]
+  tool_calls: ConsoleTraceToolCall[]
+  attempts: ConsoleJobAttemptTrace[]
+}
+
+export interface ConsoleJobsFilter {
+  from?: string
+  to?: string
+  task_type?: TaskType | ''
+  status?: JobStatus | ''
+  bot_id?: string
+  tenant_ref?: string
+  cursor?: string | null
+  limit?: number
+}
+
 export function hasRole(staff: Pick<StaffProfile, 'roles'>, allowed: StaffRole[]): boolean {
   return allowed.some((r) => staff.roles.includes(r))
+}
+export interface ConsoleToolTenant {
+  tenant_id: string
+  name: string
+  created_at: string
+  mandate_mode: 'review_only' | 'ask_first' | 'auto_pay' | null
+}
+
+export interface ConsoleTool {
+  tool_id: string
+  description: string
+  granted_tenant_count: number
+}
+
+export interface ConsoleToolGrant {
+  grant_id: string
+  tenant_id: string
+  tool_id: string
+  status: 'active' | 'revoked'
+  version: number
+  created_at: string
+  required_bot_ids: string[]
+}
+
+export interface ConsoleToolAudit {
+  action: 'tool_grant.created' | 'tool_grant.revoked' | 'bot.status_changed'
+  staff_id: string
+  tool_id: string
+  grant_id: string
+  previous_version: number | null
+  version: number
+  reason: string | null
+  bot_id: string | null
+  created_at: string
 }

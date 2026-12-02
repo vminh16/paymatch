@@ -26,7 +26,7 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 | Điều tra | `jobs`, `tool_calls`, `findings`, `bot_answers`, `briefs` | `jobs` có `task_type`, lease, attempt; `findings` ghi `bot_version`, `skill_version`, `prompt_hash` |
 | Duyệt | `mandates`, `auto_pay_suspensions`, `approvals`, `approval_previews`, `payment_intent_links` | `mandates` có version, ký bằng xác thực mạnh; `approvals` nhiều dòng theo thời gian, tối đa một dòng `active` cho mỗi hóa đơn (cọc: theo PO, `invoice_id` null); có `status`, `job_id`, `amount_vnd`, `payee_account_id`, `channel`; `intent_hash`, `method: single \| bulk \| mandate`, `bulk_batch_id`, `verification`; `approval_previews` lưu bản xem trước có hạn 5 phút gắn version hóa đơn; `payment_intent_links` gắn thế hệ `payment_intent_id → approval_id`; `auto_pay_suspensions`: NCC tạm loại khỏi tự chi (QT-03) |
 | Hội thoại | `conversations`, `conversation_messages`, `reports` | câu trả lời lưu kèm `citations`, `unverified_values`, `proposed_actions`; theo người dùng |
-| Memory *(lộ trình)* | `bot_memories`, `memory_proposals` | xem [agent-lifecycle-and-memory.md](../03-agents/agent-lifecycle-and-memory.md) |
+| Memory *(Phase 2 E1)* | `bot_memories`, `bot_memory_revisions`, `memory_proposals` | Migration `027_bot_memories.sql`: RLS theo `tenant_id`, khóa ngoại ghép `(tenant_id, vendor_id)` / `(tenant_id, store_id)`, chỉ mục duy nhất theo `source_proposal_id` (đảm bảo duyệt nguyên tử tạo đúng 1 memory) và chống trùng đề xuất chờ; `bot_memory_revisions` chỉ ghi thêm; `staff` và `gate` không có quyền đọc/ghi. Xem [agent-lifecycle-and-memory.md](../03-agents/agent-lifecycle-and-memory.md) |
 | Hạ tầng | `outbox`, `outbox_receipts`, `audit_events` | `audit_events` chỉ ghi thêm; `outbox_receipts(source, event_id)` chống bỏ sót khi commit đảo thứ tự `seq`; các tiến trình kết nối bằng login role không-superuser riêng (`merchant_api`, `internal_api`, `worker`, `migrator`), role `staff` chỉ có `INSERT` trên `outbox` cho đúng loại sự kiện của mình |
 
 ### `control` (ghi: core — console-api, hệ thống; merchant-api chỉ ghi bot/skill của tenant mình, RLS)
@@ -34,7 +34,8 @@ Trạng thái: **Đã chốt mức thiết kế (26/11/2026)**. Cột chi tiết
 | Bảng | Ghi chú |
 |---|---|
 | `tools` | registry, đồng bộ từ code (id, mô tả, schema in/out, provenance, scope) |
-| `tool_grants` | tool nào bật cho tenant nào |
+| `tool_grants` | một quyền theo cặp tenant và tool, tăng phiên bản khi cấp lại hoặc thu hồi |
+| `tool_grant_audit` | nhật ký chỉ ghi thêm cho việc cấp, thu hồi và tắt bot tenant phụ thuộc |
 | `bot_definitions`, `bot_versions` | scope `system \| tenant` (lộ trình: `marketplace`); trạng thái vòng đời; `required_for` |
 | `skills`, `skill_versions` | nội dung markdown có version |
 | `policies` | policy nền tảng + kill switch (phạm vi, người đề xuất, người duyệt) |
@@ -67,3 +68,5 @@ Mỗi lần nhập thành công thêm `audit_events.action = invoice.manual_fiel
 T16: `core.tenants.auto_investigate BOOLEAN NOT NULL DEFAULT TRUE` (migration 019). Living demo seed đặt false; đây là cờ nội bộ theo tenant, không đổi payload Invoice/agent.
 
 T18: migration 020 thêm `core.conversations.analysis_batches JSONB NOT NULL DEFAULT []`: mảng thành viên lô bất biến gồm batch_id, created_at, members[{invoice_id, job_id}]. Thừa hưởng quyền riêng tư/RLS và vòng đời reset của hội thoại; trạng thái, màu, số tiền và bot_states đọc trực tiếp từ invoices/jobs. Không đổi subject/session agent.
+
+Phase 2 A2 (02/12/2026): migration `023_console_trace.sql` thêm read-model metadata vận hành chỉ-allowlist cho truy vết Console: `core.job_attempts` (khóa `(tenant_id, job_id, attempt)`, chụp snapshot `bot_versions`/`bot_skills` theo attempt, đánh dấu `superseded`/`LEASE_LOST` khi lease bị thu hồi bởi lần claim kế tiếp), `core.job_trace_spans` (ghép start/end theo `span_id`, không payload/prompt/PII), `core.job_trace_event_receipts` (chống lặp theo `(tenant_id, job_id, attempt, event_id)`), `core.job_tool_events` (metadata thời gian/thời lượng/từ chối tách riêng khỏi bảng bằng chứng `core.tool_calls`), và `risk.trace_access_log` (nhật ký đọc trace chỉ ghi thêm cho `staff`, tách riêng khỏi `risk.access_log` của bằng chứng CSKH). Đường đọc Console dùng hai hàm `SECURITY DEFINER` hẹp `risk.list_console_jobs` và `risk.get_console_job_trace` (owner `migrator`, `search_path = pg_catalog, core, risk, control, pg_temp`, chỉ cấp `EXECUTE` cho login role `console_api`, tự kiểm `platform_admin`/`risk_lead` trong DB và tính `tenant_ref` bằng HMAC-SHA256). Đường ghi gateway `core.record_gateway_tool_event` chỉ cấp `EXECUTE` cho `internal_api` và xác minh attempt lịch sử trước khi ghi `LEASE_LOST`. Hàm dọn theo lô `core.prune_trace_metadata` chỉ dọn metadata vận hành và audit đọc quá hạn retention (`worker`/`migrator`), không chạm `core.tool_calls`, `core.findings`, `core.audit_events` hay `risk.access_log`. Cập nhật `core.truncate_for_demo_reset()` cho toàn bộ bảng mới.

@@ -38,35 +38,12 @@ tags:
     description: Ngắt khẩn cấp Payment Gate và quy trình gỡ 2 người (F4)
   - name: Evidence
     description: Tra bằng chứng CSKH theo mã ticket (F6, che PII) và nhật ký truy cập
+  - name: Traces
+    description: Truy vết vận hành agent chỉ đọc theo job/attempt (PA, RL; metadata allowlist + tenant_ref HMAC)
+  - name: ToolGrants
+    description: Danh mục, cấp và thu hồi quyền công cụ
 
 paths:
-  /console/tenants:
-    get:
-      operationId: getConsoleTenants
-      summary: Chỉ đọc nền tảng (PA RL)
-      parameters:
-      - name: cursor
-        in: query
-        schema:
-          type: string
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 200
-          default: 50
-      responses:
-        '200':
-          description: Dữ liệu chỉ đọc
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ConsoleTenantPage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
   /console/tenants/{tenant_id}/stores:
     get:
       operationId: getConsoleTenantStores
@@ -92,59 +69,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-  /console/tools:
-    get:
-      operationId: getConsoleTools
-      summary: Chỉ đọc nền tảng (PA)
-      parameters: []
-      responses:
-        '200':
-          description: Dữ liệu chỉ đọc
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ConsoleTool'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-  /console/tool-grants:
-    get:
-      operationId: getConsoleToolGrants
-      summary: Chỉ đọc nền tảng (PA)
-      parameters:
-      - name: cursor
-        in: query
-        schema:
-          type: string
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 200
-          default: 50
-      - name: tenant_id
-        in: query
-        schema:
-          type: string
-      - name: tool_id
-        in: query
-        schema:
-          type: string
-      responses:
-        '200':
-          description: Dữ liệu chỉ đọc
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ConsoleToolGrantPage'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
   /console/bots:
     get:
       operationId: getConsoleBots
@@ -1239,6 +1163,287 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /console/tenants:
+    get:
+      operationId: listConsoleTenants
+      summary: Danh mục chuỗi (PA, RL)
+      tags: [ToolGrants]
+      parameters:
+        - name: cursor
+          in: query
+          schema: {type: string, pattern: '^[0-9]+$'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: Danh mục chuỗi (PA, RL)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleTenantPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/tools:
+    get:
+      operationId: listConsoleTools
+      summary: Danh mục công cụ (PA)
+      tags: [ToolGrants]
+      responses:
+        '200':
+          description: Danh mục công cụ (PA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolList'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/tool-grants:
+    get:
+      operationId: listConsoleToolGrants
+      summary: Quyền công cụ theo chuỗi (PA)
+      tags: [ToolGrants]
+      parameters:
+        - name: tenant_id
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: tool_id
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: cursor
+          in: query
+          schema: {type: string, pattern: '^[0-9]+$'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: Quyền công cụ theo chuỗi (PA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolGrantPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: createConsoleToolGrant
+      summary: Cấp quyền công cụ (PA)
+      tags: [ToolGrants]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConsoleToolGrant'
+      responses:
+        '201':
+          description: Cấp quyền công cụ (PA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolGrant'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /console/tool-grants/{grant_id}:revoke:
+    post:
+      operationId: revokeConsoleToolGrant
+      summary: Thu hồi quyền công cụ (PA)
+      tags: [ToolGrants]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - name: grant_id
+          in: path
+          required: true
+          schema: {type: string, pattern: '^grt_[0-9A-HJKMNP-TV-Z]{26}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeConsoleToolGrant'
+      responses:
+        '200':
+          description: Thu hồi quyền công cụ (PA)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolGrant'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /console/audit-log:
+    get:
+      operationId: listConsoleAuditLog
+      summary: Nhật ký thay đổi quyền công cụ (PA, RL)
+      tags: [ToolGrants]
+      parameters:
+        - name: tenant_id
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: tool_id
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 64}
+        - name: cursor
+          in: query
+          schema: {type: string, pattern: '^[0-9]+$'}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: Nhật ký thay đổi quyền công cụ (PA, RL)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolAuditPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /console/jobs:
+    get:
+      operationId: listConsoleJobs
+      summary: Danh sách job vận hành agent chỉ đọc (PA, RL; metadata allowlist + tenant_ref HMAC)
+      tags: [Traces]
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/timestamp.schema.json'
+        - name: to
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/timestamp.schema.json'
+        - name: task_type
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/task-type.schema.json'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '../schemas/job-status.schema.json'
+        - name: bot_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+        - name: tenant_ref
+          in: query
+          required: false
+          description: 'Mã chuỗi cửa hàng ẩn danh (HMAC tref_<16 hex>)'
+          schema:
+            type: string
+            pattern: '^tref_[0-9a-f]{16}$'
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: Trang danh sách job chỉ gồm metadata vận hành nằm trong allowlist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleJobPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /console/jobs/{job_id}/trace:
+    get:
+      operationId: getConsoleJobTrace
+      summary: Truy vết vận hành chi tiết theo job và từng attempt (PA, RL; chỉ đọc, metadata allowlist)
+      tags: [Traces]
+      parameters:
+        - $ref: '#/components/parameters/JobIdPath'
+        - name: attempt
+          in: query
+          required: false
+          description: 'Lọc/phân trang riêng một attempt cụ thể (>= 1)'
+          schema:
+            type: integer
+            minimum: 1
+        - name: timeline_limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+        - name: timeline_offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Dòng thời gian vận hành theo attempt gồm spans, tool_calls và denied_tool_calls (không payload/PII)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleJobTrace'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   securitySchemes:
     staffBearerAuth:
@@ -1304,6 +1509,13 @@ components:
       schema:
         type: string
         minLength: 1
+    JobIdPath:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^job_[0-9A-HJKMNP-TV-Z]{26}$'
     TicketIdHeader:
       name: X-Ticket-Id
       in: header
@@ -1380,31 +1592,6 @@ components:
             $ref: '../schemas/problem.schema.json'
 
   schemas:
-    ConsoleTenant:
-      type: object
-      additionalProperties: false
-      required:
-      - tenant_id
-      - name
-      - created_at
-      - mandate_mode
-      properties:
-        tenant_id:
-          type: string
-        name:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-        mandate_mode:
-          type:
-          - string
-          - 'null'
-          enum:
-          - review_only
-          - ask_first
-          - auto_pay
-          - null
     ConsoleStore:
       type: object
       additionalProperties: false
@@ -1419,60 +1606,6 @@ components:
           type: string
         address:
           type: string
-    ConsoleTool:
-      type: object
-      additionalProperties: false
-      required:
-      - tool_id
-      - description
-      - input_schema
-      - output_schema
-      - default_provenance
-      - scope
-      - granted_tenant_count
-      properties:
-        tool_id:
-          type: string
-        description:
-          type: string
-        input_schema:
-          type: object
-        output_schema:
-          type: object
-        default_provenance:
-          type: string
-          enum:
-          - trusted
-          - untrusted
-        scope:
-          type: string
-        granted_tenant_count:
-          type: integer
-          minimum: 0
-    ConsoleToolGrant:
-      type: object
-      additionalProperties: false
-      required:
-      - grant_id
-      - tenant_id
-      - tenant_name
-      - tool_id
-      - enabled
-      - created_at
-      properties:
-        grant_id:
-          type: string
-        tenant_id:
-          type: string
-        tenant_name:
-          type: string
-        tool_id:
-          type: string
-        enabled:
-          type: boolean
-        created_at:
-          type: string
-          format: date-time
     ConsoleBot:
       type: object
       additionalProperties: false
@@ -1618,36 +1751,118 @@ components:
                 - string
                 - 'null'
                 format: date-time
+    ConsoleTenantEntry:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, name, created_at, mandate_mode]
+      properties:
+        tenant_id: {type: string, pattern: '^ten_[0-9A-HJKMNP-TV-Z]{26}$'}
+        name: {type: string}
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        mandate_mode:
+          type: [string, 'null']
+          enum: [review_only, ask_first, auto_pay, null]
+    ConsoleToolEntry:
+      type: object
+      additionalProperties: false
+      required: [tool_id, description, input_schema, output_schema, default_provenance, scope, granted_tenant_count]
+      properties:
+        tool_id: {type: string, pattern: '^[a-z][a-z0-9_]*$'}
+        description: {type: string}
+        input_schema: {type: object, additionalProperties: true}
+        output_schema: {type: object, additionalProperties: true}
+        default_provenance:
+          $ref: '../schemas/provenance.schema.json'
+        scope: {type: string, const: tenant}
+        granted_tenant_count: {type: integer, minimum: 0}
+    ConsoleToolList:
+      type: array
+      items:
+        $ref: '#/components/schemas/ConsoleToolEntry'
+    ConsoleToolGrantStatus:
+      type: string
+      enum: [active, revoked]
+    ConsoleToolGrant:
+      type: object
+      additionalProperties: false
+      required: [grant_id, tenant_id, tool_id, status, version, created_at, required_bot_ids]
+      properties:
+        grant_id: {type: string, pattern: '^grt_[0-9A-HJKMNP-TV-Z]{26}$'}
+        tenant_id: {type: string, pattern: '^ten_[0-9A-HJKMNP-TV-Z]{26}$'}
+        tool_id: {type: string, pattern: '^[a-z][a-z0-9_]*$'}
+        status:
+          $ref: '#/components/schemas/ConsoleToolGrantStatus'
+        version: {type: integer, minimum: 1}
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        required_bot_ids:
+          type: array
+          items: {type: string}
+    CreateConsoleToolGrant:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, tool_id]
+      properties:
+        tenant_id: {type: string, pattern: '^ten_[0-9A-HJKMNP-TV-Z]{26}$'}
+        tool_id: {type: string, pattern: '^[a-z][a-z0-9_]*$', maxLength: 64}
+    RevokeConsoleToolGrant:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 512}
+        confirm_required_prefetch: {type: boolean, default: false}
+    ConsoleToolAuditAction:
+      type: string
+      enum: [tool_grant.created, tool_grant.revoked, bot.status_changed]
+    ConsoleToolAuditEntry:
+      type: object
+      additionalProperties: false
+      required: [action, staff_id, tenant_id, tool_id, grant_id, previous_version, version, reason, bot_id, created_at]
+      properties:
+        action:
+          $ref: '#/components/schemas/ConsoleToolAuditAction'
+        staff_id: {type: string}
+        tenant_id: {type: string}
+        tool_id: {type: string}
+        grant_id: {type: string}
+        previous_version: {type: [integer, 'null'], minimum: 1}
+        version: {type: integer, minimum: 1}
+        reason: {type: [string, 'null']}
+        bot_id: {type: [string, 'null']}
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
     ConsoleTenantPage:
       type: object
       additionalProperties: false
-      required:
-      - items
-      - next_cursor
+      required: [items, next_cursor]
       properties:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/ConsoleTenant'
-        next_cursor:
-          type:
-          - string
-          - 'null'
+            $ref: '#/components/schemas/ConsoleTenantEntry'
+        next_cursor: {type: [string, 'null']}
     ConsoleToolGrantPage:
       type: object
       additionalProperties: false
-      required:
-      - items
-      - next_cursor
+      required: [items, next_cursor]
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/ConsoleToolGrant'
-        next_cursor:
-          type:
-          - string
-          - 'null'
+        next_cursor: {type: [string, 'null']}
+    ConsoleToolAuditPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleToolAuditEntry'
+        next_cursor: {type: [string, 'null']}
     HealthStatus:
       type: object
       additionalProperties: false
@@ -2578,3 +2793,459 @@ components:
             $ref: '#/components/schemas/AccessLogEntry'
         next_cursor:
           type: [string, 'null']
+
+    TraceErrorCode:
+      type: string
+      enum:
+        - TOOL_NOT_GRANTED
+        - TOOL_NOT_GRANTED_LOCAL
+        - SKILL_NOT_GRANTED
+        - UNKNOWN_TOOL
+        - KILL_SWITCH_ACTIVE
+        - LEASE_LOST
+        - INVALID_INPUT
+        - NOT_FOUND
+        - BOT_TIMEOUT
+        - BOT_INVALID_OUTPUT
+        - BOT_NOT_RUN
+        - BOT_DISABLED
+        - UPSTREAM_TIMEOUT
+        - UPSTREAM_UNAVAILABLE
+        - UNTRUSTED_DATA_BLOCKED
+        - LLM_ERROR
+        - RUNTIME_ERROR
+        - TOOL_ERROR
+        - UNSUPPORTED_TASK_TYPE
+
+    TraceSkillUsed:
+      type: object
+      additionalProperties: false
+      required: [skill_id, version]
+      properties:
+        skill_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        version:
+          type: integer
+          minimum: 1
+        content_sha256:
+          type: [string, 'null']
+          pattern: '^[0-9a-f]{64}$'
+
+    ConsoleJobSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - job_id
+        - trace_id
+        - task_type
+        - status
+        - tenant_ref
+        - current_attempt
+        - attempt_count
+        - bot_ids
+        - denied_count
+        - has_missing_logs
+        - legacy_data
+        - created_at
+      properties:
+        job_id:
+          type: string
+        trace_id:
+          type: string
+        task_type:
+          $ref: '../schemas/task-type.schema.json'
+        status:
+          $ref: '../schemas/job-status.schema.json'
+        tenant_ref:
+          type: string
+          pattern: '^tref_[0-9a-f]{16}$'
+        current_attempt:
+          type: integer
+          minimum: 0
+        attempt_count:
+          type: integer
+          minimum: 0
+        bot_ids:
+          type: array
+          items:
+            type: string
+        denied_count:
+          type: integer
+          minimum: 0
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/TraceErrorCode'
+            - type: 'null'
+        has_missing_logs:
+          type: boolean
+        legacy_data:
+          type: boolean
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        started_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        completed_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+
+    ConsoleJobPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleJobSummary'
+        next_cursor:
+          type: [string, 'null']
+
+    ConsoleTraceSpanStatus:
+      type: string
+      enum: [running, ok, error, denied, timeout, invalid_output, incomplete]
+
+    ConsoleTraceSpanKind:
+      type: string
+      enum: [supervisor, bot, tool, rewrite, load_skill]
+
+    ConsoleTraceSpanSource:
+      type: string
+      enum: [core, runtime, runtime_local]
+
+    ConsoleTraceSpan:
+      type: object
+      additionalProperties: false
+      required: [span_id, kind, name, source, started_at, status, missing_end]
+      properties:
+        span_id:
+          type: string
+        parent_span_id:
+          type: [string, 'null']
+        kind:
+          $ref: '#/components/schemas/ConsoleTraceSpanKind'
+        name:
+          type: string
+        source:
+          $ref: '#/components/schemas/ConsoleTraceSpanSource'
+        bot_id:
+          type: [string, 'null']
+        bot_version:
+          type: [integer, 'null']
+          minimum: 1
+        tool_id:
+          type: [string, 'null']
+        tool_call_id:
+          type: [string, 'null']
+        correlation_id:
+          type: [string, 'null']
+        model:
+          type: [string, 'null']
+        prompt_hash:
+          type: [string, 'null']
+        skills_used:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceSkillUsed'
+        started_at:
+          $ref: '../schemas/timestamp.schema.json'
+        ended_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ConsoleTraceSpanStatus'
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/TraceErrorCode'
+            - type: 'null'
+        provenance:
+          anyOf:
+            - $ref: '../schemas/provenance.schema.json'
+            - type: 'null'
+        missing_end:
+          type: boolean
+
+    ConsoleTraceToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool_call_id, tool_id, bot_id, provenance, status, started_at, source]
+      properties:
+        tool_call_id:
+          type: string
+        tool_id:
+          type: string
+        bot_id:
+          type: string
+        bot_version:
+          type: [integer, 'null']
+          minimum: 1
+        provenance:
+          $ref: '../schemas/provenance.schema.json'
+        status:
+          type: string
+          enum: [ok, error]
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/TraceErrorCode'
+            - type: 'null'
+        started_at:
+          $ref: '../schemas/timestamp.schema.json'
+        ended_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+        parent_span_id:
+          type: [string, 'null']
+        correlation_id:
+          type: [string, 'null']
+        source:
+          type: string
+          enum: [core_evidence]
+
+    ConsoleTraceDeniedToolCall:
+      type: object
+      additionalProperties: false
+      required: [event_id, tool_id, bot_id, source, status, error_code, at]
+      properties:
+        event_id:
+          type: string
+        tool_id:
+          type: string
+        bot_id:
+          type: string
+        bot_version:
+          type: [integer, 'null']
+          minimum: 1
+        source:
+          type: string
+          enum: [core_gateway, runtime_local]
+        status:
+          type: string
+          enum: [denied]
+        error_code:
+          $ref: '#/components/schemas/TraceErrorCode'
+        at:
+          $ref: '../schemas/timestamp.schema.json'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+        parent_span_id:
+          type: [string, 'null']
+        correlation_id:
+          type: [string, 'null']
+
+    ConsoleTraceSkippedBot:
+      type: object
+      additionalProperties: false
+      required: [bot_id, reason]
+      properties:
+        bot_id:
+          type: string
+        reason:
+          type: string
+          enum: [KILL_SWITCH, DISABLED]
+
+    ConsoleTraceBotSummary:
+      type: object
+      additionalProperties: false
+      required: [bot_id, status, skills_used]
+      properties:
+        bot_id:
+          type: string
+        bot_version:
+          type: [integer, 'null']
+          minimum: 1
+        prompt_hash:
+          type: [string, 'null']
+        skills_used:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceSkillUsed'
+        model:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/ConsoleTraceSpanStatus'
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/TraceErrorCode'
+            - type: 'null'
+        started_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        ended_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+
+    ConsoleJobAttemptStatus:
+      type: string
+      enum: [running, completed, failed, lease_lost, superseded, legacy]
+
+    ConsoleTraceMissingReason:
+      type: string
+      enum: [legacy_no_trace_rows, incomplete_span, missing_runtime_spans, lease_lost]
+
+    ConsoleJobAttemptTrace:
+      type: object
+      additionalProperties: false
+      required:
+        - attempt
+        - status
+        - required_bot_ids
+        - skipped_bots
+        - bots
+        - has_missing_logs
+        - missing_reasons
+        - spans
+        - tool_calls
+        - denied_tool_calls
+        - timeline_total
+        - timeline_offset
+        - timeline_limit
+        - has_more_timeline
+      properties:
+        attempt:
+          type: integer
+          minimum: 1
+        worker_id:
+          type: [string, 'null']
+        status:
+          $ref: '#/components/schemas/ConsoleJobAttemptStatus'
+        started_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        ended_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        lease_expires_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        duration_ms:
+          type: [integer, 'null']
+          minimum: 0
+        error_code:
+          anyOf:
+            - $ref: '#/components/schemas/TraceErrorCode'
+            - type: 'null'
+        model:
+          type: [string, 'null']
+        required_bot_ids:
+          type: array
+          items:
+            type: string
+        skipped_bots:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceSkippedBot'
+        bots:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceBotSummary'
+        has_missing_logs:
+          type: boolean
+        missing_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceMissingReason'
+        spans:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceSpan'
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceToolCall'
+        denied_tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceDeniedToolCall'
+        timeline_total:
+          type: integer
+          minimum: 0
+        timeline_offset:
+          type: integer
+          minimum: 0
+        timeline_limit:
+          type: integer
+          minimum: 1
+        has_more_timeline:
+          type: boolean
+
+    ConsoleJobTrace:
+      type: object
+      additionalProperties: false
+      required:
+        - job_id
+        - trace_id
+        - task_type
+        - status
+        - tenant_ref
+        - current_attempt
+        - created_at
+        - has_missing_logs
+        - legacy_data
+        - spans
+        - tool_calls
+        - attempts
+      properties:
+        job_id:
+          type: string
+        trace_id:
+          type: string
+        task_type:
+          $ref: '../schemas/task-type.schema.json'
+        status:
+          $ref: '../schemas/job-status.schema.json'
+        tenant_ref:
+          type: string
+          pattern: '^tref_[0-9a-f]{16}$'
+        current_attempt:
+          type: integer
+          minimum: 0
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        started_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        completed_at:
+          anyOf:
+            - $ref: '../schemas/timestamp.schema.json'
+            - type: 'null'
+        has_missing_logs:
+          type: boolean
+        legacy_data:
+          type: boolean
+        spans:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceSpan'
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTraceToolCall'
+        attempts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleJobAttemptTrace'

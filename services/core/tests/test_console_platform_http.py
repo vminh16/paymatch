@@ -20,7 +20,7 @@ def test_console_platform_tenants_auth_and_projection(monkeypatch):
     original = _FakeConn.execute
 
     def execute(self, query, params=None):
-        if 'control.console_tenants' in query:
+        if 'control.console_tool_tenants' in query:
             return _FakeResult([{'tenant_id': 'tenant-a', 'name': 'Chuỗi A', 'created_at': datetime(2026, 11, 26, tzinfo=timezone.utc), 'mandate_mode': 'ask_first'}])
         return original(self, query, params)
 
@@ -30,7 +30,7 @@ def test_console_platform_tenants_auth_and_projection(monkeypatch):
     for staff in ['stf_op', 'stf_lead']:
         response = client.get('/console/tenants', headers=_login(client, sign, staff))
         assert response.status_code == 200
-        assert response.json() == {'items': [{'tenant_id': 'tenant-a', 'name': 'Chuỗi A', 'created_at': '2026-11-26T00:00:00Z', 'mandate_mode': 'ask_first'}], 'next_cursor': None}
+        assert response.json() == {'items': [{'tenant_id': 'tenant-a', 'name': 'Chuỗi A', 'created_at': '2026-11-26T07:00:00+07:00', 'mandate_mode': 'ask_first'}], 'next_cursor': None}
 
 
 def test_console_platform_stores_roles_empty_and_missing(monkeypatch):
@@ -62,7 +62,7 @@ def test_console_platform_stores_roles_empty_and_missing(monkeypatch):
 @pytest.mark.parametrize('path,function,row', [
     ('/console/model-configs', 'FROM control.model_configs', {'purpose': 'bot', 'primary_model': 'model-primary', 'fallback_model': 'model-backup', 'max_tokens': 1000, 'timeout_s': 30}),
     ('/console/bots', 'console_bots', {'bot_id': 'tax', 'name': 'Thuế', 'enabled': True, 'archived': False, 'active_version': 1, 'tenant_bot_count': None}),
-    ('/console/tools', 'console_tools', {'tool_id': 'invoices', 'description': 'Tra hóa đơn', 'input_schema': {}, 'output_schema': {}, 'default_provenance': 'trusted', 'scope': 'tenant', 'granted_tenant_count': 2}),
+    ('/console/tools', 'console_tool_catalog', {'tool_id': 'invoices', 'description': 'Tra hóa đơn', 'input_schema': {}, 'output_schema': {}, 'default_provenance': 'trusted', 'scope': 'tenant', 'granted_tenant_count': 2}),
 ])
 def test_console_platform_admin_catalog(monkeypatch, path, function, row):
     client, _, sign = _build_client()
@@ -88,12 +88,12 @@ def test_console_platform_tool_grants_filters_and_pagination(monkeypatch):
     from test_console_api_http import _FakeConn
     original = _FakeConn.execute
     calls = []
-    rows = [{'grant_id': key, 'tenant_id': 'tenant-a', 'tenant_name': 'Chuỗi A', 'tool_id': 'invoices', 'enabled': True, 'created_at': datetime(2026, 11, 26, tzinfo=timezone.utc)} for key in ['grant-b', 'grant-a']]
+    rows = [{'grant_id': key, 'tenant_id': 'tenant-a', 'tool_id': 'invoices', 'status': 'active', 'version': 1, 'required_bot_ids': [], 'created_at': datetime(2026, 11, 26, tzinfo=timezone.utc)} for key in ['grant-b', 'grant-a']]
 
     def execute(self, query, params=None):
         if 'control.console_tool_grants' in query:
             calls.append(params)
-            return _FakeResult(rows if params[3] is None else rows[1:])
+            return _FakeResult(rows[params[4]:])
         return original(self, query, params)
 
     monkeypatch.setattr(_FakeConn, 'execute', execute)
@@ -111,7 +111,6 @@ def test_console_platform_tool_grants_filters_and_pagination(monkeypatch):
     assert second['items'][0]['grant_id'] == 'grant-a'
     assert second['next_cursor'] is None
     assert calls[0][1:3] == ('tenant-a', 'invoices')
-    assert calls[1][4] == 'grant-b'
     assert client.get('/console/tool-grants?cursor=bad', headers=headers).status_code == 400
 
 

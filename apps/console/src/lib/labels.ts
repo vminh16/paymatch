@@ -131,8 +131,96 @@ export const TOOL_LABEL: Record<string, string> = {
   queue_status: 'Tình trạng hàng chờ duyệt',
   spending_limits: 'Hạn mức tự chi',
   spending_summary: 'Tổng hợp chi tiêu',
+  load_skill: 'Nạp kỹ năng cục bộ',
+  bot_memory: 'Đọc ghi nhớ của bot',
+  __unknown_tool__: 'Công cụ không xác định',
 }
 export const toolLabel = (id: string) => TOOL_LABEL[id] ?? 'Công cụ kiểm tra'
+
+// ---------- Phase 2 A2: Read-only operational trace labels ----------
+
+export const TRACE_TASK_TYPE: Record<string, string> = {
+  investigate_invoice: 'Điều tra hóa đơn',
+  question: 'Hỏi đáp trợ lý',
+  report: 'Báo cáo tổng hợp',
+}
+export const traceTaskTypeLabel = (kind: string) => TRACE_TASK_TYPE[kind] ?? 'Tác vụ agent'
+
+export const TRACE_JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
+  queued: { label: 'Đang chờ xử lý', tone: 'muted' },
+  running: { label: 'Đang chạy', tone: 'momo' },
+  completed: { label: 'Hoàn tất', tone: 'green' },
+  failed: { label: 'Thất bại', tone: 'red' },
+}
+
+export const TRACE_ATTEMPT_STATUS: Record<string, { label: string; tone: Tone }> = {
+  running: { label: 'Đang chạy', tone: 'momo' },
+  completed: { label: 'Hoàn tất', tone: 'green' },
+  failed: { label: 'Thất bại', tone: 'red' },
+  lease_lost: { label: 'Mất quyền giữ việc', tone: 'amber' },
+  superseded: { label: 'Bị thay thế bởi lượt sau', tone: 'amber' },
+  legacy: { label: 'Dữ liệu cũ (chưa có log lượt)', tone: 'muted' },
+}
+
+export const TRACE_SPAN_STATUS: Record<string, { label: string; tone: Tone }> = {
+  running: { label: 'Đang chạy', tone: 'momo' },
+  ok: { label: 'Thành công', tone: 'green' },
+  error: { label: 'Lỗi', tone: 'red' },
+  denied: { label: 'Bị từ chối', tone: 'red' },
+  timeout: { label: 'Quá thời gian', tone: 'amber' },
+  invalid_output: { label: 'Đầu ra sai cấu trúc', tone: 'amber' },
+  incomplete: { label: 'Thiếu mốc kết thúc', tone: 'amber' },
+}
+
+export const TRACE_SPAN_NAME_LABEL: Record<string, string> = {
+  'supervisor.run': 'Điều phối xử lý tác vụ',
+  'supervisor.step': 'Bước điều phối',
+  'bot.run': 'Chạy bot chuyên môn',
+  'tool.invoke': 'Gọi công cụ qua cổng Core',
+  'tool.local_denied': 'Chặn công cụ tại runtime',
+  'skill.load': 'Nạp kỹ năng cục bộ',
+  'query.rewrite': 'Phân giải ngữ cảnh hỏi đáp',
+}
+export const traceSpanNameLabel = (name: string) => TRACE_SPAN_NAME_LABEL[name] ?? 'Bước thực thi'
+
+export const TRACE_SOURCE_LABEL: Record<string, string> = {
+  core: 'Core',
+  core_evidence: 'Bằng chứng Core',
+  core_gateway: 'Cổng công cụ Core',
+  runtime: 'Runtime agent',
+  runtime_local: 'Chặn cục bộ tại runtime',
+}
+
+export const TRACE_ERROR_LABEL: Record<string, string> = {
+  TOOL_NOT_GRANTED: 'Công cụ không có trong quyền của lượt chạy',
+  TOOL_NOT_GRANTED_LOCAL: 'Bị chặn cục bộ vì công cụ ngoài phạm vi được cấp',
+  SKILL_NOT_GRANTED: 'Kỹ năng không thuộc danh mục được cấp cho bot',
+  UNKNOWN_TOOL: 'Công cụ không có trong danh mục hệ thống',
+  KILL_SWITCH_ACTIVE: 'Đang bị chặn bởi công tắc ngắt khẩn cấp',
+  LEASE_LOST: 'Mất quyền giữ việc (lease hết hạn hoặc bị lượt khác thay)',
+  INVALID_INPUT: 'Tham số gọi công cụ không hợp lệ',
+  NOT_FOUND: 'Không tìm thấy đối tượng trong phạm vi cho phép',
+  BOT_TIMEOUT: 'Bot vượt ngân sách thời gian hoặc số bước',
+  BOT_INVALID_OUTPUT: 'Bot trả về cấu trúc không hợp lệ',
+  BOT_NOT_RUN: 'Bot bắt buộc chưa chạy xong',
+  BOT_DISABLED: 'Bot hoặc công cụ bắt buộc đang bị tắt',
+  UPSTREAM_TIMEOUT: 'Hệ thống dữ liệu ngoài phản hồi quá thời gian',
+  UPSTREAM_UNAVAILABLE: 'Hệ thống dữ liệu ngoài tạm thời không phản hồi',
+  UNTRUSTED_DATA_BLOCKED: 'Đã chặn dữ liệu không tin cậy vượt ranh giới',
+  LLM_ERROR: 'Lỗi gọi mô hình ngôn ngữ',
+  RUNTIME_ERROR: 'Lỗi nội bộ trong quá trình thực thi',
+  TOOL_ERROR: 'Công cụ trả về lỗi nghiệp vụ',
+  UNSUPPORTED_TASK_TYPE: 'Loại tác vụ chưa được hỗ trợ',
+}
+export const traceErrorLabel = (code: string | null | undefined) =>
+  code ? TRACE_ERROR_LABEL[code] ?? 'Lỗi thực thi vận hành' : '—'
+
+export const TRACE_MISSING_REASON_LABEL: Record<string, string> = {
+  legacy_no_trace_rows: 'Job chạy trước khi bật nhật ký truy vết Phase 2 (chỉ có bằng chứng gốc)',
+  incomplete_span: 'Có bước chạy chưa ghi nhận mốc kết thúc (tiến trình dừng sớm hoặc log chưa về đủ)',
+  missing_runtime_spans: 'Chưa nhận được nhật ký bước chạy từ agent-runtime cho lượt này',
+  lease_lost: 'Lượt chạy bị mất quyền giữ việc hoặc đã bị thay thế bởi lượt chạy kế tiếp',
+}
 
 // The two demo accounts as people read them: who does the work, who is the second pair of eyes.
 export function persona(roles: StaffRole[]): { title: string; does: string } {

@@ -30,8 +30,8 @@ test-db:          ## chỉ chạy DB tests (testcontainers Postgres 16)
 test-e2e:         ## e2e trình duyệt (Playwright + Chrome) cho apps/web; cần `make up` khi UI đã nối backend
 	npm --prefix apps/web run e2e
 
-eval:             ## 36 ca × 3 cấu hình, LLM live (chạy tay)
-	@echo "TODO: chạy eval/"
+eval:             ## chạy eval baseline (mặc định: replay 6 ca BRD; live: EVAL_ARGS="--mode live --allow-live --merchant-url ... --sim-url ...")
+	uv run --all-packages python eval/run.py $(EVAL_ARGS)
 
 contracts:        ## sinh model Python từ contracts/
 	rm -rf packages/contracts-py/src/paymatch_contracts/schemas \

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
+from paymatch_contracts import MemoryProposalInput
 from paymatch_contracts.internal import (
     Channel1,
     EvidenceRef,
@@ -92,6 +93,7 @@ class BotFindingOutput(BaseModel):
     provenance: Provenance
     proposed_channel: Channel1 | None = None
     proposed_pay_on: LocalDate | None = None
+    memory_proposals: list[MemoryProposalInput] = Field(default_factory=list)
 
 
 type BriefLine = Annotated[str, Field(min_length=1, max_length=200)]

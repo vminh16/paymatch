@@ -59,6 +59,25 @@ class CoreSettings:
     gate_eval_budget_seconds: float = 3.5
     gate_eval_max_concurrency: int = 8
     sim_source_max_pages: int = 100
+    trace_metadata_retention_days: int = 30
+    trace_read_audit_retention_days: int = 90
+    trace_retention_batch_size: int = 500
+    trace_max_events_per_batch: int = 100
+    professional_prompt_enabled: bool = False
+    professional_prompt_max_skills: int = 5
+    question_context_enabled: bool = False
+    question_history_max_messages: int = 12
+    question_history_max_chars: int = 8000
+    question_max_turn_refs: int = 10
+    memory_enabled: bool = False
+    memory_default_ttl_days: int = 180
+    memory_max_ttl_days: int = 365
+    memory_proposal_ttl_days: int = 30
+    memory_max_content_chars: int = 500
+    memory_list_default_limit: int = 50
+    memory_list_max_limit: int = 200
+    memory_agent_enabled: bool = False
+    memory_max_references: int = 5
 
     @classmethod
     def from_env(cls) -> CoreSettings:
@@ -116,4 +135,23 @@ class CoreSettings:
             gate_eval_budget_seconds=float(os.getenv("GATE_EVAL_BUDGET_SECONDS", "3.5")),
             gate_eval_max_concurrency=max(1, int(os.getenv("GATE_EVAL_MAX_CONCURRENCY", "8"))),
             sim_source_max_pages=max(1, int(os.getenv("SIM_SOURCE_MAX_PAGES", "100"))),
+            trace_metadata_retention_days=max(1, int(os.getenv("TRACE_METADATA_RETENTION_DAYS", "30"))),
+            trace_read_audit_retention_days=max(1, int(os.getenv("TRACE_READ_AUDIT_RETENTION_DAYS", "90"))),
+            trace_retention_batch_size=max(1, int(os.getenv("TRACE_RETENTION_BATCH_SIZE", "500"))),
+            trace_max_events_per_batch=max(1, int(os.getenv("TRACE_MAX_EVENTS_PER_BATCH", "100"))),
+            professional_prompt_enabled=_parse_bool(os.getenv("PROFESSIONAL_PROMPT_ENABLED")),
+            professional_prompt_max_skills=min(32, max(1, int(os.getenv("PROFESSIONAL_PROMPT_MAX_SKILLS", "5")))),
+            question_context_enabled=_parse_bool(os.getenv("QUESTION_CONTEXT_ENABLED")),
+            question_history_max_messages=max(2, int(os.getenv("QUESTION_HISTORY_MAX_MESSAGES", "12"))),
+            question_history_max_chars=max(2000, int(os.getenv("QUESTION_HISTORY_MAX_CHARS", "8000"))),
+            question_max_turn_refs=max(2, int(os.getenv("QUESTION_MAX_TURN_REFS", "10"))),
+            memory_enabled=_parse_bool(os.getenv("MEMORY_ENABLED")),
+            memory_default_ttl_days=max(1, int(os.getenv("MEMORY_DEFAULT_TTL_DAYS", "180"))),
+            memory_max_ttl_days=max(1, int(os.getenv("MEMORY_MAX_TTL_DAYS", "365"))),
+            memory_proposal_ttl_days=max(1, int(os.getenv("MEMORY_PROPOSAL_TTL_DAYS", "30"))),
+            memory_max_content_chars=min(500, max(1, int(os.getenv("MEMORY_MAX_CONTENT_CHARS", "500")))),
+            memory_list_default_limit=max(1, int(os.getenv("MEMORY_LIST_DEFAULT_LIMIT", "50"))),
+            memory_list_max_limit=max(1, int(os.getenv("MEMORY_LIST_MAX_LIMIT", "200"))),
+            memory_agent_enabled=_parse_bool(os.getenv("MEMORY_AGENT_ENABLED")),
+            memory_max_references=min(20, max(1, int(os.getenv("MEMORY_MAX_REFERENCES", "5")))),
         )

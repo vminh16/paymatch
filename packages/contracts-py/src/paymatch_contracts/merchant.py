@@ -1476,6 +1476,25 @@ class MessageTable(BaseModel):
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
+class SubjectType(StrEnum):
+    vendor = 'vendor'
+    store = 'store'
+
+
+class BotMemoryReference(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    memory_id: Annotated[str, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')]
+    bot_id: Annotated[str, Field(max_length=64, min_length=1)]
+    subject_type: SubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    provenance: Literal['untrusted']
+    expires_at: Timestamp
+
+
 class Kind6(StrEnum):
     open_invoice = 'open_invoice'
     open_approval_queue = 'open_approval_queue'
@@ -2007,6 +2026,26 @@ class QuestionHistoryUserMessage(BaseModel):
     text_trusted: str
 
 
+class QuestionTurnRefKind(StrEnum):
+    invoice = 'invoice'
+    purchase_order = 'purchase_order'
+
+
+class QuestionTurnRef(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: QuestionTurnRefKind
+    id: Annotated[str, Field(pattern='^(inv|po)_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class Resolution(StrEnum):
+    as_is = 'as_is'
+    resolved = 'resolved'
+    needs_clarification = 'needs_clarification'
+
+
 class Kind7(StrEnum):
     daily_summary = 'daily_summary'
     spending_by_vendor = 'spending_by_vendor'
@@ -2024,6 +2063,24 @@ class ReportSessionContext(BaseModel):
     from_: Annotated[LocalDate, Field(alias='from')]
     to: LocalDate
     user: SessionUserContext
+
+
+class Purpose(StrEnum):
+    bot = 'bot'
+    brief = 'brief'
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purpose: Purpose
+    primary_model: Annotated[str, Field(min_length=1)]
+    fallback_model: Annotated[str, Field(min_length=1)]
+    max_tokens: Annotated[int, Field(ge=1)]
+    timeout_s: Annotated[int, Field(ge=1)]
+    etag: Annotated[str, Field(min_length=1)]
 
 
 class JobHeartbeatRequest(BaseModel):
@@ -3265,6 +3322,21 @@ class InvoiceExplainInput(BaseModel):
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
+class BotMemoryInput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+
+
+class BotMemoryOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    memories: list[BotMemoryReference]
+
+
 class QuestionReasonLabel(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3831,6 +3903,77 @@ class FindingForSupervisor(BaseModel):
     evidence: list[EvidenceRef]
 
 
+class TraceErrorCode(StrEnum):
+    TOOL_NOT_GRANTED = 'TOOL_NOT_GRANTED'
+    TOOL_NOT_GRANTED_LOCAL = 'TOOL_NOT_GRANTED_LOCAL'
+    SKILL_NOT_GRANTED = 'SKILL_NOT_GRANTED'
+    UNKNOWN_TOOL = 'UNKNOWN_TOOL'
+    KILL_SWITCH_ACTIVE = 'KILL_SWITCH_ACTIVE'
+    LEASE_LOST = 'LEASE_LOST'
+    INVALID_INPUT = 'INVALID_INPUT'
+    NOT_FOUND = 'NOT_FOUND'
+    BOT_TIMEOUT = 'BOT_TIMEOUT'
+    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
+    BOT_NOT_RUN = 'BOT_NOT_RUN'
+    BOT_DISABLED = 'BOT_DISABLED'
+    UPSTREAM_TIMEOUT = 'UPSTREAM_TIMEOUT'
+    UPSTREAM_UNAVAILABLE = 'UPSTREAM_UNAVAILABLE'
+    UNTRUSTED_DATA_BLOCKED = 'UNTRUSTED_DATA_BLOCKED'
+    LLM_ERROR = 'LLM_ERROR'
+    RUNTIME_ERROR = 'RUNTIME_ERROR'
+    TOOL_ERROR = 'TOOL_ERROR'
+    UNSUPPORTED_TASK_TYPE = 'UNSUPPORTED_TASK_TYPE'
+
+
+class TraceEventPhase(StrEnum):
+    start = 'start'
+    end = 'end'
+    point = 'point'
+
+
+class TraceSpanKind(StrEnum):
+    supervisor = 'supervisor'
+    bot = 'bot'
+    tool = 'tool'
+    rewrite = 'rewrite'
+    load_skill = 'load_skill'
+
+
+class TraceSpanName(StrEnum):
+    supervisor_run = 'supervisor.run'
+    supervisor_step = 'supervisor.step'
+    bot_run = 'bot.run'
+    tool_invoke = 'tool.invoke'
+    tool_local_denied = 'tool.local_denied'
+    skill_load = 'skill.load'
+    query_rewrite = 'query.rewrite'
+
+
+class TraceEventSource(StrEnum):
+    runtime = 'runtime'
+    runtime_local = 'runtime_local'
+
+
+class TraceSpanStatus(StrEnum):
+    running = 'running'
+    ok = 'ok'
+    error = 'error'
+    denied = 'denied'
+    timeout = 'timeout'
+    invalid_output = 'invalid_output'
+    incomplete = 'incomplete'
+
+
+class TraceSkillUsed(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    skill_id: Annotated[str, Field(max_length=80, min_length=1)]
+    version: Annotated[int, Field(ge=1)]
+    content_sha256: Annotated[str | None, Field(pattern='^[0-9a-f]{64}$')] = None
+
+
 class SourceCounts(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3917,6 +4060,263 @@ class AnalysisProposal(BaseModel):
     source_labels: list[str]
     summary: str
     label: str
+
+
+class MemorySubjectType(StrEnum):
+    vendor = 'vendor'
+    store = 'store'
+
+
+class BotMemoryStatus(StrEnum):
+    active = 'active'
+    expired = 'expired'
+    superseded = 'superseded'
+    revoked = 'revoked'
+
+
+class MemoryProposalStatus(StrEnum):
+    pending = 'pending'
+    approved = 'approved'
+    rejected = 'rejected'
+    expired = 'expired'
+
+
+class BotMemorySourceKind(StrEnum):
+    merchant_note = 'merchant_note'
+    merchant_proposal = 'merchant_proposal'
+    finding_proposal = 'finding_proposal'
+
+
+class MemoryProposalSourceKind(StrEnum):
+    merchant_proposal = 'merchant_proposal'
+    finding_proposal = 'finding_proposal'
+
+
+class BotMemoryRevisionAction(StrEnum):
+    created = 'created'
+    edited = 'edited'
+    superseded = 'superseded'
+    revoked = 'revoked'
+
+
+class MemoryEvidenceRef(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tool_call_id: Annotated[
+        str | None, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
+    finding_id: Annotated[str | None, Field(pattern='^fnd_[0-9A-HJKMNP-TV-Z]{26}$')] = (
+        None
+    )
+    label: Annotated[str, Field(max_length=200, min_length=1)]
+    where: Annotated[str | None, Field(max_length=200)] = None
+
+
+class BotMemoryRevision(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    revision_id: Annotated[str, Field(pattern='^mrv_[0-9A-HJKMNP-TV-Z]{26}$')]
+    memory_id: Annotated[str, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')]
+    version: Annotated[int, Field(ge=1)]
+    action: BotMemoryRevisionAction
+    content: str
+    expires_at: Timestamp
+    actor_id: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    actor_name: str
+    note: str | None
+    created_at: Timestamp
+
+
+class BotMemory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    memory_id: Annotated[str, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')]
+    bot_id: Annotated[str, Field(max_length=64, min_length=1)]
+    subject_type: MemorySubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    subject_name: str
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    provenance: Provenance
+    source_kind: BotMemorySourceKind
+    source_finding_id: Annotated[
+        str | None, Field(pattern='^fnd_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    source_proposal_id: Annotated[
+        str | None, Field(pattern='^mpr_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    source_evidence_refs: list[MemoryEvidenceRef]
+    status: BotMemoryStatus
+    version: Annotated[int, Field(ge=1)]
+    etag: str
+    supersedes_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    superseded_by_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    created_by: str
+    created_by_name: str
+    approved_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    approved_by_name: str
+    approved_at: Timestamp
+    updated_by: Annotated[str, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    updated_by_name: str
+    revoked_by: Annotated[str | None, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    revoked_by_name: str | None
+    revoked_at: Timestamp | None
+    revoke_reason: str | None
+    expires_at: Timestamp
+    created_at: Timestamp
+    updated_at: Timestamp
+
+
+class BotMemoryDetail(BotMemory):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    revisions: list[BotMemoryRevision]
+
+
+class BotMemoryListResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[BotMemory]
+    next_cursor: str | None
+
+
+class CreateBotMemoryRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    subject_type: MemorySubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    ttl_days: Annotated[int | None, Field(ge=1, le=365)] = None
+    supersedes_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
+
+
+class UpdateBotMemoryRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    ttl_days: Annotated[int | None, Field(ge=1, le=365)] = None
+    note: Annotated[str | None, Field(max_length=300)] = None
+
+
+class RevokeBotMemoryRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    reason: Annotated[str | None, Field(max_length=300)] = None
+
+
+class ProposedByType(StrEnum):
+    user = 'user'
+    bot = 'bot'
+
+
+class MemoryProposal(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    proposal_id: Annotated[str, Field(pattern='^mpr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    bot_id: Annotated[str, Field(max_length=64, min_length=1)]
+    subject_type: MemorySubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    subject_name: str
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    provenance: Provenance
+    source_kind: MemoryProposalSourceKind
+    source_finding_id: Annotated[
+        str | None, Field(pattern='^fnd_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    source_job_id: Annotated[str | None, Field(pattern='^job_[0-9A-HJKMNP-TV-Z]{26}$')]
+    source_attempt: Annotated[int | None, Field(ge=1)]
+    source_evidence_refs: list[MemoryEvidenceRef]
+    supersedes_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    proposed_ttl_days: Annotated[int | None, Field(ge=1, le=365)]
+    status: MemoryProposalStatus
+    version: Annotated[int, Field(ge=1)]
+    etag: str
+    proposed_by_type: ProposedByType
+    proposed_by_id: str
+    proposed_by_name: str
+    reviewed_by: Annotated[str | None, Field(pattern='^usr_[0-9A-HJKMNP-TV-Z]{26}$')]
+    reviewed_by_name: str | None
+    reviewed_at: Timestamp | None
+    decision_note: str | None
+    approved_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ]
+    expires_at: Timestamp
+    created_at: Timestamp
+    updated_at: Timestamp
+
+
+class MemoryProposalListResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[MemoryProposal]
+    next_cursor: str | None
+
+
+class CreateMemoryProposalRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    subject_type: MemorySubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    ttl_days: Annotated[int | None, Field(ge=1, le=365)] = None
+    supersedes_memory_id: Annotated[
+        str | None, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
+
+
+class ApproveMemoryProposalRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    ttl_days: Annotated[int | None, Field(ge=1, le=365)] = None
+    note: Annotated[str | None, Field(max_length=300)] = None
+
+
+class RejectMemoryProposalRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    note: Annotated[str | None, Field(max_length=300)] = None
+
+
+class MemoryProposalDecisionResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    proposal: MemoryProposal
+    memory: BotMemory | None
 
 
 type StoreName = Annotated[str, Field(min_length=1)]
@@ -4362,6 +4762,7 @@ class Message(BaseModel):
     conversation_id: Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
     role: Role2
     text: str
+    memory_references: list[BotMemoryReference] | None = None
     status: Annotated[
         Status7 | None, Field(description='Chỉ tin assistant; tin user luôn null.')
     ]
@@ -4431,6 +4832,8 @@ class BotSessionGrant(BaseModel):
     description: str
     manifest: BotManifest
     skills: list[BotSkillContent]
+    role_md: str | None = None
+    prompt_skills: Annotated[list[BotSkillContent] | None, Field(max_length=32)] = None
     prefetch: list[PrefetchItem]
     capability_token: Annotated[str, Field(min_length=1)]
     token_exp: Timestamp
@@ -4444,6 +4847,10 @@ class QuestionHistoryAssistantMessage(BaseModel):
     role: Literal['assistant']
     message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
     citations: list[AnswerCitationInput]
+    turn_refs: Annotated[
+        list[QuestionTurnRef] | None,
+        Field(description='Chứng từ theo thứ tự xuất hiện trong nguồn của lượt này.'),
+    ] = None
 
 
 type QuestionHistoryMessage = Annotated[
@@ -4468,17 +4875,37 @@ class QuestionSessionContext(BaseModel):
     invoice_id: Annotated[
         str | None,
         Field(
-            description='`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.',
+            description='Hóa đơn gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.',
             pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
     purchase_order_id: Annotated[
         str | None,
         Field(
-            description='Đơn nhập hàng của hội thoại; bỏ trường khi người hỏi không còn thấy đơn.',
+            description='Đơn nhập hàng gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.',
             pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
+    resolution: Annotated[
+        Resolution | None,
+        Field(description='Kết quả phân giải do Core xác định trước khi gọi model.'),
+    ] = None
+
+
+class ProfessionalPromptContext(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    revision: Annotated[str, Field(pattern='^sha256:[0-9a-f]{64}$')]
+    safety_frame_md: str
+    business_context_md: str
+    chief_accountant_role_md: str
+    chief_accountant_md: str
+    chief_accountant_question_md: str
+    bot_question_md: str
+    max_skill_loads: Annotated[int, Field(ge=1, le=32)]
+    selected_model_config: ModelConfig | None = None
 
 
 class BotAnswerFactInput(BaseModel):
@@ -4603,6 +5030,49 @@ class SpendingLimitsOutput(BaseModel):
     daily_budget: Annotated[
         SpendingLimitsDailyBudget, Field(title='SpendingLimitsDailyBudget')
     ]
+
+
+class JobTraceEventItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    event_id: Annotated[str, Field(max_length=80, min_length=1)]
+    span_id: Annotated[str, Field(max_length=80, min_length=1)]
+    parent_span_id: Annotated[str | None, Field(max_length=80)] = None
+    phase: TraceEventPhase
+    kind: TraceSpanKind
+    name: TraceSpanName
+    source: TraceEventSource
+    bot_id: Annotated[str | None, Field(max_length=64)] = None
+    bot_version: Annotated[int | None, Field(ge=1)] = None
+    tool_id: Annotated[str | None, Field(max_length=64)] = None
+    tool_call_id: Annotated[
+        str | None, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
+    correlation_id: Annotated[str | None, Field(max_length=80)] = None
+    model: Annotated[str | None, Field(max_length=128)] = None
+    prompt_hash: Annotated[
+        str | None, Field(pattern='^(sha256:[0-9a-f]{64}|system)$')
+    ] = None
+    skills_used: Annotated[
+        list[TraceSkillUsed] | None, Field(max_length=32, validate_default=True)
+    ] = []
+    status: TraceSpanStatus
+    error_code: TraceErrorCode | None = None
+    provenance: Provenance | None = None
+    at: Timestamp
+    duration_ms: Annotated[int | None, Field(ge=0)] = None
+
+
+class JobTraceEventsRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    worker_id: Annotated[str, Field(max_length=128, min_length=1)]
+    attempt: Annotated[int, Field(ge=1)]
+    events: Annotated[list[JobTraceEventItem], Field(max_length=100, min_length=1)]
 
 
 class AnalysisRow(BaseModel):
@@ -4849,6 +5319,13 @@ class JobSessionResponse(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    professional_prompt: ProfessionalPromptContext | None = None
+    memory_proposals_enabled: Annotated[
+        bool | None,
+        Field(
+            description='Cho phép bot điều tra gửi đề xuất ghi nhớ có căn cứ để chờ duyệt.'
+        ),
+    ] = None
     budget: SessionBudget
     supervisor: SupervisorSessionGrant
     bots: list[BotSessionGrant]

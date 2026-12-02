@@ -24,6 +24,8 @@ from paymatch_contracts.internal import (
     JobProgressEventItem,
     JobProgressRequest,
     JobSessionResponse,
+    JobTraceEventItem,
+    JobTraceEventsRequest,
     OpenJobSessionRequest,
     TaskType,
     ToolDefinition,
@@ -219,6 +221,24 @@ class HttpInternalApiClient:
         if resp.status_code != 204:
             raise _parse_error(resp)
 
+    async def report_trace_events(
+        self,
+        job_id: str,
+        worker_id: str,
+        attempt: int,
+        events: Sequence[JobTraceEventItem],
+    ) -> None:
+        if not events:
+            return
+        req = JobTraceEventsRequest(worker_id=worker_id, attempt=attempt, events=list(events))
+        resp = await self._client.post(
+            self._url(f"/internal/jobs/{job_id}/trace-events"),
+            headers=self._service_headers(),
+            json=req.model_dump(mode="json", exclude_none=True),
+        )
+        if resp.status_code != 204:
+            raise _parse_error(resp)
+
     async def submit_finding(
         self,
         job_id: str,
@@ -339,18 +359,25 @@ class HttpInternalApiClient:
         capability_token: str,
         tool_input: dict[str, Any],
         invoice_id: str | None = None,
+        trace_span_id: str | None = None,
+        trace_parent_span_id: str | None = None,
     ) -> ToolResult:
         try:
             req = ToolInvokeRequest(input=tool_input, invoice_id=invoice_id)
         except ValidationError as exc:
             raise InternalApiError(400, "INVALID_INPUT", f"invoice_id is not an invoice id: {invoice_id!r}") from exc
+        headers = self._capability_headers(capability_token)
+        if trace_span_id:
+            headers["X-Trace-Span-Id"] = trace_span_id
+        if trace_parent_span_id:
+            headers["X-Trace-Parent-Span-Id"] = trace_parent_span_id
         attempts = 1 + max(0, self._tool_retries_5xx)
         last_error: Exception | None = None
         for idx in range(attempts):
             try:
                 resp = await self._client.post(
                     self._url(f"/internal/tools/{tool_id}:invoke"),
-                    headers=self._capability_headers(capability_token),
+                    headers=headers,
                     json=req.model_dump(mode="json"),
                     timeout=self._tool_timeout_s,
                 )

@@ -7,6 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import (
+    bot_memory_reference_schema,
     channel_schema,
     evidence_ref_schema,
     local_date_schema,
@@ -14,6 +15,7 @@ from . import (
     reason_code_schema,
     severity_schema,
     timestamp_schema,
+    trace_skill_used_schema,
     untrusted_text_schema,
 )
 
@@ -29,6 +31,12 @@ class Finding(BaseModel):
     bot_id: str
     bot_version: Annotated[int, Field(ge=1)]
     skill_version: Annotated[int, Field(ge=1)]
+    skills_used: Annotated[
+        list[trace_skill_used_schema.TraceSkillUsed] | None, Field(max_length=32)
+    ] = None
+    memory_references: list[bot_memory_reference_schema.BotMemoryReference] | None = (
+        None
+    )
     prompt_hash: str
     severity: severity_schema.Severity
     severity_reported: severity_schema.Severity

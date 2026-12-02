@@ -17,7 +17,7 @@ function start(roles: StaffRole[], overrides: Record<string, () => Response | Pr
       '/console/tenants': { items: [{ tenant_id: 'tenant-secret-a', name: 'Chuỗi Hoa', created_at: '2026-11-26T00:00:00Z', mandate_mode: 'ask_first' }], next_cursor: null },
       '/console/tenants/tenant-secret-a/stores': [{ store_id: 'store-secret-a', name: 'Quán Hoa Quận Một', address: 'Đường Hoa' }],
       '/console/tools': [{ tool_id: 'invoices', description: 'Đọc hóa đơn (trusted và untrusted).', granted_tenant_count: 2 }],
-      '/console/tool-grants': { items: [{ grant_id: 'grant-secret', tenant_id: 'tenant-secret-a', tenant_name: 'Chuỗi Hoa', tool_id: 'invoices', enabled: true, created_at: '2026-11-26T00:00:00Z' }], next_cursor: null },
+      '/console/tool-grants': { items: [{ grant_id: 'grant-secret', tenant_id: 'tenant-secret-a', tool_id: 'invoices', status: 'active', version: 1, created_at: '2026-11-26T00:00:00Z', required_bot_ids: [] }], next_cursor: null },
       '/console/bots': [{ bot_id: 'tax', name: 'Kiểm tra thuế', active_version: 1, enabled: true, archived: false, tenant_bot_count: null }],
       '/console/bots/tax/metrics': { window_days: 30, jobs: 2, findings_by_severity: { green: 1, yellow: 1, red: 0 }, timeout_rate: null, invalid_output_rate: null, false_alarm_rate: null },
       '/console/model-configs': [{ purpose: 'bot', primary_model: 'gpt-4.1-mini', fallback_model: 'gpt-4.1', max_tokens: 1000, timeout_s: 30 }],

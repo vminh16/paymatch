@@ -49,6 +49,12 @@ EXPECTED_MERCHANT_PATHS = {
     "/m/statistics",
     "/m/payments",
     "/m/bots",
+    "/m/bots/{bot_id}/memories",
+    "/m/bots/{bot_id}/memories/{memory_id}",
+    "/m/bots/{bot_id}/memories/{memory_id}:revoke",
+    "/m/bots/{bot_id}/memory-proposals",
+    "/m/bots/{bot_id}/memory-proposals/{proposal_id}:approve",
+    "/m/bots/{bot_id}/memory-proposals/{proposal_id}:reject",
     "/m/healthz",
     "/m/readyz",
     "/m/auth/session",
@@ -116,7 +122,8 @@ EXPECTED_CONSOLE_PATHS = {
     "/console/bots/{bot_id}/metrics",
     "/console/model-configs",
     "/console/policies",
-
+    "/console/tool-grants/{grant_id}:revoke",
+    "/console/audit-log",
     "/console/healthz",
     "/console/readyz",
     "/console/auth/session",
@@ -142,6 +149,8 @@ EXPECTED_CONSOLE_PATHS = {
     "/console/evidence",
     "/console/evidence/documents/{document_id}",
     "/console/access-log",
+    "/console/jobs",
+    "/console/jobs/{job_id}/trace",
 }
 
 EXPECTED_INTERNAL_PATHS = {
@@ -151,6 +160,7 @@ EXPECTED_INTERNAL_PATHS = {
     "/internal/jobs/{job_id}/session",
     "/internal/jobs/{job_id}/heartbeat",
     "/internal/jobs/{job_id}/progress",
+    "/internal/jobs/{job_id}/trace-events",
     "/internal/jobs/{job_id}/findings",
     "/internal/jobs/{job_id}/bot-answers",
     "/internal/jobs/{job_id}:complete",
@@ -983,6 +993,18 @@ def test_generated_models_import_and_roundtrip_examples():
         "issued_on": "2026-11-30", "total_vnd": 110000, "vat_total_vnd": 10000,
         "lines": None,
     })
+    schema_samples["TraceSkillUsed"] = (pc.TraceSkillUsed, {
+        "skill_id": "contract_line_mapping", "version": 1, "content_sha256": "a" * 64,
+    })
+    schema_samples["MemoryProposalInput"] = (pc.MemoryProposalInput, {
+        "subject_type": "vendor", "content": "Nhà cung cấp thường giao bù cuối tuần.",
+        "tool_call_ids": ["tcl_" + "A" * 26],
+    })
+    schema_samples["BotMemoryReference"] = (pc.BotMemoryReference, {
+        "memory_id": "mem_" + "A" * 26, "bot_id": "procurement", "subject_type": "vendor",
+        "subject_id": "ven_" + "A" * 26, "content": "Nhà cung cấp thường giao bù cuối tuần.",
+        "provenance": "untrusted", "expires_at": "2026-11-27T09:00:00+07:00",
+    })
 
     # Ensure every schema file in contracts/schemas/ is covered by schema_samples
     all_titles = {
@@ -1642,3 +1664,233 @@ def test_t15_merchant_citation_source_and_supervisor_progress_contracts():
     assert 'supervisor.tool_called' in progress['properties']['type']['enum']
     submission = yaml.safe_load((root / 'contracts/openapi/core-internal.yaml').read_text())['components']['schemas']['AnswerCitationInput']
     assert 'source' not in submission['properties']
+
+
+def test_phase2_a2_console_and_internal_trace_contracts():
+    from paymatch_contracts.console import (
+        ConsoleJobPage,
+        ConsoleJobSummary,
+        ConsoleJobTrace,
+        ConsoleTraceDeniedToolCall,
+        ConsoleTraceSpan,
+        ConsoleTraceToolCall,
+    )
+    from paymatch_contracts.internal import JobTraceEventItem, JobTraceEventsRequest
+
+    # Internal trace events: strict allowlist (rejects prompt text / payload / stack trace / raw detail)
+    valid_ev = {
+        "event_id": "tev_01M882G20CAMSQWE8SVGP02R01",
+        "span_id": "spn_bot_1",
+        "parent_span_id": "spn_sup_root",
+        "phase": "end",
+        "kind": "bot",
+        "name": "bot.run",
+        "source": "runtime",
+        "bot_id": "procurement",
+        "bot_version": 2,
+        "model": "gpt-6-luna",
+        "prompt_hash": "sha256:" + "a" * 64,
+        "skills_used": [{"skill_id": "procurement_checklist", "version": 1}],
+        "status": "ok",
+        "at": "2026-11-26T08:25:10+07:00",
+        "duration_ms": 420,
+    }
+    req = JobTraceEventsRequest.model_validate(
+        {"worker_id": "worker-1", "attempt": 1, "events": [valid_ev]}
+    )
+    assert len(req.events) == 1
+    assert isinstance(req.events[0], JobTraceEventItem)
+
+    for forbidden_field in ("payload", "input", "output", "prompt_text", "transcript", "stack_trace", "detail"):
+        with pytest.raises(ValidationError):
+            JobTraceEventItem.model_validate({**valid_ev, forbidden_field: "sensitive"})
+
+    # Batch limit <= 100 and >= 1
+    with pytest.raises(ValidationError):
+        JobTraceEventsRequest.model_validate({"worker_id": "worker-1", "attempt": 1, "events": []})
+    with pytest.raises(ValidationError):
+        JobTraceEventsRequest.model_validate(
+            {
+                "worker_id": "worker-1",
+                "attempt": 1,
+                "events": [{**valid_ev, "event_id": f"tev_{i}"} for i in range(101)],
+            }
+        )
+
+    # Console trace summary & detail: strict allowlist + HMAC tenant_ref format, zero raw tenant_id/invoice_id/payload
+    summary = ConsoleJobSummary.model_validate(
+        {
+            "job_id": "job_01M882G20CAMSQWE8SVGP02RHD",
+            "trace_id": "job_01M882G20CAMSQWE8SVGP02RHD",
+            "task_type": "investigate_invoice",
+            "status": "completed",
+            "tenant_ref": "tref_0123456789abcdef",
+            "current_attempt": 1,
+            "attempt_count": 1,
+            "bot_ids": ["procurement"],
+            "denied_count": 1,
+            "error_code": None,
+            "has_missing_logs": False,
+            "legacy_data": False,
+            "created_at": "2026-11-26T08:25:00+07:00",
+            "started_at": "2026-11-26T08:25:01+07:00",
+            "completed_at": "2026-11-26T08:25:15+07:00",
+            "duration_ms": 14000,
+        }
+    )
+    assert ConsoleJobPage.model_validate({"items": [summary.model_dump(mode="json")], "next_cursor": None})
+
+    for bad_ref in ("ten_01M88D3C06B97Y4G0S9W8BVKNG", "ref_1234", "Chuoi La Xanh"):
+        with pytest.raises(ValidationError):
+            ConsoleJobSummary.model_validate({**summary.model_dump(mode="json"), "tenant_ref": bad_ref})
+
+    for forbidden_summary_field in ("tenant_id", "invoice_id", "conversation_id", "subject", "store_name"):
+        with pytest.raises(ValidationError):
+            ConsoleJobSummary.model_validate({**summary.model_dump(mode="json"), forbidden_summary_field: "leak"})
+
+    span = ConsoleTraceSpan.model_validate(
+        {
+            "span_id": "spn_bot_1",
+            "parent_span_id": "spn_sup_root",
+            "kind": "bot",
+            "name": "bot.run",
+            "source": "runtime",
+            "bot_id": "procurement",
+            "bot_version": 2,
+            "model": "gpt-6-luna",
+            "prompt_hash": "sha256:" + "a" * 64,
+            "skills_used": [{"skill_id": "procurement_checklist", "version": 1}],
+            "started_at": "2026-11-26T08:25:02+07:00",
+            "ended_at": "2026-11-26T08:25:06+07:00",
+            "duration_ms": 4000,
+            "status": "ok",
+            "error_code": None,
+            "provenance": None,
+            "missing_end": False,
+        }
+    )
+    tc = ConsoleTraceToolCall.model_validate(
+        {
+            "tool_call_id": "tcl_01M881V688YK0A46F0RNNJENR1",
+            "tool_id": "price_check",
+            "bot_id": "procurement",
+            "bot_version": 2,
+            "provenance": "trusted",
+            "status": "ok",
+            "error_code": None,
+            "started_at": "2026-11-26T08:25:03+07:00",
+            "ended_at": "2026-11-26T08:25:04+07:00",
+            "duration_ms": 120,
+            "parent_span_id": "spn_bot_1",
+            "correlation_id": "spn_tc_1",
+            "source": "core_evidence",
+        }
+    )
+    denied = ConsoleTraceDeniedToolCall.model_validate(
+        {
+            "event_id": "tev_deny_1",
+            "tool_id": "__unknown_tool__",
+            "bot_id": "procurement",
+            "bot_version": 2,
+            "source": "runtime_local",
+            "status": "denied",
+            "error_code": "TOOL_NOT_GRANTED_LOCAL",
+            "at": "2026-11-26T08:25:05+07:00",
+            "duration_ms": 0,
+            "parent_span_id": "spn_bot_1",
+            "correlation_id": "call_1",
+        }
+    )
+    trace = ConsoleJobTrace.model_validate(
+        {
+            "job_id": "job_01M882G20CAMSQWE8SVGP02RHD",
+            "trace_id": "job_01M882G20CAMSQWE8SVGP02RHD",
+            "task_type": "investigate_invoice",
+            "status": "completed",
+            "tenant_ref": "tref_0123456789abcdef",
+            "current_attempt": 1,
+            "created_at": "2026-11-26T08:25:00+07:00",
+            "started_at": "2026-11-26T08:25:01+07:00",
+            "completed_at": "2026-11-26T08:25:15+07:00",
+            "has_missing_logs": False,
+            "legacy_data": False,
+            "spans": [span.model_dump(mode="json")],
+            "tool_calls": [tc.model_dump(mode="json")],
+            "attempts": [
+                {
+                    "attempt": 1,
+                    "worker_id": "worker-1",
+                    "status": "completed",
+                    "started_at": "2026-11-26T08:25:01+07:00",
+                    "ended_at": "2026-11-26T08:25:15+07:00",
+                    "lease_expires_at": "2026-11-26T08:27:01+07:00",
+                    "duration_ms": 14000,
+                    "error_code": None,
+                    "model": "gpt-6-luna",
+                    "required_bot_ids": ["procurement"],
+                    "skipped_bots": [],
+                    "bots": [
+                        {
+                            "bot_id": "procurement",
+                            "bot_version": 2,
+                            "prompt_hash": "sha256:" + "a" * 64,
+                            "skills_used": [{"skill_id": "procurement_checklist", "version": 1}],
+                            "model": "gpt-6-luna",
+                            "status": "ok",
+                            "error_code": None,
+                            "started_at": "2026-11-26T08:25:02+07:00",
+                            "ended_at": "2026-11-26T08:25:06+07:00",
+                            "duration_ms": 4000,
+                        }
+                    ],
+                    "has_missing_logs": False,
+                    "missing_reasons": [],
+                    "spans": [span.model_dump(mode="json")],
+                    "tool_calls": [tc.model_dump(mode="json")],
+                    "denied_tool_calls": [denied.model_dump(mode="json")],
+                    "timeline_total": 3,
+                    "timeline_offset": 0,
+                    "timeline_limit": 100,
+                    "has_more_timeline": False,
+                }
+            ],
+        }
+    )
+    assert trace.attempts[0].denied_tool_calls[0].tool_id == "__unknown_tool__"
+    with pytest.raises(ValidationError):
+        ConsoleTraceToolCall.model_validate({**tc.model_dump(mode="json"), "input": {"secret": 1}})
+    with pytest.raises(ValidationError):
+        ConsoleTraceToolCall.model_validate({**tc.model_dump(mode="json"), "output": {"secret": 1}})
+
+
+def test_e1_bot_memory_merchant_contracts():
+    from paymatch_contracts.merchant import (
+        ApproveMemoryProposalRequest,
+        CreateBotMemoryRequest,
+        CreateMemoryProposalRequest,
+        RejectMemoryProposalRequest,
+        RevokeBotMemoryRequest,
+        UpdateBotMemoryRequest,
+    )
+
+    ven = "ven_" + "1" * 26
+    mem = "mem_" + "2" * 26
+    create_req = CreateBotMemoryRequest.model_validate(
+        {"subject_type": "vendor", "subject_id": ven, "content": "NCC giao hàng sớm", "ttl_days": 180}
+    )
+    assert create_req.supersedes_memory_id is None
+    with pytest.raises(ValidationError):
+        CreateBotMemoryRequest.model_validate(
+            {"subject_type": "vendor", "subject_id": ven, "content": "x" * 501}
+        )
+    with pytest.raises(ValidationError):
+        CreateBotMemoryRequest.model_validate(
+            {"subject_type": "invoice", "subject_id": ven, "content": "bad subject"}
+        )
+    assert CreateMemoryProposalRequest.model_validate(
+        {"subject_type": "vendor", "subject_id": ven, "content": "Đề xuất ghi chú", "supersedes_memory_id": mem}
+    ).supersedes_memory_id == mem
+    assert UpdateBotMemoryRequest.model_validate({"content": "Bản sửa", "ttl_days": 90, "note": "Cập nhật"}).ttl_days == 90
+    assert RevokeBotMemoryRequest.model_validate({"reason": "Hết hiệu lực"}).reason == "Hết hiệu lực"
+    assert ApproveMemoryProposalRequest.model_validate({"ttl_days": 120, "note": "Đồng ý"}).ttl_days == 120
+    assert RejectMemoryProposalRequest.model_validate({"note": "Không đủ căn cứ"}).note == "Không đủ căn cứ"

@@ -6,6 +6,13 @@ import type {
   CaseAction,
   CaseActionType,
   CaseDetail,
+  ConsoleJobsFilter,
+  ConsoleJobSummary,
+  ConsoleJobTrace,
+  ConsoleTool,
+  ConsoleToolAudit,
+  ConsoleToolGrant,
+  ConsoleToolTenant,
   CrossAlert,
   DemoStaffAccount,
   EvidenceChain,
@@ -466,4 +473,72 @@ export function getPlatformModels(token: string, signal?: AbortSignal): Promise<
 }
 export function getPlatformPolicies(token: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformPolicies> {
   return requestJson('/console/policies', { token, signal })
+}
+
+export const JOB_ID_FORMAT = /^job_[0-9A-HJKMNP-TV-Z]{26}$/
+export const TENANT_REF_FORMAT = /^tref_[0-9a-f]{16}$/
+
+export function listToolTenants(token: string, signal: AbortSignal) {
+  return requestJson<Page<ConsoleToolTenant>>('/console/tenants?limit=200', { token, signal })
+}
+
+export function listToolCatalog(token: string, signal: AbortSignal) {
+  return requestJson<ConsoleTool[]>('/console/tools', { token, signal })
+}
+
+export function listToolGrants(token: string, tenantId: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ tenant_id: tenantId, limit: '200' })
+  return requestJson<Page<ConsoleToolGrant>>(`/console/tool-grants?${params}`, { token, signal })
+}
+
+export function listToolAudit(token: string, tenantId: string, cursor: string | null, signal: AbortSignal) {
+  const params = new URLSearchParams({ tenant_id: tenantId })
+  if (cursor) params.set('cursor', cursor)
+  return requestJson<Page<ConsoleToolAudit>>(`/console/audit-log?${params}`, { token, signal })
+}
+
+export function grantTool(token: string, tenantId: string, toolId: string, idempotencyKey: string) {
+  return requestJson<ConsoleToolGrant>('/console/tool-grants', {
+    method: 'POST', token, body: { tenant_id: tenantId, tool_id: toolId }, idempotencyKey,
+  })
+}
+
+export function revokeTool(token: string, grantId: string, reason: string, confirm: boolean, idempotencyKey: string) {
+  return requestJson<ConsoleToolGrant>(`/console/tool-grants/${encodeURIComponent(grantId)}:revoke`, {
+    method: 'POST', token, body: { reason, confirm_required_prefetch: confirm }, idempotencyKey,
+  })
+}
+
+export function listConsoleJobs(
+  token: string,
+  filter: ConsoleJobsFilter = {},
+  signal?: AbortSignal,
+): Promise<Page<ConsoleJobSummary>> {
+  const qs = new URLSearchParams()
+  qs.set('limit', String(filter.limit ?? 30))
+  if (filter.from?.trim()) qs.set('from', filter.from.trim())
+  if (filter.to?.trim()) qs.set('to', filter.to.trim())
+  if (filter.task_type) qs.set('task_type', filter.task_type)
+  if (filter.status) qs.set('status', filter.status)
+  if (filter.bot_id?.trim()) qs.set('bot_id', filter.bot_id.trim())
+  if (filter.tenant_ref?.trim()) qs.set('tenant_ref', filter.tenant_ref.trim())
+  if (filter.cursor) qs.set('cursor', filter.cursor)
+  return requestJson<Page<ConsoleJobSummary>>(`/console/jobs?${qs.toString()}`, { token, signal })
+}
+
+export function getConsoleJobTrace(
+  token: string,
+  jobId: string,
+  opts: { attempt?: number; timeline_limit?: number; timeline_offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<ConsoleJobTrace> {
+  const qs = new URLSearchParams()
+  if (opts.attempt !== undefined) qs.set('attempt', String(opts.attempt))
+  if (opts.timeline_limit !== undefined) qs.set('timeline_limit', String(opts.timeline_limit))
+  if (opts.timeline_offset !== undefined) qs.set('timeline_offset', String(opts.timeline_offset))
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return requestJson<ConsoleJobTrace>(`/console/jobs/${encodeURIComponent(jobId)}/trace${suffix}`, {
+    token,
+    signal,
+  })
 }

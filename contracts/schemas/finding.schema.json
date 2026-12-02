@@ -47,6 +47,17 @@
       "type": "integer",
       "minimum": 1
     },
+    "skills_used": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "./trace-skill-used.schema.json"
+      }
+    },
+    "memory_references": {
+      "type": "array",
+      "items": {"$ref": "./bot-memory-reference.schema.json"}
+    },
     "prompt_hash": {
       "type": "string"
     },

@@ -88,6 +88,12 @@
       ],
       "description": "Giới hạn danh sách quán cho hội thoại/báo cáo của store_manager."
     },
+    "tool_grant_versions": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+      "additionalProperties": {"type": "integer", "minimum": 1},
+      "description": "Phiên bản quyền tenant của từng công cụ đã cấp trong tools. Token trước migration chỉ mang quyền phiên bản 1."
+    },
     "iat": {
       "type": "integer",
       "minimum": 0,
@@ -120,7 +126,8 @@
               "enum": [
                 "inbox",
                 "chat_messages",
-                "invoices"
+                "invoices",
+                "bot_memory"
               ]
             }
           }

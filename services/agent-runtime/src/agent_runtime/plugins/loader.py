@@ -19,6 +19,7 @@ class LoadedSkill:
     version: int
     prefetch: tuple[str, ...]
     content_md: str
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ def parse_skill_markdown(content_md: str, fallback_skill_id: str = "default") ->
     skill_id = fallback_skill_id
     version = 1
     prefetch: list[str] = []
+    description = ""
 
     if content_md.startswith("---"):
         lines = content_md.splitlines()
@@ -71,8 +73,10 @@ def parse_skill_markdown(content_md: str, fallback_skill_id: str = "default") ->
                 if isinstance(parsed, dict):
                     if isinstance(parsed.get("skill_id"), str) and parsed["skill_id"]:
                         skill_id = parsed["skill_id"]
-                    if isinstance(parsed.get("version"), int) and parsed["version"] >= 1:
+                    if type(parsed.get("version")) is int and parsed["version"] >= 1:
                         version = parsed["version"]
+                    if isinstance(parsed.get("description"), str):
+                        description = " ".join(parsed["description"].split())[:400]
                     raw_prefetch = parsed.get("prefetch", [])
                     if isinstance(raw_prefetch, list):
                         prefetch = [str(item) for item in raw_prefetch if isinstance(item, str)]
@@ -82,6 +86,7 @@ def parse_skill_markdown(content_md: str, fallback_skill_id: str = "default") ->
         version=version,
         prefetch=tuple(prefetch),
         content_md=content_md,
+        description=description,
     )
 
 

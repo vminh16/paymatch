@@ -25,6 +25,10 @@ from paymatch_contracts.internal import (
     JobSessionResponse,
     Provenance,
     QuestionSessionContext,
+    TraceErrorCode,
+    TraceSpanKind,
+    TraceSpanName,
+    TraceSpanStatus,
     Type as ProgressEventType,
 )
 from pydantic import ValidationError
@@ -49,8 +53,10 @@ from agent_runtime.domain.safety import (
 )
 from agent_runtime.llm.langchain_adapter import PortChatModel
 from agent_runtime.llm.port import LLM
-from agent_runtime.session.port import InternalApiClient, LeaseLostError
+from agent_runtime.plugins.professional_prompt import compose_professional_prompt
+from agent_runtime.session.port import InternalApiClient, KillSwitchActiveError, LeaseLostError, ToolNotGrantedError
 from agent_runtime.session.token_store import TokenStore
+from agent_runtime.session.tracing import TraceEmitter
 from agent_runtime.tools.registry import build_internal_tools
 
 ProgressCallback = Callable[[JobProgressEventItem], Awaitable[None]]
@@ -58,6 +64,19 @@ ProgressCallback = Callable[[JobProgressEventItem], Awaitable[None]]
 
 class _SupervisorStepLimitError(RuntimeError):
     """Raised when chief-accountant reaches its exact configured session.budget.max_steps limit."""
+
+
+def _session_prompt(session: JobSessionResponse, legacy: str, *, question: bool) -> tuple[str, str]:
+    professional = session.professional_prompt
+    if professional is None:
+        return legacy, compute_prompt_hash(legacy)
+    mode = professional.chief_accountant_question_md if question else professional.chief_accountant_md
+    return compose_professional_prompt(
+        professional.safety_frame_md.partition("\n## 4.")[0],
+        professional.business_context_md,
+        professional.chief_accountant_role_md,
+        mode_instructions=mode,
+    )
 
 
 def _now_utc() -> datetime:
@@ -85,6 +104,35 @@ def _extract_last_ai_model(messages: list[Any], fallback: str) -> str:
             if isinstance(model, str) and model and model != "unknown":
                 return model
     return fallback
+
+
+async def _emit_supervisor_local_denials(
+    trace: TraceEmitter | None,
+    *,
+    messages: list[Any],
+    advertised_names: set[str],
+    parent_span_id: str | None,
+) -> None:
+    if trace is None:
+        return
+    for msg in messages:
+        if not isinstance(msg, AIMessage):
+            continue
+        for tc in msg.tool_calls or []:
+            name = str(tc.get("name", ""))
+            if name and name not in advertised_names:
+                is_skill = name == "load_skill"
+                await trace.emit_local_denial(
+                    parent_span_id=parent_span_id,
+                    bot_id="chief-accountant",
+                    bot_version=None,
+                    tool_id=name,
+                    error_code=(
+                        TraceErrorCode.SKILL_NOT_GRANTED if is_skill else TraceErrorCode.TOOL_NOT_GRANTED_LOCAL
+                    ),
+                    kind=TraceSpanKind.load_skill if is_skill else TraceSpanKind.tool,
+                    name=TraceSpanName.skill_load if is_skill else TraceSpanName.tool_local_denied,
+                )
 
 
 @dataclass(frozen=True)
@@ -133,6 +181,7 @@ class SupervisorRunner:
         bot_max_steps: int = BOT_MAX_STEPS,
         bot_timeout_s: float = BOT_TIMEOUT_S,
         on_progress: ProgressCallback | None = None,
+        trace: TraceEmitter | None = None,
     ) -> None:
         self._api = api
         self._llm = llm
@@ -144,6 +193,7 @@ class SupervisorRunner:
         self._bot_max_steps = bot_max_steps
         self._bot_timeout_s = bot_timeout_s
         self._on_progress = on_progress
+        self._trace = trace
 
     async def _emit(self, event: JobProgressEventItem) -> None:
         if self._on_progress is not None:
@@ -162,7 +212,25 @@ class SupervisorRunner:
                 f"Expected InvestigateSessionContext, got {type(session.context).__name__}"
             )
         ctx = session.context
-        prompt_hash = compute_prompt_hash(self._chief_prompt)
+        chief_prompt, prompt_hash = _session_prompt(session, self._chief_prompt, question=False)
+
+        sup_span = (
+            await self._trace.start_span(
+                kind=TraceSpanKind.supervisor,
+                name=TraceSpanName.supervisor_run,
+                bot_id="chief-accountant",
+                model=self._brief_model_name,
+                prompt_hash=prompt_hash,
+            )
+            if self._trace is not None
+            else None
+        )
+        sup_span_id = sup_span.span_id if sup_span is not None else None
+        sup_meta: dict[str, Any] = {
+            "status": TraceSpanStatus.ok,
+            "error_code": None,
+            "model": self._brief_model_name,
+        }
 
         findings_by_bot: dict[str, FindingForSupervisor] = {}
         supervisor_tool_calls: list[RecordedToolCall] = []
@@ -176,6 +244,9 @@ class SupervisorRunner:
             max_steps=self._bot_max_steps,
             timeout_s=self._bot_timeout_s,
             on_progress=self._on_progress,
+            trace=self._trace,
+            professional_prompt=session.professional_prompt,
+            memory_proposals_enabled=bool(session.memory_proposals_enabled),
         )
 
         # Build `ask_<bot_id>` tools (one per active bot in session, description from manifest)
@@ -185,6 +256,7 @@ class SupervisorRunner:
                 bot_runner=bot_runner,
                 findings_by_bot=findings_by_bot,
                 default_invoice_id=ctx.invoice_id,
+                parent_span_id=sup_span_id,
             )
             for bot_grant in session.bots
         ]
@@ -199,9 +271,12 @@ class SupervisorRunner:
             tool_definitions=safe_supervisor_defs,
             recorded_calls=supervisor_tool_calls,
             supervisor_boundary=True,
+            trace=self._trace,
+            parent_span_id=sup_span_id,
         )
 
         all_supervisor_tools: list[StructuredTool] = [*ask_tools, *trusted_tools]
+        advertised_sup_names = {t.name for t in all_supervisor_tools}
 
         max_turns = session.budget.max_steps
         step_counter = {"count": 0}
@@ -225,7 +300,7 @@ class SupervisorRunner:
         react_agent = create_react_agent(
             model=PortChatModel(self._llm),
             tools=all_supervisor_tools,
-            prompt=SystemMessage(content=self._chief_prompt),
+            prompt=SystemMessage(content=chief_prompt),
             pre_model_hook=_pre_model_hook,
             name="chief-accountant",
         )
@@ -258,14 +333,26 @@ class SupervisorRunner:
                     timeout=float(session.budget.seconds),
                 )
                 msgs = list(result_state.get("messages", []))
+                await _emit_supervisor_local_denials(
+                    self._trace,
+                    messages=msgs,
+                    advertised_names=advertised_sup_names,
+                    parent_span_id=sup_span_id,
+                )
+                model_used = _extract_last_ai_model(msgs, self._brief_model_name)
+                sup_meta["model"] = model_used
                 return {
                     "raw_brief_text": _extract_last_ai_text(msgs),
-                    "brief_model": _extract_last_ai_model(msgs, self._brief_model_name),
+                    "brief_model": model_used,
                     "steps_executed": step_counter["count"],
                 }
             except LeaseLostError:
+                sup_meta["status"] = TraceSpanStatus.denied
+                sup_meta["error_code"] = TraceErrorCode.LEASE_LOST
                 raise
             except (TimeoutError, GraphRecursionError, _SupervisorStepLimitError):
+                sup_meta["status"] = TraceSpanStatus.timeout
+                sup_meta["error_code"] = TraceErrorCode.BOT_TIMEOUT
                 return {
                     "raw_brief_text": "",
                     "brief_model": self._brief_model_name,
@@ -319,7 +406,41 @@ class SupervisorRunner:
         graph.add_edge("finish", END)
         compiled = graph.compile()
 
-        final_state = await compiled.ainvoke({})
+        try:
+            final_state = await compiled.ainvoke({})
+        except LeaseLostError:
+            if self._trace is not None and sup_span is not None:
+                try:
+                    await self._trace.end_span(
+                        sup_span,
+                        status=TraceSpanStatus.denied,
+                        error_code=TraceErrorCode.LEASE_LOST,
+                        model=sup_meta["model"],
+                        prompt_hash=prompt_hash,
+                    )
+                except LeaseLostError:
+                    pass
+            raise
+        except Exception:
+            if self._trace is not None and sup_span is not None:
+                await self._trace.end_span(
+                    sup_span,
+                    status=TraceSpanStatus.error,
+                    error_code=TraceErrorCode.RUNTIME_ERROR,
+                    model=sup_meta["model"],
+                    prompt_hash=prompt_hash,
+                )
+            raise
+
+        if self._trace is not None and sup_span is not None:
+            await self._trace.end_span(
+                sup_span,
+                status=sup_meta["status"],
+                error_code=sup_meta["error_code"],
+                model=sup_meta["model"],
+                prompt_hash=prompt_hash,
+            )
+
         return SupervisorRunResult(
             brief=final_state["brief"],
             findings=tuple(findings_by_bot.values()),
@@ -333,6 +454,7 @@ class SupervisorRunner:
         bot_runner: BotRunner,
         findings_by_bot: dict[str, FindingForSupervisor],
         default_invoice_id: str,
+        parent_span_id: str | None = None,
     ) -> StructuredTool:
         tool_name = ask_tool_name(bot_grant.bot_id)
         description = bot_grant.description or bot_grant.manifest.description
@@ -348,7 +470,10 @@ class SupervisorRunner:
                 focus=focus,
                 question_code=question_code,
             )
-            finding_for_sup = await bot_runner.run(bound_grant, query)
+            try:
+                finding_for_sup = await bot_runner.run(bound_grant, query, parent_span_id=parent_span_id)
+            except (ToolNotGrantedError, KillSwitchActiveError) as exc:
+                return json.dumps({"error": exc.code})
             findings_by_bot[bound_grant.bot_id] = finding_for_sup
             # Invariant #6: return ONLY FindingForSupervisor fields — strictly NO `reason`!
             clean_payload = sanitize_finding_for_supervisor(finding_for_sup)
@@ -377,6 +502,30 @@ class SupervisorRunner:
         if not isinstance(session.context, QuestionSessionContext):
             raise TypeError(f"Expected QuestionSessionContext, got {type(session.context).__name__}")
         ctx = session.context
+        if ctx.resolution == "needs_clarification":
+            return QuestionRunResult(
+                answer=AnswerSubmission(text="", citations=[], proposed_actions=[]),
+                steps_executed=0,
+            )
+        question_prompt, q_prompt_hash = _session_prompt(session, self._question_prompt, question=True)
+        sup_span = (
+            await self._trace.start_span(
+                kind=TraceSpanKind.supervisor,
+                name=TraceSpanName.supervisor_run,
+                bot_id="chief-accountant",
+                model=self._brief_model_name,
+                prompt_hash=q_prompt_hash,
+            )
+            if self._trace is not None
+            else None
+        )
+        sup_span_id = sup_span.span_id if sup_span is not None else None
+        sup_meta: dict[str, Any] = {
+            "status": TraceSpanStatus.ok,
+            "error_code": None,
+            "model": self._brief_model_name,
+        }
+
         supervisor_tool_calls: list[RecordedToolCall] = []
         facts: list[BotAnswerFactInput] = []
         bot_runner = BotRunner(
@@ -388,11 +537,14 @@ class SupervisorRunner:
             max_steps=self._bot_max_steps,
             timeout_s=self._bot_timeout_s,
             on_progress=self._on_progress,
+            trace=self._trace,
+            professional_prompt=session.professional_prompt,
         )
         tools: list[StructuredTool] = [
             self._make_ask_bot_question_tool(
                 bot_grant=bot_grant, bot_runner=bot_runner, facts=facts,
-                default_invoice_id=ctx.invoice_id, purchase_order_id=ctx.purchase_order_id
+                default_invoice_id=ctx.invoice_id, purchase_order_id=ctx.purchase_order_id,
+                parent_span_id=sup_span_id,
             )
             for bot_grant in session.bots
         ]
@@ -410,7 +562,10 @@ class SupervisorRunner:
             on_tool_called=supervisor_tool_called,
             supervisor_boundary=True,
             purchase_order_id=ctx.purchase_order_id,
+            trace=self._trace,
+            parent_span_id=sup_span_id,
         )
+        advertised_sup_names = {t.name for t in tools}
 
         max_turns = session.budget.max_steps
         step_counter = {"count": 0}
@@ -431,7 +586,7 @@ class SupervisorRunner:
         react_agent = create_react_agent(
             model=PortChatModel(self._llm, output_schema=supervisor_answer_json_schema()),
             tools=tools,
-            prompt=SystemMessage(content=self._question_prompt),
+            prompt=SystemMessage(content=question_prompt),
             pre_model_hook=_pre_model_hook,
             name="chief-accountant",
         )
@@ -441,10 +596,12 @@ class SupervisorRunner:
             "invoice_id": ctx.invoice_id,
             "user": ctx.user.model_dump(mode="json"),
             "active_bots": [b.bot_id for b in session.bots],
-            "messages": [m.model_dump(mode="json") for m in ctx.messages],
+            "messages": [m.model_dump(mode="json", exclude_none=True) for m in ctx.messages],
         }
         if ctx.purchase_order_id:
             user_payload["purchase_order_id"] = ctx.purchase_order_id
+        if ctx.resolution == "resolved":
+            user_payload["resolution"] = ctx.resolution
         user_prompt = "Ngữ cảnh hỏi đáp có cấu trúc:\n" + json.dumps(user_payload, ensure_ascii=False, sort_keys=True)
         raw_text = ""
         try:
@@ -455,14 +612,45 @@ class SupervisorRunner:
                 ),
                 timeout=float(session.budget.seconds),
             )
-            last = result_state.get("messages", [])[-1:]
+            msgs = list(result_state.get("messages", []))
+            sup_meta["model"] = _extract_last_ai_model(msgs, self._brief_model_name)
+            await _emit_supervisor_local_denials(
+                self._trace,
+                messages=msgs,
+                advertised_names=advertised_sup_names,
+                parent_span_id=sup_span_id,
+            )
+            last = msgs[-1:]
             # A final turn that still asks for tools is not an answer.
             if last and isinstance(last[0], AIMessage) and not last[0].tool_calls:
                 raw_text = _extract_last_ai_text(last)
         except LeaseLostError:
+            if self._trace is not None and sup_span is not None:
+                try:
+                    await self._trace.end_span(
+                        sup_span,
+                        status=TraceSpanStatus.denied,
+                        error_code=TraceErrorCode.LEASE_LOST,
+                        model=sup_meta["model"],
+                        prompt_hash=q_prompt_hash,
+                    )
+                except LeaseLostError:
+                    pass
             raise
         except (TimeoutError, GraphRecursionError, _SupervisorStepLimitError):
+            sup_meta["status"] = TraceSpanStatus.timeout
+            sup_meta["error_code"] = TraceErrorCode.BOT_TIMEOUT
             raw_text = ""
+        except Exception:
+            if self._trace is not None and sup_span is not None:
+                await self._trace.end_span(
+                    sup_span,
+                    status=TraceSpanStatus.error,
+                    error_code=TraceErrorCode.RUNTIME_ERROR,
+                    model=sup_meta["model"],
+                    prompt_hash=q_prompt_hash,
+                )
+            raise
 
         sources = _citation_sources(supervisor_tool_calls, facts)
         final: FinalAnswer = (
@@ -471,6 +659,14 @@ class SupervisorRunner:
         if final.stream_text:
             await self._emit(
                 JobProgressEventItem(type=ProgressEventType.answer_delta, text_delta=final.stream_text, at=_now_utc())
+            )
+        if self._trace is not None and sup_span is not None:
+            await self._trace.end_span(
+                sup_span,
+                status=sup_meta["status"],
+                error_code=sup_meta["error_code"],
+                model=sup_meta["model"],
+                prompt_hash=q_prompt_hash,
             )
         return QuestionRunResult(answer=final.submission, steps_executed=step_counter["count"])
 
@@ -482,6 +678,7 @@ class SupervisorRunner:
         facts: list[BotAnswerFactInput],
         default_invoice_id: str | None,
         purchase_order_id: str | None = None,
+        parent_span_id: str | None = None,
     ) -> StructuredTool:
         bound_grant = bot_grant
 
@@ -493,9 +690,16 @@ class SupervisorRunner:
             query = BotQueryInput(
                 invoice_id=invoice_id or default_invoice_id, focus=focus, question_code=question_code
             )
-            answer = await bot_runner.run_question(
-                bound_grant, query, question_prompt=self._bot_question_prompt, purchase_order_id=purchase_order_id
-            )
+            try:
+                answer = await bot_runner.run_question(
+                    bound_grant,
+                    query,
+                    question_prompt=self._bot_question_prompt,
+                    purchase_order_id=purchase_order_id,
+                    parent_span_id=parent_span_id,
+                )
+            except (ToolNotGrantedError, KillSwitchActiveError) as exc:
+                return json.dumps({"error": exc.code})
             verified = [
                 BotAnswerFactInput(key=f.key.value, value=f.value, tool_call_id=f.tool_call_id)
                 for f in answer.facts

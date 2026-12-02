@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from copy import copy
 from typing import Any
 
 import httpx
+from paymatch_contracts.schemas.model_config_schema import ModelConfig
 
 from agent_runtime.domain.models import LLMMessage, LLMResponse, LLMToolCall, LLMToolSchema
 
@@ -33,12 +35,20 @@ class OpenAICompatLLM:
             raise ValueError("OpenAICompatLLM needs an API key (LLM_API_KEY)")
         self._model = model
         self._max_tokens = max_tokens
+        self._timeout_s = timeout_s
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout_s,
             transport=transport,
         )
+
+    def with_model_config(self, config: ModelConfig) -> OpenAICompatLLM:
+        session_adapter = copy(self)
+        session_adapter._model = config.primary_model
+        session_adapter._max_tokens = config.max_tokens
+        session_adapter._timeout_s = config.timeout_s
+        return session_adapter
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -65,7 +75,7 @@ class OpenAICompatLLM:
                 "json_schema": {"name": "output", "schema": schema, "strict": True},
             }
         try:
-            resp = await self._client.post("/chat/completions", json=body)
+            resp = await self._client.post("/chat/completions", json=body, timeout=self._timeout_s)
         except httpx.HTTPError as exc:
             raise LLMError(f"LLM request failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code >= 400:

@@ -96,6 +96,7 @@ class Ed25519KeyManager:
         bot_version: int | None,
         tools: list[str],
         store_ids: list[str] | None = None,
+        tool_grant_versions: dict[str, int] | None = None,
         ttl_seconds: int = 120,
         now_ts: int | None = None,
     ) -> tuple[str, int]:
@@ -125,6 +126,8 @@ class Ed25519KeyManager:
         }
         if store_ids is not None:
             claims["store_ids"] = list(store_ids)
+        if tool_grant_versions is not None:
+            claims["tool_grant_versions"] = {tool_id: tool_grant_versions[tool_id] for tool_id in tools}
         return self.sign(claims), exp
 
 

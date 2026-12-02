@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from paymatch_contracts.schemas.model_config_schema import ModelConfig
 
 from agent_runtime.domain.models import LLMMessage, LLMToolCall, LLMToolSchema
 from agent_runtime.llm.openai_compat import OpenAICompatLLM
@@ -61,6 +62,30 @@ def test_schema_sets_response_format_and_parses_json() -> None:
 
     resp = asyncio.run(_llm(handler).complete([LLMMessage(role="user", content="x")], schema={"type": "object"}))
     assert resp.parsed == {"severity": "green"}
+
+
+def test_pinned_config_is_local_to_attempt() -> None:
+    seen = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        seen.append((body["model"], body["max_completion_tokens"], req.extensions["timeout"]["read"]))
+        return _reply({"content": "ok"})
+
+    async def complete() -> None:
+        original = _llm(handler)
+        config = ModelConfig.model_validate({
+            "purpose": "bot", "primary_model": "pinned", "fallback_model": "fallback",
+            "max_tokens": 88, "timeout_s": 2, "etag": '"mcfg_bot:v2"',
+        })
+        try:
+            await original.with_model_config(config).complete([])
+            await original.complete([])
+        finally:
+            await original.aclose()
+
+    asyncio.run(complete())
+    assert seen == [("pinned", 88, 2), ("m-1", 99, 5)]
 
 
 @pytest.mark.parametrize(

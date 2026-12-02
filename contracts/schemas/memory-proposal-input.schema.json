@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://paymatch.dev/schemas/memory-proposal-input.schema.json",
+  "title": "MemoryProposalInput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject_type", "content", "tool_call_ids"],
+  "properties": {
+    "subject_type": {"type": "string", "enum": ["vendor", "store"]},
+    "content": {"type": "string", "minLength": 1, "maxLength": 500},
+    "tool_call_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {"type": "string", "pattern": "^tcl_[0-9A-HJKMNP-TV-Z]{26}$"}
+    }
+  }
+}

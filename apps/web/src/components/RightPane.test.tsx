@@ -345,7 +345,8 @@ describe('RightPane', () => {
   ])('does not request a real preview for vendor=$vendor_id codes=$reason_codes', async (detail) => {
     const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail })
     fireEvent.click(await screen.findByRole('button', { name: /^Từ chối$/ }))
-    expect(await screen.findByText('Lý do này không cần hóa đơn điều chỉnh.')).toBeVisible()
+    const notice = await screen.findByText('Lý do này không cần hóa đơn điều chỉnh.')
+    await waitFor(() => expect(notice).toBeVisible())
     expect(fetch.mock.calls.some(([url]) => url.includes('/adjustment-request'))).toBe(false)
   })
 

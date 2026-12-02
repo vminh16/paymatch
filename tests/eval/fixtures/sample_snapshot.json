@@ -1,0 +1,155 @@
+{
+  "schema_version": "paymatch.eval.snapshot.v1",
+  "source_mode": "synthetic_test_fixture",
+  "note": "Synthetic fixture ONLY for unit tests in tests/eval/ — NOT a real live LLM baseline.",
+  "suite": "priority",
+  "observations": [
+    {
+      "case_id": "BRD_01_COFFEE_26M5",
+      "config": "full_system",
+      "repeat_index": 1,
+      "model": "fixture-model-a",
+      "duration_ms": 1200,
+      "observation": {
+        "kind": "investigation",
+        "severity": "green",
+        "reason_codes": ["OK"],
+        "model": "fixture-model-a",
+        "status": "completed",
+        "invoice_ids": ["inv_01FIXTURE00000000000000001"],
+        "invoice_statuses": ["auto_pay_eligible"],
+        "bots_called": ["procurement", "accounts-payable", "fraud-control", "tax", "treasury"],
+        "proposed_channel": "bank_transfer",
+        "bot_findings": [
+          {"bot_id": "procurement", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "accounts-payable", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "fraud-control", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "tax", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "treasury", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1, "proposed_channel": "bank_transfer"}
+        ],
+        "duration_ms": 1200
+      }
+    },
+    {
+      "case_id": "BRD_01_COFFEE_26M5",
+      "config": "single_agent",
+      "repeat_index": 1,
+      "model": "fixture-model-a",
+      "duration_ms": 900,
+      "observation": {
+        "kind": "investigation",
+        "severity": "yellow",
+        "reason_codes": ["PRICE_ABOVE_CONTRACT"],
+        "model": "fixture-model-a",
+        "status": "completed",
+        "bot_findings": [],
+        "duration_ms": 900
+      }
+    },
+    {
+      "case_id": "BRD_05_POS_SOFTWARE_12M",
+      "config": "full_system",
+      "repeat_index": 1,
+      "model": "fixture-model-a",
+      "duration_ms": 1100,
+      "observation": {
+        "kind": "investigation",
+        "severity": "green",
+        "reason_codes": ["OK"],
+        "model": "fixture-model-a",
+        "status": "completed",
+        "proposed_channel": "virtual_card",
+        "bot_findings": [
+          {"bot_id": "procurement", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "fraud-control", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "tax", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "treasury", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1, "proposed_channel": "virtual_card"}
+        ],
+        "duration_ms": 1100
+      }
+    },
+    {
+      "case_id": "BRD_05_POS_SOFTWARE_12M",
+      "config": "full_system",
+      "repeat_index": 2,
+      "model": "fixture-model-a",
+      "duration_ms": 1400,
+      "observation": {
+        "kind": "investigation",
+        "severity": "yellow",
+        "reason_codes": ["PAYEE_VERIFICATION_REQUIRED"],
+        "model": "fixture-model-a",
+        "status": "completed",
+        "proposed_channel": "virtual_card",
+        "bot_findings": [
+          {"bot_id": "procurement", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "fraud-control", "severity": "yellow", "reason_codes": ["PAYEE_VERIFICATION_REQUIRED"], "evidence_count": 1},
+          {"bot_id": "tax", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1},
+          {"bot_id": "treasury", "severity": "green", "reason_codes": ["OK"], "evidence_count": 1, "proposed_channel": "virtual_card"}
+        ],
+        "duration_ms": 1400
+      }
+    },
+    {
+      "case_id": "QA_03_BRD03_CUPS_SHRINKFLATION",
+      "config": "full_system",
+      "repeat_index": 1,
+      "model": "fixture-model-a",
+      "duration_ms": 800,
+      "observation": {
+        "kind": "qa",
+        "status": "completed",
+        "model": "fixture-model-a",
+        "text": "Hóa đơn cốc nhựa tổng 22.400.000 đ giao quy cách 800 cái/thùng thay vì 1.000 cái/thùng theo hợp đồng (+21,74% mỗi cái).",
+        "citations": [
+          {
+            "tool_call_id": "tcl_01FIX000000000000000000001",
+            "values": ["22400000", "800"],
+            "source": {
+              "label": "Theo hóa đơn",
+              "open": {"kind": "invoice", "id": "inv_01FIXTURE00000000000000003"}
+            }
+          },
+          {
+            "tool_call_id": "tcl_01FIX000000000000000000002",
+            "values": ["1000"],
+            "source": {
+              "label": "Theo hợp đồng nhà cung cấp",
+              "open": {"kind": "vendor", "id": "vnd_01FIXTURE00000000000000003"}
+            }
+          }
+        ],
+        "resolved_targets": {
+          "BRD_03_CUPS_SHRINKFLATION": ["inv_01FIXTURE00000000000000003"]
+        },
+        "unverified_values": [],
+        "tables": [],
+        "proposed_actions": [],
+        "bots_called": ["procurement"],
+        "duration_ms": 800
+      }
+    },
+    {
+      "case_id": "MT_06_AMBIGUOUS_NO_PRIOR_ENTITY",
+      "config": "full_system",
+      "repeat_index": 1,
+      "model": "fixture-model-a",
+      "duration_ms": 600,
+      "observation": {
+        "kind": "multiturn",
+        "model": "fixture-model-a",
+        "duration_ms": 600,
+        "turns": [
+          {
+            "turn_index": 1,
+            "status": "completed",
+            "text": "Bạn đang muốn hỏi cụ thể về hóa đơn nào? Vui lòng nêu số hóa đơn hoặc tên nhà cung cấp để tôi tra cứu.",
+            "citations": [],
+            "unverified_values": [],
+            "proposed_actions": []
+          }
+        ]
+      }
+    }
+  ]
+}

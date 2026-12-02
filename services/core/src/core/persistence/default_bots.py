@@ -203,4 +203,4 @@ SUPERVISOR_TRUSTED_TOOLS: tuple[str, ...] = (
     "daily_digest",
 )
 
-UNTRUSTED_TEXT_TOOLS: frozenset[str] = frozenset({"inbox", "chat_messages", "invoices"})
+UNTRUSTED_TEXT_TOOLS: frozenset[str] = frozenset({"inbox", "chat_messages", "invoices", "bot_memory"})

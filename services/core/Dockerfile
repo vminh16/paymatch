@@ -10,6 +10,7 @@ COPY services/core/pyproject.toml /app/services/core/pyproject.toml
 COPY services/core/migrations /app/services/core/migrations
 COPY services/core/src /app/services/core/src
 COPY plugins/bots /app/plugins/bots
+COPY services/agent-runtime/prompts /app/services/agent-runtime/prompts
 COPY services/sim-world/data/demo /app/services/sim-world/data/demo
 
 # Editable install: migrations/ are found relative to the source tree.

@@ -10,6 +10,7 @@ from .schemas.approval_schema import Approval
 from .schemas.auto_pay_suspension_schema import AutoPaySuspension
 from .schemas.bot_answer_schema import BotAnswer
 from .schemas.bot_manifest_schema import BotManifest
+from .schemas.bot_memory_reference_schema import BotMemoryReference
 from .schemas.bot_status_schema import BotStatus
 from .schemas.brief_schema import Brief
 from .schemas.capability_token_claims_schema import CapabilityTokenClaims
@@ -41,6 +42,7 @@ from .schemas.local_date_schema import LocalDate
 from .schemas.mandate_mode_schema import MandateMode
 from .schemas.mandate_schema import Mandate
 from .schemas.manual_invoice_fields_schema import ManualInvoiceFields
+from .schemas.memory_proposal_input_schema import MemoryProposalInput
 from .schemas.message_schema import Message
 from .schemas.model_config_schema import ModelConfig
 from .schemas.money_vnd_schema import MoneyVnd
@@ -61,6 +63,7 @@ from .schemas.task_type_schema import TaskType
 from .schemas.timestamp_schema import Timestamp
 from .schemas.tool_definition_schema import ToolDefinition
 from .schemas.tool_result_schema import ToolResult
+from .schemas.trace_skill_used_schema import TraceSkillUsed
 from .schemas.untrusted_text_schema import UntrustedText
 from .schemas.user_schema import User
 from .schemas.vendor_account_status_schema import VendorAccountStatus
@@ -79,6 +82,7 @@ __all__ = [
     "AutoPaySuspension",
     "BotAnswer",
     "BotManifest",
+    "BotMemoryReference",
     "BotStatus",
     "Brief",
     "CapabilityTokenClaims",
@@ -110,6 +114,7 @@ __all__ = [
     "Mandate",
     "MandateMode",
     "ManualInvoiceFields",
+    "MemoryProposalInput",
     "Message",
     "ModelConfig",
     "MoneyVnd",
@@ -130,6 +135,7 @@ __all__ = [
     "Timestamp",
     "ToolDefinition",
     "ToolResult",
+    "TraceSkillUsed",
     "UntrustedText",
     "User",
     "Vendor",

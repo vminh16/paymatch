@@ -11,7 +11,7 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
@@ -26,6 +26,14 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter, ValidationError, field_validator
 
 from core.merchant.application.order_context import purchase_order_visible
+from core.merchant.application.agent_memory import memory_references
+from core.merchant.application.question_context import (
+    current_question_user,
+    invoice_visible,
+    question_scope_current,
+    question_stores,
+    scope_contains,
+)
 from core.ingest.application.ingest_invoice import IngestCommand, ingest_invoice, queue_invoice_investigation
 from core.merchant.application.invoice_trace import invoice_trace
 from core.merchant.application.serializers import (
@@ -468,7 +476,9 @@ def _serialize_message(row: dict[str, Any]) -> dict[str, Any]:
             "message_id", "conversation_id", "role", "text", "status", "citations",
             "unverified_values", "tables", "proposed_actions", "job_id",
         )
-    } | {"created_at": fmt_ts(row["created_at"])}
+    } | {"created_at": fmt_ts(row["created_at"])} | (
+        {"memory_references": row["memory_references"]} if row.get("memory_references") else {}
+    )
 
 
 def _own_conversation(
@@ -491,23 +501,70 @@ def _own_conversation(
 def _conversation_messages(conn: psycopg.Connection, tenant_id: str, conversation_id: str) -> list[dict[str, Any]]:
     return conn.execute(
         """
-        SELECT * FROM core.conversation_messages
-        WHERE tenant_id = %s AND conversation_id = %s
-        ORDER BY seq
+        SELECT m.*, j.subject->'user' AS captured_scope
+        FROM core.conversation_messages m
+        LEFT JOIN core.jobs j ON j.tenant_id = m.tenant_id AND j.job_id = m.job_id
+        WHERE m.tenant_id = %s AND m.conversation_id = %s
+        ORDER BY m.seq
         """,
         (tenant_id, conversation_id),
     ).fetchall()
 
 
-def _question_history(messages: list[dict[str, Any]], question: str) -> list[dict[str, Any]]:
+def _question_history(
+    messages: list[dict[str, Any]], question: str, cfg: CoreSettings,
+) -> list[dict[str, Any]]:
     """Session history as internal-api reads it: user text is trusted, assistant turns carry only ids and citations."""
-    history: list[dict[str, Any]] = []
-    for message in messages:
+    history: list[dict[str, Any]] = [{"role": "user", "text_trusted": question}]
+    size = len(question)
+    if cfg.question_context_enabled:
+        messages = messages[-(cfg.question_history_max_messages - 1):]
+    for message in reversed(messages):
         if message["role"] == "user":
-            history.append({"role": "user", "text_trusted": message["text"]})
+            row = {"role": "user", "text_trusted": message["text"]}
         else:
-            history.append({"role": "assistant", "message_id": message["message_id"], "citations": message["citations"]})
-    return history + [{"role": "user", "text_trusted": question}]
+            row = {"role": "assistant", "message_id": message["message_id"], "citations": message["citations"]}
+            if cfg.question_context_enabled and message["turn_refs"]:
+                row["turn_refs"] = message["turn_refs"]
+        size += len(json.dumps(row, ensure_ascii=False))
+        if cfg.question_context_enabled and size > cfg.question_history_max_chars:
+            break
+        history.append(row)
+    return list(reversed(history))
+
+
+def _question_principal(conn: psycopg.Connection, principal: SessionPrincipal) -> SessionPrincipal:
+    captured = {"role": principal.role, "store_ids": list(principal.store_ids)}
+    current = current_question_user(conn, principal.tenant_id, principal.user_id)
+    if current is None:
+        raise ProblemError(403, "FORBIDDEN", "Question scope changed", "Quyền đọc hội thoại đã thay đổi.")
+    if scope_contains(current, captured):
+        return principal
+    if current["role"] == "store_manager":
+        stores = set(current["store_ids"])
+        if principal.role == "store_manager":
+            stores.intersection_update(principal.store_ids)
+        return replace(principal, role="store_manager", store_ids=tuple(sorted(stores)))
+    return replace(principal, role=current["role"], store_ids=())
+
+
+def _restrict_conversation_messages(
+    conn: psycopg.Connection, principal: SessionPrincipal, messages: list[dict[str, Any]],
+) -> None:
+    scope = {"role": principal.role, "store_ids": list(principal.store_ids)}
+    stores = question_stores(scope)
+    for row in messages:
+        if row["role"] != "assistant":
+            continue
+        visible = scope_contains(scope, row["captured_scope"])
+        for ref in row["turn_refs"]:
+            check = invoice_visible if ref["kind"] == "invoice" else purchase_order_visible
+            visible = visible and check(conn, principal.tenant_id, ref["id"], stores)
+        if not visible:
+            row.update(text="", citations=[], tables=[], unverified_values=[], proposed_actions=[], turn_refs=[])
+            row["scope_hidden"] = True
+            if row["status"] == "completed":
+                row["text"] = "Quyền đọc câu trả lời này đã thay đổi."
 
 
 def _validate_conversation_context(
@@ -562,7 +619,7 @@ def _require_job_reader(conn: psycopg.Connection, principal: SessionPrincipal, j
             "SELECT 1 FROM core.conversations WHERE tenant_id = %s AND conversation_id = %s AND user_id = %s",
             (principal.tenant_id, job["subject"]["conversation_id"], principal.user_id),
         ).fetchone()
-        if asker is not None:
+        if asker is not None and question_scope_current(conn, job):
             return
         job = None
     if job is None:
@@ -747,13 +804,19 @@ def create_merchant_app(
             ).fetchone()
         if t is None:
             raise ProblemError(404, "NOT_FOUND", "Tenant not found", "Không tìm thấy tenant.")
+        permissions = list(ROLE_PERMISSIONS.get(principal.role, []))
+        if cfg.memory_enabled:
+            if principal.role == "owner":
+                permissions.extend(["bot_memories:read", "bot_memories:write", "bot_memories:approve", "bot_memories:propose"])
+            elif principal.role == "accountant":
+                permissions.extend(["bot_memories:read", "bot_memories:propose"])
         return {
             "user_id": principal.user_id,
             "name": principal.name,
             "role": principal.role,
             "store_ids": list(principal.store_ids),
             "tenant": {k: t[k] for k in ("tenant_id", "name", "tax_id")},
-            "permissions": list(ROLE_PERMISSIONS.get(principal.role, [])),
+            "permissions": permissions,
         }
 
     # ---- Invoices ----
@@ -2538,7 +2601,7 @@ def create_merchant_app(
     ) -> list[dict[str, Any]]:
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             inv = conn.execute(
-                "SELECT invoice_id, status FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+                "SELECT invoice_id, store_id, vendor_id, status FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
                 (principal.tenant_id, invoice_id),
             ).fetchone()
             if inv is None:
@@ -2548,7 +2611,7 @@ def create_merchant_app(
             if job_id is not None:
                 target_job = conn.execute(
                     """
-                    SELECT job_id, attempt FROM core.jobs
+                    SELECT job_id, attempt, status FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND job_id = %s
                     """,
                     (principal.tenant_id, invoice_id, job_id),
@@ -2556,7 +2619,7 @@ def create_merchant_app(
             else:
                 target_job = conn.execute(
                     """
-                    SELECT job_id, attempt FROM core.jobs
+                    SELECT job_id, attempt, status FROM core.jobs
                     WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
                     ORDER BY completed_at DESC NULLS LAST, job_id DESC
                     LIMIT 1
@@ -2599,7 +2662,27 @@ def create_merchant_app(
                 ORDER BY created_at DESC, approval_id DESC LIMIT 1""",
                 (principal.tenant_id, invoice_id),
             ).fetchone()
-        return [serialize_finding(r, approval_method=approval["method"] if approval and job_id is None and (approval["method"] == "mandate" or inv["status"] in {"approved", "scheduled", "paying", "paid"}) else None, invoice_status=inv["status"] if job_id is None else None) for r in rows]
+            notes = []
+            if cfg.memory_agent_enabled and target_job and target_job["status"] == "completed":
+                current = _question_principal(conn, principal)
+                if current.role in {"owner", "accountant"}:
+                    notes = memory_references(
+                        conn, tenant_id=principal.tenant_id, bot_ids=list({r["bot_id"] for r in rows}),
+                        vendor_id=inv["vendor_id"], store_id=inv["store_id"],
+                        now=clk.now(), limit=cfg.memory_max_references,
+                    )
+        findings = [serialize_finding(
+            row,
+            approval_method=approval["method"] if approval and job_id is None and (
+                approval["method"] == "mandate" or inv["status"] in {"approved", "scheduled", "paying", "paid"}
+            ) else None,
+            invoice_status=inv["status"] if job_id is None else None,
+        ) for row in rows]
+        for finding in findings:
+            refs = [note for note in notes if note["bot_id"] == finding["bot_id"]]
+            if refs:
+                finding["memory_references"] = refs
+        return findings
 
     @app.get("/m/invoices/{invoice_id}/jobs")
     def list_invoice_jobs(
@@ -3685,6 +3768,18 @@ def create_merchant_app(
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             conversation = _own_conversation(conn, principal, conversation_id)
             messages = _conversation_messages(conn, principal.tenant_id, conversation_id)
+            if cfg.question_context_enabled:
+                principal = _question_principal(conn, principal)
+                _restrict_conversation_messages(conn, principal, messages)
+                context = dict(conversation["context"] or {})
+                stores = list(principal.store_ids) if principal.role == "store_manager" else None
+                if context.get("invoice_id") and not invoice_visible(conn, principal.tenant_id, context["invoice_id"], stores):
+                    context.pop("invoice_id")
+                if context.get("purchase_order_id") and not purchase_order_visible(
+                    conn, principal.tenant_id, context["purchase_order_id"], stores
+                ):
+                    context.pop("purchase_order_id")
+                conversation["context"] = context or None
             for message in messages:
                 calls = conn.execute(
                     """SELECT tc.tool_call_id, tc.tool_id, tc.input, tc.output
@@ -3711,7 +3806,31 @@ def create_merchant_app(
                     ).fetchone()
                     return row is not None and (principal.role != 'store_manager' or row['store_id'] in principal.store_ids)
 
-                message['citations'] = [dict(c, source=citation_source(by_id.get(c['tool_call_id']), visible)) for c in message['citations']]
+                message['citations'] = [
+                    dict(c, source=citation_source(by_id.get(c['tool_call_id']), visible, c.get('values')))
+                    for c in message['citations']
+                ]
+                if (
+                    cfg.memory_agent_enabled and cfg.question_context_enabled and not message.get("scope_hidden")
+                    and message["role"] == "assistant" and message["status"] == "completed" and message["turn_refs"]
+                ):
+                    memory_calls = conn.execute(
+                        """
+                        SELECT tc.output FROM core.tool_calls tc JOIN core.jobs j
+                          ON (tc.tenant_id, tc.job_id, tc.attempt) = (j.tenant_id, j.job_id, j.attempt)
+                        WHERE tc.tenant_id = %s AND tc.job_id = %s AND tc.tool_id = 'bot_memory' AND tc.error IS NULL
+                        """,
+                        (principal.tenant_id, message["job_id"]),
+                    ).fetchall()
+                    ids = list(dict.fromkeys(
+                        ref["memory_id"] for call in memory_calls for ref in call["output"].get("memories", [])
+                    ))
+                    if ids:
+                        message["memory_references"] = memory_references(
+                            conn, tenant_id=principal.tenant_id, limit=cfg.memory_max_references, now=clk.now(),
+                            allowed_stores=question_stores({"role": principal.role, "store_ids": list(principal.store_ids)}),
+                            memory_ids=ids,
+                        )
         return _serialize_conversation(conversation) | {"messages": [_serialize_message(m) for m in messages]}
 
     @app.post("/m/conversations/{conversation_id}/messages", status_code=202)
@@ -3738,12 +3857,17 @@ def create_merchant_app(
                 )
             message_id, reply_id, job_id = new_id("cmg"), new_id("cmg"), new_id("job")
             context = conversation["context"] or {}
+            if cfg.question_context_enabled:
+                principal = _question_principal(conn, principal)
+                _restrict_conversation_messages(conn, principal, messages)
             subject: dict[str, Any] = {
                 "conversation_id": conversation_id,
                 "message_id": reply_id,
-                "messages": _question_history(messages, body.text),
+                "messages": _question_history(messages, body.text, cfg),
                 "user": {"role": principal.role, "store_ids": list(principal.store_ids)},
             }
+            if cfg.question_context_enabled:
+                subject["question_context_enabled"] = True
             for key in ("bot_id", "invoice_id", "purchase_order_id"):
                 if context.get(key):
                     subject[key] = context[key]
@@ -3845,7 +3969,7 @@ def create_merchant_app(
             min_time = clk.now() - timedelta(seconds=cfg.sse_replay_window_seconds)
             with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
                 job = conn.execute(
-                    "SELECT job_id, status, task_type, subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
+                    "SELECT tenant_id, job_id, status, task_type, subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s",
                     (principal.tenant_id, job_id),
                 ).fetchone()
                 _require_job_reader(conn, principal, job)
@@ -3877,7 +4001,7 @@ def create_merchant_app(
                 rows = stream_conn.execute(
                     """
                     WITH j AS (
-                        SELECT status FROM core.jobs WHERE tenant_id = %s AND job_id = %s
+                        SELECT tenant_id, status, task_type, subject FROM core.jobs WHERE tenant_id = %s AND job_id = %s
                     ),
                     evs AS (
                         SELECT seq, event_id, event_type, data
@@ -3886,13 +4010,15 @@ def create_merchant_app(
                         ORDER BY seq ASC
                         LIMIT %s
                     )
-                    SELECT j.status AS job_status, e.seq, e.event_id, e.event_type, e.data
+                    SELECT j.tenant_id, j.task_type, j.subject, j.status AS job_status, e.seq, e.event_id, e.event_type, e.data
                     FROM j
                     LEFT JOIN evs e ON TRUE
                     ORDER BY e.seq ASC NULLS LAST
                     """,
                     (principal.tenant_id, job_id, job_id, after_seq, min_time, batch_limit),
                 ).fetchall()
+                if rows and not question_scope_current(stream_conn, rows[0]):
+                    return [], "scope_changed"
             if not rows:
                 return [], "failed"
             status = str(rows[0]["job_status"])
@@ -3917,6 +4043,9 @@ def create_merchant_app(
                         return
 
                     batch, status = await asyncio.to_thread(_poll_job_batch, stream_conn, last_seq)
+                    if status == "scope_changed":
+                        yield _format_sse("resync", new_id("evt"), {"reason": status})
+                        return
                     for ev in batch:
                         last_seq = int(ev["seq"])
                         last_yield = time.monotonic()
@@ -4372,6 +4501,9 @@ def create_merchant_app(
 
     from core.entrypoints.merchant_analysis import install_analysis_routes
     install_analysis_routes(app, database=database, clock=clk, security_clock=sec_clk, settings=cfg, require_roles=require_roles)
+
+    from core.entrypoints.merchant_memory import install_memory_routes
+    install_memory_routes(app, database=database, clock=clk, settings=cfg, require_roles=require_roles)
 
     return app
 

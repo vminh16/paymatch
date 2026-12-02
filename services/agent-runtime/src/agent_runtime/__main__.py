@@ -45,6 +45,9 @@ def build_config_from_env() -> RuntimeConfig:
         ),
         default_brief_model=os.environ.get("DEFAULT_BRIEF_MODEL", "unconfigured-brief-model"),
         poll_interval_s=float(os.environ.get("POLL_INTERVAL_S", "1.0")),
+        trace_events_enabled=os.environ.get("TRACE_EVENTS_ENABLED", "false").strip().lower()
+        in {"1", "true", "yes", "on"},
+        trace_events_timeout_s=float(os.environ.get("TRACE_EVENTS_TIMEOUT_S", "1")),
     )
 
 
