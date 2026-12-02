@@ -2508,6 +2508,9 @@ components:
                 anyOf:
                 - $ref: ../schemas/timestamp.schema.json
                 - type: 'null'
+              is_this_invoice:
+                type: boolean
+                description: Code-computed (trusted) — true on the entry that is the invoice in scope. Absent when no invoice is in scope.
     ThreeWayMatchInput:
       title: ThreeWayMatchInput
       description: Đầu vào tool `three_way_match` cho hóa đơn của job hiện tại.

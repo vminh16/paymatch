@@ -33,6 +33,7 @@ from agent_runtime.domain.safety import (
     build_error_finding_submission,
     build_finding_submission,
     compute_prompt_hash,
+    floor_recheck_submission,
     parse_bot_finding_output,
 )
 from agent_runtime.llm.langchain_adapter import PortChatModel
@@ -142,6 +143,8 @@ class BotRunner:
         self,
         bot: BotSessionGrant,
         query: BotQueryInput,
+        *,
+        recheck: bool = False,
     ) -> FindingForSupervisor:
         """Execute one specialist bot investigation and submit its Finding to core."""
         skill_mds = [sk.content_md for sk in bot.skills]
@@ -218,6 +221,8 @@ class BotRunner:
                 )
             )
 
+        if recheck:
+            submission = floor_recheck_submission(submission)
         finding_for_sup = await self._api.submit_finding(
             job_id=self._job_id,
             capability_token=self._token_store.get(bot.bot_id),

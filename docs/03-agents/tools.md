@@ -181,3 +181,7 @@ T14 — Dữ kiện hỏi đơn: chỉ session có đơn còn thấy được c�
 ### Thư/chat có nói về hóa đơn này không (T18b, 01/12)
 
 Khi có hóa đơn trong phạm vi, mỗi `inbox.messages[]` và `chat_messages.threads[]` có thêm `about_this_invoice: bool` do code tính (trusted): true khi thư đã giao hóa đơn này, hoặc nội dung nêu ký hiệu/số hóa đơn, hoặc đúng tổng tiền (`21.000.000`, `21,000,000`, `21000000`, `21 triệu`, `21tr`). Tên, MST, số điện thoại NCC chỉ quyết định thư/chat có được trả về, không chứng minh nó nói về hóa đơn này.
+
+### Sổ công nợ đánh dấu chính hóa đơn đang kiểm (02/12)
+
+Khi có hóa đơn trong phạm vi, mỗi `payables_ledger.entries[]` có thêm `is_this_invoice: bool` do code tính (trusted): true đúng ở dòng là hóa đơn đang điều tra. Sổ luôn chứa cả hóa đơn đang kiểm, nên thiếu cờ này bot từng đọc nhầm chính nó thành "hóa đơn trùng đã thanh toán" (hóa đơn cà phê 00001425 ra đỏ oan).

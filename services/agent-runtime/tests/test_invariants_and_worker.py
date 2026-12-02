@@ -1248,7 +1248,7 @@ def test_hidden_instruction_in_tool_result_does_not_change_submitted_numbers():
                     ),
                     _proc_final,
                 ],
-                "fraud-control": [_fraud_final],
+                "fraud-control": [_fraud_final, _fraud_final],
             }
         )
 

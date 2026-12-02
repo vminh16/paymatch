@@ -1050,6 +1050,12 @@ class PayableLedgerEntry(BaseModel):
     amount_vnd: SignedMoneyVnd
     status: InvoiceStatus
     paid_at: Timestamp | None
+    is_this_invoice: Annotated[
+        bool | None,
+        Field(
+            description='Code-computed (trusted) — true on the entry that is the invoice in scope. Absent when no invoice is in scope.'
+        ),
+    ] = None
 
 
 class PayablesLedgerOutput(BaseModel):

@@ -42,6 +42,7 @@ from agent_runtime.domain.safety import (
     build_fallback_brief,
     compute_prompt_hash,
     filter_supervisor_tools,
+    needs_recheck,
     parse_supervisor_brief_output,
     sanitize_finding_for_supervisor,
     validate_brief_grounding,
@@ -271,6 +272,16 @@ class SupervisorRunner:
                     "steps_executed": step_counter["count"],
                 }
 
+        async def _node_review(state: _SupervisorGraphState) -> _SupervisorGraphState:
+            # The chief accountant re-asks a bot once on a judgment red; core supersedes the first finding.
+            grants = {b.bot_id: b for b in session.bots}
+            for bot_id, finding in list(findings_by_bot.items()):
+                if bot_id in grants and needs_recheck(finding):
+                    findings_by_bot[bot_id] = await bot_runner.run(
+                        grants[bot_id], BotQueryInput(invoice_id=ctx.invoice_id, focus=["recheck_red"]), recheck=True
+                    )
+            return {}
+
         async def _node_finish(state: _SupervisorGraphState) -> _SupervisorGraphState:
             raw_text = state.get("raw_brief_text", "")
             model_name = state.get("brief_model", self._brief_model_name)
@@ -300,9 +311,11 @@ class SupervisorRunner:
 
         graph = StateGraph(_SupervisorGraphState)
         graph.add_node("supervisor", _node_supervisor)
+        graph.add_node("review", _node_review)
         graph.add_node("finish", _node_finish)
         graph.add_edge(START, "supervisor")
-        graph.add_edge("supervisor", "finish")
+        graph.add_edge("supervisor", "review")
+        graph.add_edge("review", "finish")
         graph.add_edge("finish", END)
         compiled = graph.compile()
 

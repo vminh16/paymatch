@@ -510,6 +510,21 @@ def _call_positively_backs_red_code(rc: ReasonCode, call: RecordedToolCall) -> b
     )
 
 
+def _ledger_shows_another_copy(call: RecordedToolCall) -> bool:
+    """True when a cited payables_ledger read holds a different invoice with this invoice's number or amount."""
+    if call.tool_id != "payables_ledger" or call.error_code is not None or not isinstance(call.data, dict):
+        return False
+    entries = [e for e in call.data.get("entries", []) if isinstance(e, dict)]
+    this = [e for e in entries if e.get("is_this_invoice") is True]
+    if len(this) != 1:
+        return False
+    return any(
+        e.get("is_this_invoice") is False
+        and (e.get("amount_vnd") == this[0].get("amount_vnd") or e.get("number") == this[0].get("number"))
+        for e in entries
+    )
+
+
 def _evidence_ref_matches_call(ev: EvidenceRef, call: RecordedToolCall) -> bool:
     if ev.kind == Kind1.tool_call:
         return ev.ref_id == ev.tool_call_id
@@ -754,6 +769,16 @@ def build_finding_submission(
                 reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
             if rc in verified_codes:
                 continue
+        elif rc == ReasonCode.DUPLICATE_INVOICE and not any(
+            _ledger_shows_another_copy(calls_by_tcl[ev.tool_call_id])
+            for ev in valid_evidence
+            if ev.tool_call_id in calls_by_tcl
+        ):
+            # Exact copies are already red from ingest; a bot claim must point at another invoice, not this one.
+            dropped_any = True
+            note = " [Chưa chỉ ra hóa đơn khác trùng số hoặc trùng số tiền trong sổ công nợ; cần người kiểm.]"
+            reason = (reason[: max(0, 1000 - len(note))] + note)[:1000]
+            continue
         elif rc in RED_REASON_CODES and rc not in RED_CODE_BACKING_TOOLS:
             if not valid_evidence:
                 note = " [Mã đỏ giữ nguyên dù thiếu trích dẫn hợp lệ; cần người kiểm.]"
@@ -1056,4 +1081,29 @@ def build_fallback_brief(
         cited_evidence=cited,
         model=model,
         prompt_hash=prompt_hash,
+    )
+
+
+# Red codes a bot reaches by judging content, not by a trusted tool result; the chief accountant re-asks once on these.
+JUDGMENT_RED_CODES: frozenset[ReasonCode] = RED_REASON_CODES - frozenset(RED_CODE_BACKING_TOOLS)
+RECHECK_NOTE = " [Kế toán trưởng cho kiểm lại: lần đầu báo đỏ, lần kiểm lại không còn căn cứ đỏ; cần người kiểm.]"
+
+
+def needs_recheck(finding: FindingForSupervisor) -> bool:
+    return any(ReasonCode(c) in JUDGMENT_RED_CODES for c in finding.reason_codes)
+
+
+def floor_recheck_submission(submission: FindingSubmission) -> FindingSubmission:
+    """A re-check may lower a judgment red to yellow, never to green: two runs disagreeing needs a human."""
+    codes = [ReasonCode(c) for c in submission.reason_codes]
+    if any(c in RED_REASON_CODES for c in codes):
+        return submission
+    kept = [c for c in codes if c != ReasonCode.OK] or [ReasonCode.BOT_INVALID_OUTPUT]
+    reason = (submission.reason[: max(0, 1000 - len(RECHECK_NOTE))] + RECHECK_NOTE)[:1000]
+    return submission.model_copy(
+        update={
+            "reason_codes": [SchemaReasonCode(c.value) for c in kept],
+            "severity_reported": SchemaSeverity.yellow,
+            "reason": reason,
+        }
     )

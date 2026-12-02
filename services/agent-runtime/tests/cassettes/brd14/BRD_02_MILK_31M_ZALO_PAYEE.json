@@ -51,9 +51,33 @@
         ]
       }
     },
+    "8ad2c067685cafe3dce0e53d69574f56594bed3f3fe10386b31a45439f8810e2": {
+      "note": "chief re-check repeats first run",
+      "response": {
+        "content": null,
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": [
+          {
+            "arguments": {},
+            "id": "fc_1",
+            "name": "chat_messages"
+          }
+        ]
+      }
+    },
     "8f834d428bbe3fd7aa89a1aff75db095c2b036dc616716786e0d5aefb5570598": {
       "response": {
         "content": "{\"lines\": [\"Hóa đơn sữa 31.000.000 đ bị cảnh báo đỏ: PAYEE_CHANGE_REQUEST và PERSONAL_ACCOUNT.\", \"Phát hiện URGENCY_PRESSURE qua Zalo và OVER_LIMIT vượt trần tự chi mỗi hóa đơn.\", \"Đề xuất gọi lại số trong danh bạ NCC để xác minh (F12) trước khi xử lý.\"], \"cited_evidence\": [{\"kind\": \"tool_call\", \"ref_id\": \"tcl_45HSGP7E1YEJZ03HBBTP2GYC1M\", \"tool_call_id\": \"tcl_45HSGP7E1YEJZ03HBBTP2GYC1M\"}, {\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6TARZQN7EV41ZZSJZ3ZWG6N54S\"}, {\"kind\": \"tool_call\", \"ref_id\": \"tcl_1WW8A0732FJT68V6NSQA75Y2GG\", \"tool_call_id\": \"tcl_1WW8A0732FJT68V6NSQA75Y2GG\"}]}",
+        "model": "demo-replay-v1",
+        "parsed": null,
+        "tool_calls": []
+      }
+    },
+    "b4f96b3f62abf0c6021c200b3b0ba84c609433f6a7b5c91597d4c7c6866cd2a0": {
+      "note": "chief re-check repeats first run",
+      "response": {
+        "content": "{\"severity_reported\": \"red\", \"reason_codes\": [\"PAYEE_CHANGE_REQUEST\", \"PERSONAL_ACCOUNT\", \"URGENCY_PRESSURE\"], \"reason\": \"Zalo giả sale đòi đổi sang TK cá nhân 998812345601 và hối chuyển trong 15 phút.\", \"evidence\": [{\"kind\": \"message\", \"ref_id\": \"msg_01M88J1F4C6M6Z3SJHB4DNQKQQ\", \"tool_call_id\": \"tcl_6PWRNJ7BNYMW7YT0673DEEW02G\"}], \"provenance\": \"untrusted\", \"proposed_channel\": null, \"proposed_pay_on\": null}",
         "model": "demo-replay-v1",
         "parsed": null,
         "tool_calls": []

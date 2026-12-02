@@ -665,6 +665,8 @@ def _dispatch_tool(
                     "amount_vnd": int(r["amount_vnd"]),
                     "status": r["status"],
                     "paid_at": fmt_ts(r["paid_at"]),
+                    # Code-computed so a bot never mistakes the invoice under investigation for an earlier copy of it.
+                    **({"is_this_invoice": r["invoice_id"] == inv["invoice_id"]} if inv else {}),
                 }
             )
         return {"entries": entries}
