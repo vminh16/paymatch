@@ -108,6 +108,15 @@ EXPECTED_MERCHANT_PATHS = {
 }
 
 EXPECTED_CONSOLE_PATHS = {
+    "/console/tenants",
+    "/console/tenants/{tenant_id}/stores",
+    "/console/tools",
+    "/console/tool-grants",
+    "/console/bots",
+    "/console/bots/{bot_id}/metrics",
+    "/console/model-configs",
+    "/console/policies",
+
     "/console/healthz",
     "/console/readyz",
     "/console/auth/session",

@@ -17,6 +17,7 @@ import psycopg
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
 from paymatch_contracts import ReasonCode
+from paymatch_contracts import console as console_models
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -3406,6 +3407,141 @@ def create_console_app(
             else None
         )
         return {"items": items, "next_cursor": next_cursor}
+
+    @app.get("/console/tenants", response_model=console_models.ConsoleTenantPage)
+    def list_tenants(
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, ACCESS_LOG_ROLES, "xem khách hàng nền tảng")
+        cur_ts, cur_id = _decode_cursor(cursor) if cursor else (None, None)
+        with database.connect() as conn:
+            rows = conn.execute(
+                "SELECT tenant_id, name, created_at, mandate_mode FROM control.console_tenants(%s, %s, %s, %s)",
+                (principal.staff_id, cur_ts, cur_id, limit + 1),
+            ).fetchall()
+        return {
+            "items": rows[:limit],
+            "next_cursor": _encode_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["tenant_id"])
+            if len(rows) > limit else None,
+        }
+
+    @app.get("/console/tenants/{tenant_id}/stores", response_model=list[console_models.ConsoleStore])
+    def list_tenant_stores(
+        tenant_id: str,
+        authorization: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, ACCESS_LOG_ROLES, "xem cửa hàng của khách hàng")
+        with database.connect() as conn:
+            rows = conn.execute(
+                "SELECT store_id, name, address FROM control.console_stores(%s, %s)",
+                (principal.staff_id, tenant_id),
+            ).fetchall()
+        if not rows:
+            raise ProblemError(404, "NOT_FOUND", "Tenant not found", "Không tìm thấy khách hàng.")
+        return [row for row in rows if row["store_id"] is not None]
+
+    @app.get("/console/tools", response_model=list[console_models.ConsoleTool])
+    def list_platform_tools(authorization: str | None = Header(default=None)) -> list[dict[str, Any]]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, frozenset({"platform_admin"}), "xem danh mục công cụ")
+        with database.connect() as conn:
+            return conn.execute(
+                "SELECT tool_id, description, input_schema, output_schema, default_provenance, scope, granted_tenant_count FROM control.console_tools(%s)",
+                (principal.staff_id,),
+            ).fetchall()
+
+    @app.get("/console/bots", response_model=list[console_models.ConsoleBot])
+    def list_platform_bots(authorization: str | None = Header(default=None)) -> list[dict[str, Any]]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, frozenset({"platform_admin"}), "xem danh mục trợ lý")
+        with database.connect() as conn:
+            return conn.execute(
+                "SELECT bot_id, name, enabled, archived, active_version, tenant_bot_count FROM control.console_bots(%s)",
+                (principal.staff_id,),
+            ).fetchall()
+
+    @app.get("/console/model-configs", response_model=list[console_models.ConsoleModelConfig])
+    def list_platform_model_configs(authorization: str | None = Header(default=None)) -> list[dict[str, Any]]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, frozenset({"platform_admin"}), "xem cấu hình mô hình")
+        with database.connect(role="staff") as conn:
+            return conn.execute(
+                "SELECT purpose, primary_model, fallback_model, max_tokens, timeout_s FROM control.model_configs ORDER BY purpose"
+            ).fetchall()
+
+    @app.get("/console/tool-grants", response_model=console_models.ConsoleToolGrantPage)
+    def list_platform_tool_grants(
+        tenant_id: str | None = Query(default=None),
+        tool_id: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, frozenset({"platform_admin"}), "xem quyền sử dụng công cụ")
+        cur_ts, cur_id = _decode_cursor(cursor) if cursor else (None, None)
+        with database.connect() as conn:
+            rows = conn.execute(
+                "SELECT grant_id, tenant_id, tenant_name, tool_id, enabled, created_at FROM control.console_tool_grants(%s, %s, %s, %s, %s, %s)",
+                (principal.staff_id, tenant_id, tool_id, cur_ts, cur_id, limit + 1),
+            ).fetchall()
+        return {
+            "items": rows[:limit],
+            "next_cursor": _encode_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["grant_id"])
+            if len(rows) > limit else None,
+        }
+
+    @app.get("/console/bots/{bot_id}/metrics", response_model=console_models.ConsoleBotMetrics)
+    def get_platform_bot_metrics(
+        bot_id: str,
+        window_days: int | None = Query(default=None, ge=1),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, frozenset({"platform_admin"}), "xem chất lượng trợ lý")
+        days = window_days if window_days is not None else cfg.console_metrics_window_days
+        now = business_clock.now()
+        try:
+            start = now - timedelta(days=days)
+        except OverflowError as exc:
+            raise ProblemError(400, "VALIDATION_FAILED", "Invalid window", "Khoảng thời gian không hợp lệ.") from exc
+        with database.connect() as conn:
+            row = conn.execute(
+                "SELECT jobs, green, yellow, red FROM control.console_bot_metrics(%s, %s, %s, %s)",
+                (principal.staff_id, bot_id, start, now),
+            ).fetchone()
+        if row is None:
+            raise ProblemError(404, "NOT_FOUND", "Bot not found", "Không tìm thấy trợ lý.")
+        return {
+            "window_days": days,
+            "jobs": row["jobs"],
+            "findings_by_severity": {severity: row[severity] for severity in ("green", "yellow", "red")},
+            "timeout_rate": None,
+            "invalid_output_rate": None,
+            "false_alarm_rate": None,
+        }
+
+    @app.get("/console/policies", response_model=console_models.ConsolePolicies)
+    def get_platform_policies(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        _authenticate(authorization)
+        with database.connect(role="staff") as conn:
+            row = conn.execute(
+                "SELECT value FROM control.policies WHERE kind = 'platform_limits' AND status = 'active' ORDER BY updated_at DESC, policy_id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Platform limits unavailable", "Không tải được trần nền tảng, vui lòng thử lại.")
+            limits = row["value"]
+            switches = conn.execute(
+                "SELECT policy_id, scope, status, engaged_at FROM control.policies WHERE kind = 'kill_switch' AND status = 'engaged' ORDER BY engaged_at DESC, policy_id DESC"
+            ).fetchall()
+        return {
+            "platform_limits": {key: limits[key] for key in ("auto_pay_per_invoice_vnd", "auto_pay_per_day_vnd", "updated_at")},
+            "kill_switches": switches,
+        }
 
     return app
 

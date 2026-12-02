@@ -5,10 +5,10 @@ import { hasRole, type StaffRole, type StaffSession } from './api/types'
 import { cn } from './lib/cn'
 import { alertTitle, persona } from './lib/labels'
 
-export type Page = 'home' | 'alerts' | 'cases' | 'cross' | 'kill' | 'evidence' | 'access'
+export type Page = 'home' | 'alerts' | 'cases' | 'cross' | 'kill' | 'evidence' | 'access' | 'platform'
 export type Route = { page: Page; id?: string }
 
-// C1-C3 scope (30/11 decision): Platform (§6) and Incidents (§7) remain hidden until backed.
+// Platform GETs are available for the demo; Incidents remain on the roadmap.
 type NavItem = { page: Page; label: string; icon: LucideIcon; roles: StaffRole[]; hint: string }
 const ALL: StaffRole[] = ['risk_analyst', 'risk_lead', 'support_agent', 'platform_admin']
 const RISK: StaffRole[] = ['risk_analyst', 'risk_lead']
@@ -32,6 +32,7 @@ export const NAV: { group: string | null; items: NavItem[] }[] = [
       { page: 'access', label: 'Nhật ký truy cập', icon: ClipboardList, roles: ACCESS_LOG, hint: 'Theo dõi mọi lượt tra bằng chứng CSKH theo mã ticket và người thực hiện' },
     ],
   },
+  { group: 'Quản trị', items: [{ page: 'platform', label: 'Nền tảng', icon: Network, roles: ACCESS_LOG, hint: 'Xem khách hàng, cửa hàng và cấu hình nền tảng chỉ đọc' }] },
 ]
 export const allowedPage = (roles: StaffRole[], page: Page) => NAV.some((g) => g.items.some((i) => i.page === page && i.roles.some((r) => roles.includes(r))))
 export const navItem = (page: Page) => NAV.flatMap((g) => g.items).find((i) => i.page === page)!

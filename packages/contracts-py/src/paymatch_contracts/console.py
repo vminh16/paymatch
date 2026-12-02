@@ -3,10 +3,184 @@
 from __future__ import annotations
 
 from datetime import date
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Annotated, Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+
+class MandateMode(Enum):
+    review_only = 'review_only'
+    ask_first = 'ask_first'
+    auto_pay = 'auto_pay'
+    NoneType_None = None
+
+
+class ConsoleTenant(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tenant_id: str
+    name: str
+    created_at: AwareDatetime
+    mandate_mode: MandateMode | None
+
+
+class ConsoleStore(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    store_id: str
+    name: str
+    address: str
+
+
+class DefaultProvenance(StrEnum):
+    trusted = 'trusted'
+    untrusted = 'untrusted'
+
+
+class ConsoleTool(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    tool_id: str
+    description: str
+    input_schema: dict[str, Any]
+    output_schema: dict[str, Any]
+    default_provenance: DefaultProvenance
+    scope: str
+    granted_tenant_count: Annotated[int, Field(ge=0)]
+
+
+class ConsoleToolGrant(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    grant_id: str
+    tenant_id: str
+    tenant_name: str
+    tool_id: str
+    enabled: bool
+    created_at: AwareDatetime
+
+
+class ConsoleBot(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    bot_id: str
+    name: str | None
+    enabled: bool
+    archived: bool
+    active_version: Annotated[int | None, Field(ge=0)]
+    tenant_bot_count: Annotated[int | None, Field(ge=0)]
+
+
+class FindingsBySeverity(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    green: Annotated[int, Field(ge=0)]
+    yellow: Annotated[int, Field(ge=0)]
+    red: Annotated[int, Field(ge=0)]
+
+
+class ConsoleBotMetrics(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    window_days: Annotated[int, Field(ge=1)]
+    jobs: Annotated[int, Field(ge=0)]
+    findings_by_severity: FindingsBySeverity
+    timeout_rate: Annotated[float | None, Field(ge=0.0, le=1.0)]
+    invalid_output_rate: Annotated[float | None, Field(ge=0.0, le=1.0)]
+    false_alarm_rate: Annotated[float | None, Field(ge=0.0, le=1.0)]
+
+
+class Purpose(StrEnum):
+    bot = 'bot'
+    brief = 'brief'
+
+
+class ConsoleModelConfig(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purpose: Purpose
+    primary_model: str
+    fallback_model: str
+    max_tokens: Annotated[int, Field(ge=1)]
+    timeout_s: Annotated[int, Field(ge=1)]
+
+
+class Scope(StrEnum):
+    indicator = 'indicator'
+    tenant = 'tenant'
+    bot = 'bot'
+    tool = 'tool'
+    auto_pay_global = 'auto_pay_global'
+
+
+class Status(StrEnum):
+    engaged = 'engaged'
+
+
+class KillSwitch(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    policy_id: str
+    scope: Scope
+    status: Status
+    engaged_at: AwareDatetime | None
+
+
+type MoneyVnd = Annotated[
+    int,
+    Field(
+        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
+        ge=0,
+        le=9007199254740991,
+        title='MoneyVnd',
+    ),
+]
+
+
+type Timestamp = Annotated[
+    AwareDatetime,
+    Field(
+        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
+        title='Timestamp',
+    ),
+]
+
+
+class ConsoleTenantPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[ConsoleTenant]
+    next_cursor: str | None
+
+
+class ConsoleToolGrantPage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    items: list[ConsoleToolGrant]
+    next_cursor: str | None
 
 
 class HealthStatus(BaseModel):
@@ -43,13 +217,14 @@ class CreateStaffSessionRequest(BaseModel):
     sso_token: Annotated[str, Field(min_length=1)]
 
 
-type Timestamp = Annotated[
-    AwareDatetime,
-    Field(
-        description='Thời điểm RFC 3339 có múi giờ (ví dụ 2026-11-26T09:15:00+07:00).',
-        title='Timestamp',
-    ),
-]
+class StaffSessionResponse(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    staff_jwt: Annotated[str, Field(min_length=1)]
+    expires_at: Timestamp
+    staff: StaffProfile
 
 
 class AlertStatus(StrEnum):
@@ -202,7 +377,7 @@ class KillSwitchReleaseRequest(BaseModel):
     decided_at: Timestamp | None
 
 
-class KillSwitch(BaseModel):
+class KillSwitch1(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
@@ -227,7 +402,7 @@ class KillSwitchPage(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    items: list[KillSwitch]
+    items: list[KillSwitch1]
     next_cursor: str | None
 
 
@@ -380,15 +555,21 @@ class CloseCaseRequest(BaseModel):
     note: Annotated[str, Field(min_length=1)]
 
 
-type MoneyVnd = Annotated[
-    int,
-    Field(
-        description='Số tiền VND không âm (integer trong khoảng safe integer [0, 9007199254740991], đơn vị đồng).',
-        ge=0,
-        le=9007199254740991,
-        title='MoneyVnd',
-    ),
-]
+class EvidencePaymentIntent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    payment_intent_id: str
+    status: str
+    channel: str
+    amount_vnd: MoneyVnd
+    payee_account_masked: str | None = None
+    rail_txn_id: str | None = None
+    failure_code: str | None = None
+    transfer_memo: str | None = None
+    settled_at: Timestamp | None = None
+    created_at: Timestamp | None = None
 
 
 class DocumentFormat(StrEnum):
@@ -520,14 +701,14 @@ class AccessLogPage(BaseModel):
     next_cursor: str | None
 
 
-class StaffSessionResponse(BaseModel):
+class PlatformLimits(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
         populate_by_name=True,
     )
-    staff_jwt: Annotated[str, Field(min_length=1)]
-    expires_at: Timestamp
-    staff: StaffProfile
+    auto_pay_per_invoice_vnd: MoneyVnd
+    auto_pay_per_day_vnd: MoneyVnd
+    updated_at: Timestamp
 
 
 class Indicator(BaseModel):
@@ -637,23 +818,6 @@ class CaseDetail(BaseModel):
     indicators: list[Indicator]
 
 
-class EvidencePaymentIntent(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-        populate_by_name=True,
-    )
-    payment_intent_id: str
-    status: str
-    channel: str
-    amount_vnd: MoneyVnd
-    payee_account_masked: str | None = None
-    rail_txn_id: str | None = None
-    failure_code: str | None = None
-    transfer_memo: str | None = None
-    settled_at: Timestamp | None = None
-    created_at: Timestamp | None = None
-
-
 class EvidenceInvoice(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -703,3 +867,12 @@ class EvidenceChain(BaseModel):
     tool_calls: list[EvidenceToolCall]
     trace_id: str | None
     approval: EvidenceApproval | None
+
+
+class ConsolePolicies(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    platform_limits: PlatformLimits
+    kill_switches: list[KillSwitch]

@@ -1,6 +1,6 @@
 # Console API (`/console/*`, cổng 8002)
 
-Trạng thái: **v0.4 (30/11/2026)**, cập nhật theo quyết định mở rộng phạm vi v1 sang C1–C3 (T14). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C3: §1 Phiên, §2 Cảnh báo & case / chặn cứng, §3 Cảnh báo chéo, §4 Kill switch, §5 Tra bằng chứng CSKH & nhật ký truy cập). Các phần Nền tảng (§6) và Sự cố agent (§7) vẫn ở **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
+Trạng thái: **v0.4 (30/11/2026)**, cập nhật theo quyết định mở rộng phạm vi v1 sang C1–C3 (T14). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C3: §1 Phiên, §2 Cảnh báo & case / chặn cứng, §3 Cảnh báo chéo, §4 Kill switch, §5 Tra bằng chứng CSKH & nhật ký truy cập). Nền tảng (§6) mở các GET chỉ đọc cho demo; thao tác ghi và Sự cố agent (§7) vẫn ở **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
 
 Mọi endpoint cần `Authorization: Bearer <staff_jwt>`. Vai nhân viên (`staff_roles`): **RA** = `risk_analyst`, **RL** = `risk_lead`, **CS** = `support_agent`, **PA** = `platform_admin`. Console **không có endpoint nào đọc danh sách hóa đơn của tenant**; chỉ tra bằng chứng theo ticket (§5).
 
@@ -64,21 +64,32 @@ Mọi endpoint ở đây bắt buộc header `X-Ticket-Id` theo định dạng `
 | GET | `/console/evidence/documents/{document_id}` | CS RL | bản **đã che** của file gốc (số TK, SĐT, CCCD, email thay bằng `***`) kèm `sha256` của bản gốc để đối chiếu. Chỉ khi `document_id` nằm trong một `EvidenceChain` đã tra với cùng ticket trong 1 giờ. Xem bản không che: lộ trình (break-glass) |
 | GET | `/console/access-log` | RL PA | lọc `staff_id`, `ticket_id`, `from`, `to` |
 
-## 6. Nền tảng *(lộ trình)*
+## 6. Nền tảng (GET chỉ đọc cho demo)
 
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
 | GET | `/console/tenants` | PA RL | trang `{tenant_id, name, created_at, mandate_mode}` |
+| GET | `/console/tenants/{tenant_id}/stores` | PA RL | `[{store_id, name, address}]`; tenant không tồn tại → 404 |
 | GET | `/console/tools` | PA | `[ToolDefinition]` + `granted_tenant_count` |
 | GET | `/console/tool-grants` | PA | lọc `tenant_id`, `tool_id` |
-| POST | `/console/tool-grants` | PA | `{tenant_id, tool_id}` → `201` |
-| POST | `/console/tool-grants/{grant_id}:revoke` | PA | `{reason}` → grant `revoked` (không xóa cứng). Bot tenant đang dùng tool → bot `disabled` |
+| POST *(lộ trình)* | `/console/tool-grants` | PA | `{tenant_id, tool_id}` → `201` |
+| POST *(lộ trình)* | `/console/tool-grants/{grant_id}:revoke` | PA | `{reason}` → grant `revoked` (không xóa cứng). Bot tenant đang dùng tool → bot `disabled` |
 | GET | `/console/bots` | PA | bot hệ thống + thống kê bot tenant theo template |
 | GET | `/console/bots/{bot_id}/metrics` | PA | `{window_days, jobs, findings_by_severity, timeout_rate, invalid_output_rate, false_alarm_rate \| null}` |
 | GET | `/console/model-configs` | PA | `[{purpose: bot \| brief, primary_model, fallback_model, max_tokens, timeout_s}]` |
-| PATCH | `/console/model-configs/{purpose}` | PA | merge patch, `If-Match` bắt buộc |
+| PATCH *(lộ trình)* | `/console/model-configs/{purpose}` | PA | merge patch, `If-Match` bắt buộc |
 | GET | `/console/policies` | mọi vai | `PlatformLimits` + kill switch đang bật |
-| GET | `/console/jobs/{job_id}/trace` | PA RL | `{trace_id, spans: [{name, bot_id, tool_id, started_at, duration_ms, status}], tool_calls: [{tool_call_id, tool_id, provenance}]}` (không có nội dung dữ liệu) |
+| GET *(lộ trình)* | `/console/jobs/{job_id}/trace` | PA RL | `{trace_id, spans: [{name, bot_id, tool_id, started_at, duration_ms, status}], tool_calls: [{tool_call_id, tool_id, provenance}]}` (không có nội dung dữ liệu) |
+
+Console vẫn **không đọc hóa đơn tenant**. Chỉ GET trong mục này được mở; không cấp/thu quyền, sửa model hay rollback bot.
+
+- `core.stores` không có cột `status`, nên không trả hoặc suy đoán trạng thái cửa hàng. Tool không có cột `name`: dùng `description` làm tên đọc được.
+- Tenant phân trang `{items, next_cursor}` bằng `cursor`, `limit` (mặc định 50, tối đa 200), thứ tự `created_at DESC, tenant_id DESC` như alerts; `mandate_mode` lấy mandate có version lớn nhất, chưa có → `null`.
+- Tool trả đúng `ToolDefinition` và `granted_tenant_count` (đếm tenant có grant `enabled`). Grant trả trang `{grant_id, tenant_id, tenant_name, tool_id, enabled, created_at}`, lọc `tenant_id`, `tool_id`, sắp `created_at DESC, grant_id DESC`.
+- Bot trả `[{bot_id, name, enabled, archived, active_version, tenant_bot_count}]`: bot hệ thống, tên từ manifest bản active (thiếu tên → `null`), `tenant_bot_count = null` vì DB chưa lưu liên kết template của bot tenant; không suy đoán từ tên hoặc định danh.
+- Metrics nhận `window_days` tùy chọn (số ngày dương; mặc định cấu hình `CONSOLE_METRICS_WINDOW_DAYS=30`). Khung `[now - window_days, now]` theo đồng hồ nghiệp vụ. `jobs` đếm job phân biệt có finding của bot; `findings_by_severity` đếm finding theo màu, chỉ attempt hiện tại, không superseded. Không đủ dữ liệu gắn lỗi với bot và không có nhãn báo nhầm đã xác minh: `timeout_rate`, `invalid_output_rate`, `false_alarm_rate` trả `null`.
+- Policies trả `{platform_limits: PlatformLimits, kill_switches: [{policy_id, scope, status, engaged_at}]}` đang engaged; thiếu trần → 503, không thay bằng 0. Không trả target, lý do tự do hay cấu hình ngoài allowlist.
+- Các GET thông thường như alerts không ghi access log; các GET nền tảng dùng cùng quy ước. Hàm `SECURITY DEFINER` chỉ cấp `EXECUTE` cho login `console_api`, kiểm vai staff và chỉ trả trường allowlist; staff vẫn không đọc trực tiếp bảng tenant, bot, grant hoặc hóa đơn.
 
 Sửa trần nền tảng (`PlatformLimits`) không có trong v1: giá trị nạp từ seed.
 

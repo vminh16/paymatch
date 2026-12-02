@@ -87,7 +87,7 @@ T19 (01/12/2026): Người bán chưa có danh bạ được chủ chuỗi thêm
 |---|---|
 | Ingest XML; 6 bot; Gate (3 kênh, mandate, duyệt từng/hàng loạt); sim-world | Ingest ảnh/PDF bằng model đọc tài liệu (v1: nhận file, gắn `NON_XML_SOURCE`, không trích tự động) |
 | Bot người dùng tạo **qua form**, manifest + duyệt, kiến trúc plugin | Tạo bot qua chat; marketplace template; shadow mode |
-| Console MoMo (C1–C3): phiên đăng nhập, luồng cảnh báo (ẩn danh cửa hàng), case & chặn cứng (maker-checker + danh sách chính thức SIMO), cảnh báo chéo (1 người phát, 2 người gỡ qua case), kill switch (1 người bật bởi RA/RL, 2 người gỡ bởi RL khác maker), tra bằng chứng CSKH theo mã ticket `^CS-\d{8}-\d{4}$` (che PII, chứng từ che kèm sha256 trong 1 giờ) và nhật ký truy cập | Quản trị nền tảng (§6), sự cố agent (§7), gom cụm, chấm điểm, đồ thị thực thể, báo cáo SIMO, RBAC đầy đủ, break-glass |
+| Console MoMo (C1–C3): phiên đăng nhập, luồng cảnh báo (ẩn danh cửa hàng), case & chặn cứng (maker-checker + danh sách chính thức SIMO), cảnh báo chéo (1 người phát, 2 người gỡ qua case), kill switch (1 người bật bởi RA/RL, 2 người gỡ bởi RL khác maker), tra bằng chứng CSKH theo mã ticket `^CS-\d{8}-\d{4}$` (che PII, chứng từ che kèm sha256 trong 1 giờ) và nhật ký truy cập | Thao tác ghi quản trị nền tảng (§6), sự cố agent (§7), gom cụm, chấm điểm, đồ thị thực thể, báo cáo SIMO, RBAC đầy đủ, break-glass |
 | Frontend: hàng chờ duyệt + thẻ duyệt 5 dòng; **hỏi đáp cơ bản với trợ lý**; console tối thiểu; nút reset demo | Memory của bot; đối soát ledger với rail (F10) |
 | Hóa đơn điều chỉnh giảm / tổng ≤ 0: không chi (`no_payment_due`), báo chủ chuỗi tự xử lý | Sổ "NCC nợ lại" và tự trừ số điều chỉnh vào hóa đơn gốc / hóa đơn kế tiếp (có duyệt, có biên bản bù trừ công nợ) |
 | Eval 36 ca × 3 cấu hình; `merchant-api`/`console-api`/`internal-api` là ba container cùng image | Scale ngang từng tiến trình theo tải |
@@ -128,3 +128,5 @@ Ghi lại khi chạy agent thật lần đầu. Ưu tiên hiện tại là sửa
 - lập kế hoạch chi: xếp ngày chi theo dòng tiền và hạn trả (hiện chỉ có `proposed_pay_on` của treasury);
 - lập kế hoạch nhập hàng: gợi ý đặt hàng từ tiêu hao và phiếu nhập;
 - chấm điểm NCC (giao đủ, đúng giá, đúng hạn) và báo cáo xu hướng giá.
+
+T17 (02/12/2026): mở các GET nền tảng chỉ đọc theo Console API §6 cho demo; thao tác ghi và trace vẫn ở lộ trình. Console không đọc danh sách hóa đơn tenant.
