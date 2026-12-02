@@ -1,5 +1,6 @@
 // E2E data rules (T12b): the config runs every spec serially (workers=1, fullyParallel=false). global.setup.ts resets the
-// demo once before the run; no spec resets on its own except the demo dock reset test. Each spec
+// demo before the run. The financial specs also restore the demo state around tests that use the
+// business clock or the daily auto-pay budget. Each spec
 // sends its OWN sim-world template (no two specs share one), because sending a template again returns the same invoice,
 // and follows only the invoice ids that send returned.
 import { randomInt, randomUUID } from 'node:crypto'
@@ -17,6 +18,16 @@ export const ACCOUNTS = { owner: 'Nguyễn Thị Lan', accountant: 'Trần Thu T
 const TYPED_SIGN_IN: Partial<Record<keyof typeof ACCOUNTS, string>> = { accountant: '0901000002', manager: '0901000019' }
 export const DEMO_PASSWORD = 'demo1234'
 export const SAMPLE_ACCOUNTS = ['Nguyễn Thị Lan', 'Lê Quốc Cường']
+export const consoleUrl = process.env.CONSOLE_API_URL ?? 'http://localhost:8002'
+
+export async function consoleAuth(page: Page) {
+  // Trần Minh Quân, the demo risk analyst from sim-world identity.json.
+  const sso = await page.request.post('/sim/identity/staff-tokens', { data: { staff_id: 'stf_01M88AJW8RJ1TCEHH0JBCXPD34' } })
+  await expect(sso).toBeOK()
+  const session = await page.request.post(`${consoleUrl}/console/auth/session`, { data: { sso_token: (await sso.json()).sso_token } })
+  await expect(session).toBeOK()
+  return { Authorization: `Bearer ${(await session.json()).staff_jwt}` }
+}
 
 export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png` })
 
@@ -154,12 +165,21 @@ export async function expectLiveInvestigation(page: Page) {
 }
 
 // Step-up form: demo mode prints the OTP under the input ("Môi trường thử: mã là 123456").
-export async function stepUp(page: Page, scope = page.locator('body')) {
+export async function stepUp(page: Page, scope = page.locator('body'), checkWrongCode = false) {
   const hint = scope.getByText(/Môi trường thử: mã là/)
   await expect(hint).toBeVisible()
   const otp = (await hint.innerText()).match(/\d{6}/)![0]
-  await scope.getByLabel('Mã OTP gửi tới số của chủ chuỗi').fill(otp)
-  await scope.getByRole('button', { name: 'Xác nhận' }).click()
+  const input = scope.getByLabel('Mã OTP gửi tới số của chủ chuỗi')
+  const confirm = scope.getByRole('button', { name: 'Xác nhận', exact: true })
+  if (checkWrongCode) {
+    const rejected = page.waitForResponse((response) => /\/sim\/identity\/step-up-challenges\/[^/]+:verify$/.test(new URL(response.url()).pathname))
+    await input.fill(otp === '000000' ? '111111' : '000000')
+    await confirm.click()
+    expect((await rejected).status()).toBe(403)
+    await expect(scope.getByRole('alert')).toHaveText('Xác thực chưa được chấp nhận. Hãy xác thực lại.')
+  }
+  await input.fill(otp)
+  await confirm.click()
 }
 
 export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true })
@@ -226,7 +246,7 @@ export async function scenario(page: Page, templateId: string): Promise<ApiInvoi
   return items
 }
 
-// Demo reset (decision 12a): wipes the tenant's invoices back to the seed. Only global.setup.ts calls it, once per run.
+// Demo reset (decision 12a): global setup and isolated financial scenarios restore the seeded tenant.
 export async function resetDemo(page: Page) {
   const reset = await page.request.post('/m/demo:reset', { headers: { Authorization: `Bearer ${await jwtOf(page)}`, 'Idempotency-Key': randomUUID() }, data: {} })
   expect(reset.ok(), `demo reset -> ${reset.status()}`).toBeTruthy()
@@ -240,15 +260,22 @@ export async function freshScenario(page: Page, templateId: string, usable: (i: 
   return found!
 }
 
-// Signs a new mandate version with only the mode changed, through the owner's mandate screen and OTP.
-export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_first' | 'auto_pay') {
+// Sign a real mandate through the owner's UI so the Gate sees the same policy as the agent.
+export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_first' | 'auto_pay', { onlyVendor, checkWrongCode = false }: { onlyVendor?: string; checkWrongCode?: boolean } = {}) {
   const label = { auto_pay: 'Tự chi trong hạn mức', ask_first: 'Hỏi trước khi chi', review_only: 'Chỉ đối soát' }[mode]
   const panel = await railPanel(page, 'Quy tắc chi tiền')
   await panel.getByRole('button', { name: 'Sửa quy tắc, mở lại tự chi' }).click()
   const pane = rightPane(page, 'Quy tắc chi tiền')
   await pane.getByText(label, { exact: true }).click()
+  if (onlyVendor) {
+    const vendor = pane.getByRole('checkbox', { name: onlyVendor, exact: true })
+    await expect(vendor).toBeVisible()
+    const selectedVendors = pane.locator('input[type="checkbox"]:checked')
+    while (await selectedVendors.count()) await selectedVendors.first().uncheck()
+    await vendor.check()
+  }
   await pane.getByRole('button', { name: /Xác thực và lưu phiên bản/ }).click()
-  await stepUp(page, pane)
+  await stepUp(page, pane, checkWrongCode)
   await expect(pane.getByRole('status')).toHaveText(/Đã lưu phiên bản \d+\./)
 }
 

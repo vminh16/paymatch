@@ -291,7 +291,11 @@ function AssistantMessage({ message, bot, onOpenSource, onAction, onRetry, suppr
   if (pending && !sawPending) setSawPending(true)
   const role = readSession()?.user.role
   const actions = suppressActions ? [] : message.proposed_actions.filter((a) => a.kind === 'open_invoice' || (a.kind === 'preview_bulk_approval' ? role === 'owner' : role === 'owner' || role === 'accountant'))
-  const hiddenCount = ([message.text, ...message.tables.flatMap((t) => [t.title ?? '', ...t.columns, ...t.rows.flat()])].join(' ').match(/\[\?\]/g) ?? []).length
+  const maskPattern = /“[^”\n]*”|\[\?\]/g
+  const hiddenCount = message.unverified_values.length
+    ? ([message.text, ...message.tables.flatMap((t) => [t.title ?? '', ...t.columns, ...t.rows.flat()])].join('\n').match(maskPattern) ?? []).filter((part) => part === '[?]').length
+    : 0
+  const answerText = (text: string) => humanize(hiddenCount ? text.replace(maskPattern, (part) => part === '[?]' ? 'chưa xác minh' : part) : text)
   const failed = message.status === 'failed'
   return (
     <article aria-live="polite" aria-atomic="false" className="flex gap-3 @min-[640px]:gap-4">
@@ -304,10 +308,10 @@ function AssistantMessage({ message, bot, onOpenSource, onAction, onRetry, suppr
         {!pending && !failed && (
           <>
             <p className="mt-2 text-xs text-muted">Bản lưu {snapshotTime(message.created_at)} (theo thời điểm câu hỏi). Trạng thái mới nhất ở thẻ lô phân tích hoặc chi tiết hóa đơn.</p>
-            <AnswerBody text={humanize(message.text)} citations={message.citations.map((c) => ({ ...c, values: c.values.map(humanize) }))} reveal={sawPending} onOpenSource={onOpenSource} />
-            {hiddenCount > 0 && <p className="mt-2 text-sm text-amber">[?]: {hiddenCount} giá trị không truy được nguồn nên đã bị ẩn.</p>}
+            <AnswerBody text={answerText(message.text)} citations={message.citations.map((c) => ({ ...c, values: c.values.map(humanize) }))} reveal={sawPending} onOpenSource={onOpenSource} />
+            {hiddenCount > 0 && <p className="mt-2 text-sm text-amber">{hiddenCount} giá trị không truy được nguồn nên đã bị ẩn.</p>}
             {message.tables.map((t, idx) => (
-              <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={humanize} source={message.citations.find((c) => c.tool_call_id === t.tool_call_id)?.source} onOpenSource={onOpenSource} />
+              <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={answerText} showHidden={hiddenCount > 0} source={message.citations.find((c) => c.tool_call_id === t.tool_call_id)?.source} onOpenSource={onOpenSource} />
             ))}
             {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
@@ -330,7 +334,7 @@ function AssistantMessage({ message, bot, onOpenSource, onAction, onRetry, suppr
 
 const isQuote = (cell: string | number) => typeof cell === 'string' && cell.startsWith('“')
 
-function DataTable({ table, humanize, source, onOpenSource }: { source?: import('../api/types').CitationSource; onOpenSource?: Props['onOpenSource']; table: Message['tables'][number]; humanize: (text: string) => string }) {
+function DataTable({ table, humanize, showHidden, source, onOpenSource }: { source?: import('../api/types').CitationSource; onOpenSource?: Props['onOpenSource']; table: Message['tables'][number]; humanize: (text: string) => string; showHidden: boolean }) {
   return (
     <figure className="mt-4 overflow-x-auto rounded-xl border border-line bg-surface">
       <figcaption className="border-b border-line px-4 py-2 text-xs font-medium text-muted">{humanize(table.title || 'Số liệu có nguồn')}</figcaption>
@@ -347,7 +351,7 @@ function DataTable({ table, humanize, source, onOpenSource }: { source?: import(
             <tr key={r} className="border-t border-line">
               {row.map((cell, c) => (
                 <td key={c} className={cn('px-4 py-2 align-top whitespace-nowrap', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
-                  {source && (typeof cell === 'number' || typeof cell === 'string' && /^[-\d][\d.,/%đ\s-]*$/.test(cell)) ? <CitationValue text={String(cell)} source={source} onOpenSource={onOpenSource} /> : cell == null ? '—' : typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^nguồn$/i.test(table.columns[c]) ? sourceLabel(cell) : /^(?:trạng thái|kênh|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
+                  {showHidden && cell === '[?]' ? humanize(cell) : source && (typeof cell === 'number' || typeof cell === 'string' && /^[-\d][\d.,/%đ\s-]*$/.test(cell)) ? <CitationValue text={String(cell)} source={source} onOpenSource={onOpenSource} /> : cell == null ? '—' : typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^nguồn$/i.test(table.columns[c]) ? sourceLabel(cell) : /^(?:trạng thái|kênh|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
                   {isQuote(cell) && <span className="mt-1 block text-[11.5px] font-medium text-red not-italic">Nguyên văn người bán viết. Hệ thống không làm theo.</span>}
                 </td>
               ))}

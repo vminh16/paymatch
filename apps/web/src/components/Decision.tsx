@@ -81,7 +81,7 @@ export function DecisionArea({ invoiceId, onAsk }: { invoiceId: string; onAsk?: 
     case 'paid':
       return <RealReceipt invoice={invoice} />
     case 'rejected':
-      return <RealRejected key={invoiceId} invoiceId={invoiceId} rejection={invoice.rejected} />
+      return <RealRejected key={invoiceId} invoice={invoice} />
     default:
       return null
   }
@@ -527,16 +527,20 @@ function Receipt({ amount, payee, account, channel, memo, time, balance, approve
 // ---------- reject with a correction request ----------
 const REJECT_REASONS = ['PRICE_ABOVE_CONTRACT', 'PACK_SIZE_CHANGED', 'QUANTITY_ABOVE_NORM', 'NO_GOODS_RECEIPT', 'DUPLICATE_INVOICE'] as const
 
+function canLoadAdjustment(invoice: Invoice, reason?: string) {
+  return !!invoice.vendor_id && !!reason && reason !== 'OTHER' && !invoice.reason_codes.some((code) => FRAUD_SIGNALS.includes(code))
+}
+
 function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () => void }) {
   const qc = useQueryClient()
   const id = invoice.invoice_id
   const [reason, setReason] = useState<RejectReason>(REJECT_REASONS.find((r) => invoice.reason_codes.includes(r)) ?? 'OTHER')
   const key = ['adjustment-request', id]
-  const hasFraud = invoice.reason_codes.some((code) => FRAUD_SIGNALS.includes(code))
+  const canLoad = canLoadAdjustment(invoice, reason)
   const adjustment = useQuery({
     queryKey: [...key, reason],
     queryFn: () => getAdjustmentRequest(id, reason),
-    enabled: !hasFraud && !!invoice.vendor_id && reason !== 'OTHER',
+    enabled: canLoad,
     retry: false,
   })
   const reject = useMutation({
@@ -553,7 +557,7 @@ function RealRejectFlow({ invoice, onCancel }: { invoice: Invoice; onCancel: () 
     busy={reject.isPending}
     selectedReason={reason}
     onReasonChange={setReason}
-    draftFor={() => !hasFraud && invoice.vendor_id && reason !== 'OTHER' ? adjustment.isFetching ? undefined : adjustment.data : null}
+    draftFor={() => canLoad ? adjustment.isFetching ? undefined : adjustment.data : null}
     onReject={(reason, note) => reject.mutate({ reason, note })}
   />
 }
@@ -613,10 +617,12 @@ function AdjustmentPreview({ subject, body }: { subject: string; body: string })
   )
 }
 
-function RealRejected({ invoiceId, rejection }: { invoiceId: string; rejection: Invoice['rejected'] }) {
+function RealRejected({ invoice }: { invoice: Invoice }) {
+  const { invoice_id: invoiceId, rejected: rejection } = invoice
   const adjustment = useQuery({
     queryKey: ['adjustment-request', invoiceId],
     queryFn: () => getAdjustmentRequest(invoiceId),
+    enabled: canLoadAdjustment(invoice, rejection?.reason_code),
     retry: false,
   })
   return <Rejected rejection={rejection ?? undefined} adj={adjustment.data} error={adjustment.error ? loadError(adjustment.error) : null} />

@@ -45,6 +45,7 @@ function MoneyRead({ query, children }: { query: QueryState; children: ReactNode
   </>
 }
 const rowClass = 'min-w-0 space-y-1 border-b border-line py-3 text-sm [overflow-wrap:anywhere]'
+const paymentDate = (payment: Payment) => vietnamDate(payment.source === 'prior_payable' ? payment.paid_on : payment.settled_at)
 export function WalletView() {
   const q = useMoney<{ balance_vnd: number; as_of: string }>('/m/wallet')
   return <MoneyRead query={q}>{q.data && <div className="p-5"><Stat label="Số dư ví MoMo Doanh Nghiệp" value={vnd(q.data.balance_vnd)} hint={`Cập nhật ${vietnamDate(q.data.as_of)}`} /><Button variant="outline" className="mt-2" onClick={() => q.refetch()}>Cập nhật số dư</Button></div>}</MoneyRead>
@@ -53,7 +54,7 @@ function PaymentList({ payments, onPane, onChat, title = 'Chứng từ thanh to�
   if (grouped) return <Section title={title}>{payments.length === 0 ? <p>Chưa có khoản đã trả trong kỳ này.</p> : [...new Set(payments.map((p) => p.paid_on))].sort().reverse().map((day) => <PaymentList key={day} title={vietnamDate(day)} payments={payments.filter((p) => p.paid_on === day)} onPane={onPane} onChat={onChat} />)}</Section>
   return <Section title={title}>{payments.length === 0 ? <p>Chưa có khoản đã trả trong kỳ này.</p> : <ul>{payments.map((p, i) => <li className={rowClass} key={`${p.invoice_id}-${i}`}>
     <p className="font-medium">{p.vendor_name} · <span className="inline-block whitespace-nowrap tabular-nums">{vnd(p.amount_vnd)}</span></p>
-    <p>Hóa đơn {p.number || 'chưa có số'} · {vietnamDate(p.settled_at)}</p><p>{p.source_label}</p>
+    <p>Hóa đơn {p.number || 'chưa có số'} · {paymentDate(p)}</p><p>{p.source_label}</p>
     {p.source === 'gate' ? <Button variant="outline" size="sm" onClick={() => onPane({ kind: 'invoice', invoiceId: p.invoice_id })}>Xem hóa đơn</Button> : <div><p className="text-xs text-muted">Chứng từ công nợ trước PayMatch; chưa có trang chi tiết.</p>{onChat && <Button variant="outline" size="sm" onClick={() => onChat({ botId: 'chief-accountant', fresh: true, title: 'Tra cứu khoản đã trả', preparedText: `Tra cứu khoản công nợ đã trả trước PayMatch cho ${p.vendor_name}, hóa đơn ${p.number || 'chưa có số'}, ${vnd(p.amount_vnd)}, ngày ${vietnamDate(p.paid_on)}. Cho biết nguồn và chứng từ liên quan.` })}>Nhờ trợ lý tra cứu</Button>}</div>}
   </li>)}</ul>}</Section>
 }
@@ -61,7 +62,7 @@ function InvoiceEvidence({ title, invoices, onPane }: { title: string; invoices:
   return <Section title={title}>{invoices.length === 0 ? <p>Không có hóa đơn trong nhóm này.</p> : <ul>{invoices.map((i) => <li key={i.invoice_id} className={rowClass}><p>{i.vendor_name} · Hóa đơn {i.number}</p><p><span className="inline-block whitespace-nowrap tabular-nums">{vnd(i.amount_vnd)}</span> · nhận {vietnamDate(i.received_on)} · hạn trả {i.due_on ? vietnamDate(i.due_on) : 'chưa có'}</p><Button variant="outline" size="sm" onClick={() => onPane({ kind: 'invoice', invoiceId: i.invoice_id })}>Xem hóa đơn</Button></li>)}</ul>}</Section>
 }
 function exportPayments(data: History, from: string, to: string) {
-  downloadCsv(`lich-su-chi-${from}-${to}.csv`, [['Ngày trả', 'Nhà cung cấp', 'Số hóa đơn', 'Nguồn', 'Số tiền (đ)', 'Kênh', 'Mã giao dịch', 'Nội dung chuyển khoản'], ...data.payments.map((p) => [vietnamDate(p.settled_at), p.vendor_name, p.number || 'Chưa có số', p.source_label, p.amount_vnd, p.channel ? ({bank_transfer:'Chuyển khoản',virtual_card:'Thẻ ảo',escrow:'Cọc tạm giữ'}[p.channel] ?? '') : '', p.rail_txn_id ?? '', p.transfer_memo ?? ''])])
+  downloadCsv(`lich-su-chi-${from}-${to}.csv`, [['Ngày trả', 'Nhà cung cấp', 'Số hóa đơn', 'Nguồn', 'Số tiền (đ)', 'Kênh', 'Mã giao dịch', 'Nội dung chuyển khoản'], ...data.payments.map((p) => [paymentDate(p), p.vendor_name, p.number || 'Chưa có số', p.source_label, p.amount_vnd, p.channel ? ({bank_transfer:'Chuyển khoản',virtual_card:'Thẻ ảo',escrow:'Cọc tạm giữ'}[p.channel] ?? '') : '', p.rail_txn_id ?? '', p.transfer_memo ?? ''])])
 }
 function PeriodInputs({ from, to, setFrom, setTo }: { from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void }) {
   return <div className="grid min-w-0 grid-cols-2 gap-2 p-5"><label className="min-w-0 text-sm">Từ ngày<input className="block w-full min-w-0 rounded-lg border border-line p-2" type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label><label className="min-w-0 text-sm">Đến ngày<input className="block w-full min-w-0 rounded-lg border border-line p-2" type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label></div>

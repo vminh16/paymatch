@@ -186,7 +186,7 @@ it.each(['receipt.pdf', 'bill_01M88CMHND5A2ET0YSWY4D3S90.xml'])('hides metadata 
     ? Promise.resolve(new Response(JSON.stringify({items:[{...original,original_filename:filename,received_at:'2026-11-30T02:03:00Z'}],next_cursor:null}))) : fakeFetch(url,init)))
   setup()
   fireEvent.click(railButton('Hóa đơn'))
-  expect(await screen.findByText(/00000412 · Chờ duyệt/)).toBeVisible()
+  await waitFor(() => expect(screen.getByText(/00000412 · Chờ duyệt/)).toBeVisible())
   expect(screen.queryByText(/09:03:00|receipt.pdf|bill_01/)).toBeNull()
 })
 

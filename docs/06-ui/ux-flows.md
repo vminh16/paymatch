@@ -347,3 +347,9 @@ Theo đúng quy tắc *Contract-first* trong `AGENTS.md`, dưới đây là danh
 
 
 T15: Chat đọc ở 16px, khoảng dòng 1.6, rộng khoảng 68ch; giữ cấu trúc đoạn/danh sách/đậm và bảng. Chỉ reveal trả lời mới sau kiểm nguồn, dưới 2.5 giây; reduced motion/lịch sử hiện ngay. Một banner nháp gần nhất kèm số nháp khác; mở Hôm nay không tạo nháp điền sẵn. Liên kết số mở nguồn bên phải hoặc nhãn nguồn ngắn. Trace là danh sách bước thật khi chạy và dòng thu gọn sau trả lời.
+
+## Hiển thị trong demo (02/12/2026)
+
+- Chat hiển thị “chưa xác minh” ở vị trí số liệu bị ẩn, kèm số giá trị không truy được nguồn. Giữ nguyên phần trích nguyên văn và mã đánh dấu `[?]` trong dữ liệu API.
+- Lịch sử chi và CSV dùng ngày thanh toán của công nợ trước PayMatch. Các khoản có biên nhận qua Gate hiển thị thời điểm giao dịch.
+- Màn hóa đơn đã từ chối chỉ tải thư điều chỉnh khi có người bán trong danh bạ và có lý do lưu phù hợp để soạn thư.

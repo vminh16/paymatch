@@ -40,6 +40,8 @@ it('explains every hidden value, removes markup and labels untrusted codes, and 
     ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
   /></QueryClientProvider>)
   expect(screen.getByText(/1 giá trị.*không.*nguồn.*ẩn/i)).toBeInTheDocument()
+  expect(screen.getByText(/giá cao hơn hợp đồng chưa xác minh/)).toBeInTheDocument()
+  expect(screen.queryByText(/\[\?\]/)).toBeNull()
   expect(screen.queryByText('999')).toBeNull()
   expect(screen.getByRole('button', { name: 'Hỏi lại' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Không được hiện' })).toBeNull()
@@ -67,11 +69,13 @@ it('A1 counts only visible placeholders, never rejected citation metadata', () =
   render(<QueryClientProvider client={new QueryClient()}><ChatView
     conversation={{ conversation_id: 'con', user_id: 'usr', title: null, context: null, status: 'open', created_at: '', updated_at: '', messages: [
       { message_id: 'answer', conversation_id: 'con', role: 'assistant', text: 'Đã kiểm tra', status: 'completed', citations: [], unverified_values: ['123', '456'], tables: [], proposed_actions: [], job_id: null, created_at: '' },
-      { message_id: 'table', conversation_id: 'con', role: 'assistant', text: '[?]', status: 'completed', citations: [], unverified_values: ['1', '2', '3', '4'], tables: [{ title: 'Bảng', columns: ['Giá'], rows: [['[?]']], tool_call_id: 't' }], proposed_actions: [], job_id: null, created_at: '' },
+      { message_id: 'table', conversation_id: 'con', role: 'assistant', text: '[?]', status: 'completed', citations: [], unverified_values: ['1', '2', '3', '4'], tables: [{ title: 'Bảng', columns: ['Giá'], rows: [['[?]'], ['“Nguyên văn [?]”']], tool_call_id: 't' }], proposed_actions: [], job_id: null, created_at: '' },
     ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
   /></QueryClientProvider>)
   expect(screen.getAllByText(/giá trị.*ẩn/)).toHaveLength(1)
   expect(screen.getByText(/2 giá trị.*ẩn/)).toBeInTheDocument()
+  expect(screen.getAllByText('chưa xác minh')).toHaveLength(2)
+  expect(screen.getByText('“Nguyên văn [?]”')).toBeInTheDocument()
 })
 
 it('labels duplicate invoice actions using real invoice data and never underlines inside a longer number', async () => {

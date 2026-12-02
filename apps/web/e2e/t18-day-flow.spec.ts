@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { ConversationAnalysis } from '../src/api/analysis'
-import { apiGet, signIn, watchErrors } from './baseline-helpers'
+import type { ApprovalPreview } from '../src/api/decisions'
+import type { ApiInvoice } from '../src/api/invoices'
+import { apiGet, openApprovalPreview, openInvoice, railPanel, rightPane, signIn, signMandateMode, stepUp, watchErrors } from './baseline-helpers'
 
 // Explicit opt-in to a running live worker; normal CI/replay runs never wait for an absent LLM.
 test.skip(process.env.E2E_LIVE_AGENT !== '1', 'Requires live agent; set E2E_LIVE_AGENT=1 on the demo stack')
@@ -10,6 +12,10 @@ test('T18: ask, explicitly start, watch one batch stream, reload and act on real
   test.setTimeout(900_000)
   const errors = watchErrors(page)
   await signIn(page)
+  const inbox = await railPanel(page, 'Hóa đơn')
+  await expect(inbox.getByRole('button', { name: /Chưa phân tích$/ }).first()).toBeVisible()
+  await signMandateMode(page, 'ask_first')
+  await rightPane(page, 'Quy tắc chi tiền').getByRole('button', { name: 'Đóng' }).click()
   const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
   const headers = { Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() }
   // A fresh document avoids another spec owning its result; collection mode is the demo default.
@@ -52,9 +58,38 @@ test('T18: ask, explicitly start, watch one batch stream, reload and act on real
   }, { timeout: 750_000, intervals: [3_000, 5_000] }).toBe(batch.total_count)
   await expect(restored.getByText(`${batch.total_count}/${batch.total_count} xong`)).toBeVisible()
   const state = await apiGet<ConversationAnalysis>(page, path)
-  const row = state.batches.find((b) => b.batch_id === batch.batch_id)!.rows.find((r) => r.invoice_id === invoiceId)!
+  const stored = state.batches.find((b) => b.batch_id === batch.batch_id)!
+  const row = stored.rows.find((r) => r.invoice_id === invoiceId)!
   const item = restored.getByRole('listitem').filter({ hasText: row.vendor_name }).filter({ hasText: row.reason }).first()
   await item.getByRole('button', { name: row.primary_action, exact: true }).click()
-  await expect(page.getByRole('complementary', { name: 'Hóa đơn', exact: true })).toBeVisible()
+  const detail = rightPane(page, 'Hóa đơn')
+  await detail.getByRole('button', { name: /^Truy vết/ }).click()
+  await detail.getByText('Xem bằng chứng', { exact: true }).first().click()
+  await detail.locator(':scope > header').getByRole('button', { name: 'Đóng' }).click()
+
+  await test.step('the owner approves a clean bank transfer and sees a settled receipt', async () => {
+    let selected: { invoice: ApiInvoice; preview: ApprovalPreview } | undefined
+    for (const id of stored.bulk_candidate_invoice_ids) {
+      const invoice = await apiGet<ApiInvoice>(page, `/m/invoices/${id}`)
+      expect(invoice).toMatchObject({ severity: 'green', status: 'pending_approval' })
+      const preview = await apiGet<ApprovalPreview>(page, `/m/invoices/${id}/approval-preview`)
+      if (preview.channel !== 'bank_transfer' || preview.gate_decision === 'DENY' || preview.verification_required) continue
+      selected = { invoice, preview }
+      break
+    }
+    expect(selected, 'the seed has a clean bank transfer waiting for owner approval').toBeTruthy()
+    const { invoice, preview } = selected!
+    const paymentPath = `/m/invoices/${invoice.invoice_id}`
+    const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
+    await openApprovalPreview(pane, preview)
+    await pane.getByText('Trả ngay hôm nay', { exact: true }).click()
+    await pane.getByRole('button', { name: 'Xác thực và duyệt' }).click()
+    const payNow = page.waitForResponse((response) => response.url().endsWith(`${paymentPath}:pay-now`) && response.request().method() === 'POST')
+    await stepUp(page, pane)
+    expect((await payNow).status()).toBe(202)
+    await expect.poll(async () => (await apiGet<ApiInvoice>(page, paymentPath)).status, { timeout: 120_000 }).toBe('paid')
+    expect((await apiGet<ApiInvoice>(page, paymentPath)).payment).toMatchObject({ status: 'settled', channel: 'bank_transfer' })
+    await expect(pane.getByRole('region', { name: 'Biên nhận chi tiền' })).toContainText('Chuyển khoản')
+  })
   errors.expectNone()
 })

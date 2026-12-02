@@ -8,6 +8,7 @@ test.describe.configure({ timeout: 660_000 })
 let invoice: ApiInvoiceSummary
 test.beforeAll(async ({ browser }, info) => {
   // The manager can read a trace but cannot start a tenant-wide analysis batch.
+  test.setTimeout(660_000)
   const owner = await browser.newPage({ baseURL: info.project.use.baseURL })
   try {
     await signIn(owner, 'owner')

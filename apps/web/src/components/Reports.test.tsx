@@ -340,10 +340,13 @@ it('history restores wallet and daily groups and exports source payment metadata
   expect(await screen.findByText('123.456đ')).toBeInTheDocument()
   expect(await screen.findByRole('heading',{name:'30/11/2026'})).toBeInTheDocument()
   expect(screen.getByRole('heading',{name:'29/11/2026'})).toBeInTheDocument()
+  expect(screen.getByText('Hóa đơn 12 · 29/11/2026')).toBeInTheDocument()
+  expect(screen.queryByText(/08:00:00/)).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'Tải sổ chi kỳ này (CSV)'}))
   expect(download.mock.calls[0][1][0]).toEqual(['Ngày trả','Nhà cung cấp','Số hóa đơn','Nguồn','Số tiền (đ)','Kênh','Mã giao dịch','Nội dung chuyển khoản'])
   expect(download.mock.calls[0][1][1].slice(5)).toEqual(['Chuyển khoản','MOMO-real','NCC · 12'])
   expect(download.mock.calls[0][1][2].slice(5)).toEqual(['','',''])
+  expect(download.mock.calls[0][1][2][0]).toBe('29/11/2026')
 })
 
 it('expense reminder and Vietnamese amounts reject garbage clearly without sending a write', async () => {

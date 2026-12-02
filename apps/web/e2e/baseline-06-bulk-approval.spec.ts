@@ -2,18 +2,46 @@ import type { ApprovalQueue, BatchPreview, Mandate } from '../src/api/operations
 import { expect, test } from '@playwright/test'
 import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
 import { EXCLUDED } from '../src/labels'
-import { apiGet, signMandateMode, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, rightPane, scenario, shot, signIn, stepUp } from './baseline-helpers'
+import { apiGet, signMandateMode, openApprovalPreview, openInvoice, openPendingInvoice, railPanel, resetDemo, rightPane, scenario, shot, signIn, stepUp } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 1_320_000 })
 
+test('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
+  await signIn(page)
+  // The analysis command includes the morning batch. EVN may already be settled (Treasury can propose today).
+  // Cancellation is a read/intercept test: select an actual future schedule, without changing another spec's invoice.
+  await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
+  const { today } = await apiGet<{ today: string }>(page, '/m/business-clock')
+  let scheduled: ApiInvoiceSummary | undefined
+  await expect.poll(async () => {
+    const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?status=scheduled&severity=green&limit=200')
+    scheduled = items.find((i) => i.scheduled_for && i.scheduled_for > today)
+    return !!scheduled
+  }, { timeout: 120_000, message: 'the analysed morning batch has a green future scheduled payment to cancel' }).toBe(true)
+  const path = `/m/invoices/${scheduled!.invoice_id}`
+  const invoice = await apiGet<ApiInvoice>(page, path)
+  expect(invoice.status).toBe('scheduled')
+  expect(invoice.severity).toBe('green')
+  expect(invoice.approval).toMatchObject({ method: 'mandate', status: 'active' })
+  expect(invoice.payment?.status).not.toBe('settled')
+  expect(invoice.allowed_actions, 'the scheduled bill can be cancelled').toContain('cancel_payment')
+  const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
+  await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
+  await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
+  await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
+  await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
+  await shot(page, '09-schedule-cancelled')
+})
+
 // Green invoices wait for approval only when auto-pay is off: sign "ask first" through the real mandate screen with OTP
-// before these tests, so they do not depend on the live agent, and sign the original mode back afterwards.
+// before these tests. Earlier cases may already have spent the day's auto-pay budget.
 test.describe('with auto-pay off', () => {
   let original: Mandate['mode'] | undefined
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 900 } })
     await signIn(page)
+    await resetDemo(page)
     original = (await apiGet<Mandate>(page, '/m/mandate')).mode
     await signMandateMode(page, 'ask_first')
     await page.close()
@@ -97,31 +125,4 @@ test.describe('with auto-pay off', () => {
     await expect(pane.getByText('Đã duyệt', { exact: true }).first()).toBeVisible()
     await shot(page, '09-single-green-approved')
   })
-})
-
-test('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
-  await signIn(page)
-  // The analysis command includes the morning batch. EVN may already be settled (Treasury can propose today).
-  // Cancellation is a read/intercept test: select an actual future schedule, without changing another spec's invoice.
-  await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
-  const { today } = await apiGet<{ today: string }>(page, '/m/business-clock')
-  let scheduled: ApiInvoiceSummary | undefined
-  await expect.poll(async () => {
-    const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?status=scheduled&severity=green&limit=200')
-    scheduled = items.find((i) => i.scheduled_for && i.scheduled_for > today)
-    return !!scheduled
-  }, { timeout: 120_000, message: 'the analysed morning batch has a green future scheduled payment to cancel' }).toBe(true)
-  const path = `/m/invoices/${scheduled!.invoice_id}`
-  const invoice = await apiGet<ApiInvoice>(page, path)
-  expect(invoice.status).toBe('scheduled')
-  expect(invoice.severity).toBe('green')
-  expect(invoice.approval).toMatchObject({ method: 'mandate', status: 'active' })
-  expect(invoice.payment?.status).not.toBe('settled')
-  expect(invoice.allowed_actions, 'the scheduled bill can be cancelled').toContain('cancel_payment')
-  const pane = await openInvoice(page, invoice.vendor_name ?? 'Người bán chưa có trong danh bạ', invoice.number, invoice.invoice_id)
-  await page.route(`**${path}:cancel-payment`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval' } }))
-  await page.route(`**${path}`, (route) => route.fulfill({ json: { ...invoice, status: 'pending_approval', allowed_actions: [] } }))
-  await pane.getByRole('button', { name: 'Hủy lịch trả' }).click()
-  await expect(pane.getByText('Chờ duyệt', { exact: true })).toBeVisible()
-  await shot(page, '09-schedule-cancelled')
 })

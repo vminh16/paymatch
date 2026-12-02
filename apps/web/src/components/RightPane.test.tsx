@@ -573,7 +573,7 @@ describe('RightPane', () => {
   })
 
   it('loads the adjustment letter for a real rejected invoice', async () => {
-    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' } })
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected', rejection: { reason_code: 'PACK_SIZE_CHANGED', at: '2026-11-30T03:00:00Z' } } })
     // The letter fades in (motion); wait for the end of the animation rather than its first frame.
     const letter = await screen.findByText('Đề nghị điều chỉnh đơn giá theo hợp đồng.')
     await waitFor(() => expect(letter).toBeVisible())
@@ -582,13 +582,19 @@ describe('RightPane', () => {
   })
 
   it('shows the rejection without a letter or an error when the API returns 404', async () => {
-    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected' }, hasAdjustment: false })
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected', rejection: { reason_code: 'PACK_SIZE_CHANGED', at: '2026-11-30T03:00:00Z' } }, hasAdjustment: false })
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${APPROVAL_API}/adjustment-request`, expect.objectContaining({ method: 'GET' })))
     await waitFor(() => {
-      expect(screen.getByText('Đã từ chối. Không có khoản chi nào.')).toBeVisible()
+      expect(screen.getByText(/Đã từ chối lúc.*Không có khoản chi nào\./)).toBeVisible()
       expect(screen.queryByRole('button', { name: 'Sao chép thư' })).toBeNull()
       expect(screen.queryByRole('alert')).toBeNull()
     })
+  })
+
+  it('skips the adjustment API when a saved rejection has no reason to draft a letter', async () => {
+    const { fetch } = await showDecisionInvoice('inv_cups_0412', { detail: { status: 'rejected', rejection: { reason_code: 'OTHER', at: '2026-11-30T03:00:00Z' } } })
+    expect(await screen.findByText(/Đã từ chối lúc.*lý do khác/)).toBeVisible()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/adjustment-request'))).toBe(false)
   })
 
   it('points at the problem field on the original invoice', async () => {

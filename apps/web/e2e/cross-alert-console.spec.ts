@@ -1,26 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import type { ApiInvoice } from '../src/api/invoices'
-import { apiGet, apiRead, openInvoice, scenario, shot, signIn, watchErrors } from './baseline-helpers'
+import { apiGet, apiRead, consoleAuth, consoleUrl, openInvoice, scenario, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
-
-// console-api is not behind the web dev proxy; the e2e calls it directly (port from compose, overridable).
-const CONSOLE = process.env.CONSOLE_API_URL ?? 'http://localhost:8002'
-// Trần Minh Quân, risk analyst in sim-world's identity.json.
-const ANALYST = 'stf_01M88AJW8RJ1TCEHH0JBCXPD34'
 
 type Alert = { alert_id: string; reason_codes: string[] }
 type Indicator = { indicator_id: string; kind: string; value_hash: string }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
-
-async function staffJwt(page: Page) {
-  const sso = await page.request.post('/sim/identity/staff-tokens', { data: { staff_id: ANALYST } })
-  await expect(sso).toBeOK()
-  const session = await page.request.post(`${CONSOLE}/console/auth/session`, { data: { sso_token: (await sso.json()).sso_token } })
-  await expect(session).toBeOK()
-  return (await session.json() as { staff_jwt: string }).staff_jwt
-}
 
 // Baseline F3 cross alert across tenants on the live stack: Lan's syrup invoice (BRD_04) raises a fraud alert; the risk
 // analyst publishes it network-wide through console-api; Cường's unpaid invoice from the front company of the same ring
@@ -45,17 +32,16 @@ test('cross alert from the console pulls tenant B\'s matching invoice to yellow 
   expect(trap.status, `TRAP_02 is awaiting approval before publishing the alert (${trap.reason_codes.join(', ')})`).toBe('pending_approval')
   expect(trap.reason_codes).not.toContain('CROSS_ALERT_HIT')
 
-  const jwt = await staffJwt(page)
-  const auth = { Authorization: `Bearer ${jwt}` }
-  const killSwitchesBefore = await (await page.request.get(`${CONSOLE}/console/kill-switches`, { headers: auth })).json()
+  const auth = await consoleAuth(page)
+  const killSwitchesBefore = await (await page.request.get(`${consoleUrl}/console/kill-switches`, { headers: auth })).json()
   let matching: { alert: Alert; phone: Indicator } | undefined
   await expect.poll(async () => {
-    const res = await page.request.get(`${CONSOLE}/console/alerts?status=open&limit=50`, { headers: auth })
+    const res = await page.request.get(`${consoleUrl}/console/alerts?status=open&limit=50`, { headers: auth })
     await expect(res).toBeOK()
     const { items } = await res.json() as { items: Alert[] }
     for (const alert of items) {
       if (!alert.reason_codes.some((code) => ['PERSONAL_ACCOUNT', 'HIDDEN_INSTRUCTION', 'PAYEE_CHANGE_REQUEST'].includes(code))) continue
-      const detail = await page.request.get(`${CONSOLE}/console/alerts/${alert.alert_id}`, { headers: auth })
+      const detail = await page.request.get(`${consoleUrl}/console/alerts/${alert.alert_id}`, { headers: auth })
       await expect(detail).toBeOK()
       const { indicators } = await detail.json() as { indicators: Indicator[] }
       if (!indicators.some((i) => i.kind === 'tax_id' && i.value_hash === sellerHash)) continue
@@ -67,7 +53,7 @@ test('cross alert from the console pulls tenant B\'s matching invoice to yellow 
     return false
   }, { timeout: 120_000, intervals: [2_000, 5_000], message: 'the console alert contains the syrup seller and the shared phone' }).toBe(true)
 
-  const published = await page.request.post(`${CONSOLE}/console/cross-alerts`, {
+  const published = await page.request.post(`${consoleUrl}/console/cross-alerts`, {
     headers: { ...auth, 'Idempotency-Key': randomUUID() },
     data: { alert_id: matching!.alert.alert_id, indicator_ids: [matching!.phone.indicator_id], reason_codes: matching!.alert.reason_codes, note: 'E2E: cùng đường dây si-rô, phát cảnh báo chéo toàn mạng.' },
   })
@@ -86,7 +72,7 @@ test('cross alert from the console pulls tenant B\'s matching invoice to yellow 
   await shot(owner, '15-cross-alert-tenant-b')
 
   // Clean-up check: publishing a cross alert creates no kill switch.
-  const killSwitchesAfter = await (await page.request.get(`${CONSOLE}/console/kill-switches`, { headers: auth })).json()
+  const killSwitchesAfter = await (await page.request.get(`${consoleUrl}/console/kill-switches`, { headers: auth })).json()
   expect(killSwitchesAfter).toEqual(killSwitchesBefore)
   err.expectNone()
 })

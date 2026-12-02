@@ -1,43 +1,109 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import type { ApiInvoice, ApiInvoiceSummary } from '../src/api/invoices'
-import { apiGet, openInvoice, scenario, shot, signIn, watchErrors } from './baseline-helpers'
+import type { Budget, History } from '../src/api/money'
+import type { Mandate } from '../src/api/operations'
+import { apiGet, consoleAuth, consoleUrl, openInvoice, resetDemo, scenario, shot, signIn, signMandateMode, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 
-// Start on the fresh seed before another T18 command analyses POS under a different mandate.
-// This test advances the clock and restores the full seed before the rest of the serial suite.
-test('demo dock: next day pays due invoices (software by virtual card); reset restores seed', async ({ page }) => {
+const POS_TEMPLATE = 'BRD_05_POS_SOFTWARE_12M'
+const seed = JSON.parse(readFileSync(new URL('../../../services/sim-world/data/demo/living_demo.json', import.meta.url), 'utf8')) as {
+  morning: { tenant_id: string; template_id: string | null; invoice_id: string }[]
+  history: { tenant_id: string; invoice_id: string; method: string | null }[]
+}
+
+test.afterEach(async ({ browser }, info) => {
+  if (info.status === 'passed') return
+  const page = await browser.newPage({ baseURL: info.project.use.baseURL })
+  try {
+    await signIn(page)
+    await resetDemo(page)
+  } finally {
+    await page.close()
+  }
+})
+
+test('demo dock advances the day, pays POS by virtual card and restores the seed', async ({ page }) => {
   test.setTimeout(900_000)
-  const err = watchErrors(page)
+  const err = watchErrors(page, [/^403 .*\/sim\/identity\/step-up-challenges\/[^/]+:verify$/])
   await signIn(page)
   const today = async () => (await apiGet<{ today: string }>(page, '/m/business-clock')).today
   const seedToday = await today()
-  const [found] = await scenario(page, 'BRD_05_POS_SOFTWARE_12M')
+  const posSeed = seed.morning.find((item) => item.template_id === POS_TEMPLATE)!
+  const path = `/m/invoices/${posSeed.invoice_id}`
+  const pos = await apiGet<ApiInvoice>(page, path)
+  expect(pos.vendor_name).toBeTruthy()
+  expect(pos.vendor_id).toBeTruthy()
+  // T18 analyses the entire morning. A real, POS-only mandate reserves this test's allowance for its own vendor.
+  await signMandateMode(page, 'auto_pay', { onlyVendor: pos.vendor_name!, checkWrongCode: true })
+  expect(await apiGet<Mandate>(page, '/m/mandate')).toMatchObject({ mode: 'auto_pay', auto_pay_vendor_ids: [pos.vendor_id] })
+  await page.getByRole('complementary', { name: 'Quy tắc chi tiền', exact: true }).getByRole('button', { name: 'Đóng' }).click()
+  const budget = await apiGet<Budget>(page, '/m/auto-pay-budget')
+  expect(budget.auto_pay_remaining_vnd).toBeGreaterThanOrEqual(pos.total_vnd!)
+
+  const [found] = await scenario(page, POS_TEMPLATE)
+  expect(found.invoice_id).toBe(pos.invoice_id)
   expect(found.severity, `BRD_05 analysis: ${found.status} (${found.reason_codes.join(', ')})`).toBe('green')
-  // The mandate first marks it auto-pay eligible, then schedules it for its due date.
-  let invoice: ApiInvoice = await apiGet<ApiInvoice>(page, `/m/invoices/${found.invoice_id}`)
-  await expect.poll(async () => {
-    invoice = await apiGet<ApiInvoice>(page, `/m/invoices/${found.invoice_id}`)
-    return { status: invoice.status, severity: invoice.severity, reason_codes: invoice.reason_codes }
-  }, { timeout: 120_000, message: 'BRD_05 is green and scheduled for virtual-card payment' })
-    .toMatchObject({ status: 'scheduled', severity: 'green' })
-  expect(invoice.approval).toMatchObject({ method: 'mandate', channel: 'virtual_card' })
-  expect(invoice.scheduled_for, 'the scheduled card payment falls after the seeded business date').toBeTruthy()
-  expect(invoice.scheduled_for! > seedToday).toBe(true)
+  const readPos = () => apiGet<ApiInvoice>(page, path)
+  await expect.poll(async () => (await readPos()).status, { timeout: 120_000 }).toMatch(/^(scheduled|paid)$/)
+  const invoice = await readPos()
+  expect(invoice.approval?.method).toBe('mandate')
+  expect(invoice.scheduled_for).toBeTruthy()
+  // Let the remaining morning jobs finish before changing the shared clock or resetting fixtures.
+  await expect.poll(async () => (await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?status=investigating&limit=1')).items.length,
+    { timeout: 240_000 }).toBe(0)
+
+  const payOn = invoice.scheduled_for!
+  if (payOn > seedToday) expect((await readPos()).status).toBe('scheduled')
+  else await expect.poll(async () => (await readPos()).status, { timeout: 120_000 }).toBe('paid')
   await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
-  for (let day = 0; day < 10 && (await today()) < invoice.scheduled_for!; day++) {
+  // Treasury can legitimately propose today. The dock must still advance the business day in that case.
+  for (let day = 0; day < 10 && (day === 0 || (await today()) < payOn); day++) {
     const before = await today()
     await dock.getByRole('button', { name: 'Sang ngày tiếp theo' }).click()
-    await expect.poll(today).not.toBe(before)
+    await expect.poll(async () => (await today()) > before).toBe(true)
   }
-  expect(await today()).toBe(invoice.scheduled_for)
+  if (payOn > seedToday) expect(await today()).toBe(payOn)
   await expect(dock).toContainText(`Giờ nghiệp vụ: `)
   const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
   await expect(pane.locator('div.flex-1 > div').first().getByText('Đã chi', { exact: true })).toBeVisible({ timeout: 180_000 })
+  const paid = await readPos()
+  expect(paid.payment).toMatchObject({ channel: 'virtual_card', status: 'settled' })
   await expect(pane.getByRole('region', { name: 'Biên nhận chi tiền' })).toContainText('Thẻ ảo dùng một lần')
   await shot(page, '15-next-day-software-paid')
+
+  await test.step('TRAP_01 rejects the card swipe and reports it to MoMo Console', async () => {
+    const history = await apiGet<History>(page, `/m/payments?from=${seedToday}&to=${await today()}`)
+    const card = history.payments.find((payment) => payment.invoice_id === paid.invoice_id && payment.channel === 'virtual_card')?.rail_txn_id
+    expect(card).toBeTruthy()
+    const scenarios = JSON.parse(readFileSync(new URL('../../../services/sim-world/data/demo/scenarios.json', import.meta.url), 'utf8')) as {
+      scenarios: { template_id: string; card_swipe?: { merchant_id: string; amount_vnd: number } }[]
+    }
+    const swipe = scenarios.scenarios.find((item) => item.template_id === 'TRAP_01_CARD_MISUSE')?.card_swipe
+    expect(swipe).toBeTruthy()
+    const attempted = await page.request.post(`/sim/scenario/cards/${card}:swipe`, { data: swipe })
+    await expect(attempted).toBeOK()
+    expect(await attempted.json()).toMatchObject({ approved: false, reason: 'wrong_merchant' })
+    expect((await readPos()).payment).toEqual(paid.payment)
+
+    const auth = await consoleAuth(page)
+    const cardHash = createHash('sha256').update(card!).digest('hex')
+    await expect.poll(async () => {
+      const response = await page.request.get(`${consoleUrl}/console/alerts?source=rail&status=open`, { headers: auth })
+      await expect(response).toBeOK()
+      const { items } = await response.json() as { items: { alert_id: string }[] }
+      for (const alert of items) {
+        const detail = await page.request.get(`${consoleUrl}/console/alerts/${alert.alert_id}`, { headers: auth })
+        await expect(detail).toBeOK()
+        const { indicators } = await detail.json() as { indicators: { kind: string; value_hash: string }[] }
+        if (indicators.some((indicator) => indicator.kind === 'card_id' && indicator.value_hash === cardHash)) return true
+      }
+      return false
+    }, { timeout: 60_000 }).toBe(true)
+  })
 
   // Close the paid invoice first: the reset deletes it, and a pane left open would read it back as 404.
   await pane.locator(':scope > header').getByRole('button', { name: 'Đóng' }).click()
@@ -49,11 +115,7 @@ test('demo dock: next day pays due invoices (software by virtual card); reset re
   await reloaded
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
   // T16 collection seed: 18 new documents across both tenants (17 for this owner), plus paid/rejected history.
-  const seed = JSON.parse(readFileSync(new URL('../../../services/sim-world/data/demo/living_demo.json', import.meta.url), 'utf8')) as {
-    morning: { tenant_id: string; template_id: string | null; invoice_id: string }[]
-    history: { tenant_id: string; invoice_id: string; method: string | null }[]
-  }
-  const tenant = seed.morning.find((i) => i.template_id === 'BRD_05_POS_SOFTWARE_12M')!.tenant_id
+  const tenant = posSeed.tenant_id
   const restored: ApiInvoiceSummary[] = []
   let cursor: string | null = null
   do {
