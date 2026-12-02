@@ -95,6 +95,7 @@ function BatchCard({ batch, onOpenInvoice, onOpenDetail, onAction }: { batch: An
   // Preview revalidates these candidates using the existing code-built eligibility path and Gate.
   const candidates = batch.bulk_candidate_invoice_ids ?? []
   const paid = batch.rows.reduce((sum, r) => sum + (r.auto_paid_vnd ?? 0), 0)
+  const queued = batch.rows.filter((r) => ['auto_pay_eligible', 'approved', 'scheduled'].includes(r.status))
   const percent = batch.total_count ? Math.round((batch.completed_count / batch.total_count) * 100) : 100
   const counts = SEVERITIES.map((severity) => ({ severity, count: batch.rows.filter((r) => r.severity === severity).length })).filter((c) => c.count)
   const reds = batch.rows.filter((r) => r.severity === 'red')
@@ -110,6 +111,7 @@ function BatchCard({ batch, onOpenInvoice, onOpenDetail, onAction }: { batch: An
     <p className="mt-3 text-sm">{done
       ? paid ? `Đã tự chi ${vnd(paid)} qua cổng thanh toán. Phần cần bạn xem nằm bên dưới.` : 'Xong rồi! Phần cần bạn xem nằm bên dưới.'
       : 'Đội trợ lý đang đối chiếu giá, tài khoản và hợp đồng cho từng hóa đơn. Bạn chờ một chút nhé, có thể làm việc khác, xong mình cập nhật ngay tại đây.'}</p>
+    {done && queued.length > 0 && <p role="note" className="mt-1 text-sm">{queued.length} hóa đơn xanh đã được quy tắc tự chi duyệt, tổng {vnd(queued.reduce((sum, r) => sum + (r.total_vnd ?? 0), 0))}. Tiền chỉ bị trừ khi đến ngày chi; bạn xem ngày chi và hủy được trong mục Hôm nay.</p>}
     {!done && working.length > 0 && <p className="mt-1 text-xs text-muted">{working.join(' · ')} đang làm</p>}
     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       {counts.map(({ severity, count }) => <span key={severity} className={colour[severity].cls}>{colour[severity].label} · {count}<BusinessHelp concept={severity} /></span>)}

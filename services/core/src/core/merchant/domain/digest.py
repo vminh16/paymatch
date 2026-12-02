@@ -218,6 +218,25 @@ def build_daily_digest(
     ]
     auto_paid_today = _count_money([p["amount_vnd"] for p in auto_paid_payments])
 
+    # 3b. Money that will leave the wallet on a coming day, so an auto-pay schedule is never silent.
+    upcoming_rows = sorted(
+        (inv for inv in invoices if inv.get("status") in {"approved", "scheduled"}),
+        key=lambda r: (_due_date(r.get("scheduled_for")) or date.max, r["invoice_id"]),
+    )
+    upcoming_payments = [
+        {
+            "invoice_id": inv["invoice_id"],
+            "vendor_name": inv.get("vendor_name") or "Chưa biết nhà cung cấp",
+            "number": sanitize_supervisor_number(inv.get("number")) or "Chưa có số hóa đơn",
+            "amount_vnd": int(inv["total_vnd"]) if inv.get("total_vnd") is not None else None,
+            "scheduled_for": _due_date(inv.get("scheduled_for")).isoformat() if inv.get("scheduled_for") else None,
+            "by_mandate": inv.get("approval_method") == "mandate",
+            "store_name": inv.get("store_name"),
+        }
+        for inv in upcoming_rows
+    ]
+    upcoming = _count_money([p["amount_vnd"] for p in upcoming_payments])
+
     # 4. Current blocked invoices with Vietnamese reasons (findings + Gate)
     blocked_rows = sorted(
         (inv for inv in invoices if inv.get("status") == "blocked"),
@@ -482,6 +501,15 @@ def build_daily_digest(
         ),
         f"Bị chặn hiện tại: {blocked['count']} hóa đơn, {blocked_total_lbl}; tách riêng khỏi hàng chờ duyệt.",
     ]
+    if upcoming_payments:
+        auto = [p for p in upcoming_payments if p["by_mandate"]]
+        first_day = next((p["scheduled_for"] for p in upcoming_payments if p["scheduled_for"]), None)
+        summary_lines.append(
+            f"Sắp trừ tiền: {upcoming['count']} hóa đơn, tổng {_fmt_vnd(upcoming['total_vnd'])}"
+            + (f", trong đó {len(auto)} hóa đơn do quy tắc tự chi duyệt" if auto else "")
+            + (f"; khoản sớm nhất chi ngày {date.fromisoformat(first_day).strftime('%d/%m/%Y')}" if first_day else "")
+            + ". Chủ chuỗi hủy được từng khoản trước ngày chi."
+        )
     unanalysed = [inv for inv in invoices if inv.get("status") == "new"]
     if unanalysed:
         sources = ", ".join(sorted({SOURCE_LABELS.get(inv.get("source"), "Nguồn khác") for inv in unanalysed}))
@@ -548,6 +576,8 @@ def build_daily_digest(
         "by_severity": by_severity,
         "auto_paid_today": auto_paid_today,
         "auto_paid_payments": auto_paid_payments,
+        "upcoming": upcoming,
+        "upcoming_payments": upcoming_payments,
         "blocked": blocked,
         "blocked_invoices": blocked_invoices,
         "awaiting_approval": awaiting_approval,

@@ -23,6 +23,7 @@ import { Button } from './components/ui/button'
 import { useTenantEvents } from './api/queries'
 
 const PENDING_POLL_MS = Number(import.meta.env.VITE_CHAT_REFRESH_MS || 5000)
+const CHAT_MIN_WIDTH = 560
 const TITLE_MAX = 60
 const CHIEF: BotId = 'chief-accountant'
 
@@ -250,6 +251,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     }
     if (state.pending || state.mustRefresh || state.conflict || current?.status === 'archived' || current?.messages.some((m) => m.status === 'pending')) return false
     const request = state.attempt ?? { text, createKey: crypto.randomUUID(), sendKey: crypto.randomUUID(), id: state.createdId ?? activeId, before: current?.messages.map((m) => m.message_id) ?? [] }
+    // A side pane that squeezes the chat hides the question being sent; fold it so the question stays readable.
+    if (pane && (document.querySelector('main.\\@container')?.clientWidth ?? Infinity) < CHAT_MIN_WIDTH) setPane(null)
     update({ pending: true, attempt: request, text, target: current ? { botId: botOf(current), invoiceId: current.context?.invoice_id, purchaseOrderId: current.context?.purchase_order_id, conversationId: current.conversation_id } : draft })
     try {
       const context = { ...(draft.botId !== CHIEF && { bot_id: draft.botId }), ...(draft.invoiceId && { invoice_id: draft.invoiceId }), ...(draft.purchaseOrderId && { purchase_order_id: draft.purchaseOrderId }) }
@@ -339,6 +342,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                 purchaseOrderId={activeId ? undefined : draft.purchaseOrderId}
                 draftTitle={activeId ? undefined : draft.title}
                 sending={local.pending}
+                sendingText={local.pending ? local.text : undefined}
                 draftText={local.text || (!activeId && !local.updatedAt ? draft.preparedText : undefined)}
                 onDraftChange={(text) => update({ text })}
                 onSend={submit}

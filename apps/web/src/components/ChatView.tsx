@@ -42,6 +42,7 @@ type Props = {
   draftText?: string
   onDraftChange?: (text: string) => void
   sending: boolean
+  sendingText?: string
   blocked?: string | null
   error?: string | null
   onRefresh?: () => void
@@ -59,7 +60,7 @@ type Props = {
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenSource, onOpenToday, onOpenAnalysis, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, sendingText, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenSource, onOpenToday, onOpenAnalysis, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
   const orderId = conversation?.context?.purchase_order_id ?? purchaseOrderId
   const orderCard = orderId && <PurchaseOrderContextCard purchaseOrderId={orderId} onOpen={() => onOpenPurchaseOrder?.(orderId)} />
   const display = useBotDisplay(bot)
@@ -74,11 +75,13 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
   const [analysisProposalFor, setAnalysisProposalFor] = useState<string | null>(null)
   const hasMessages = messages.length > 0
   const lastMessageStatus = messages.at(-1)?.status
-  // Show the latest message on open, send and answer; only this viewport moves, never the page.
+  // Shown from the click until the server echoes the question, so a send is never silent.
+  const pendingText = sending && sendingText && messages.findLast((m) => m.role === 'user')?.text !== sendingText ? sendingText : null
+  // Show the latest message on open and answer; only this viewport moves, never the page.
   useEffect(() => {
     const viewport = scrollRef.current
     if (viewport) viewport.scrollTop = viewport.scrollHeight
-  }, [conversation?.conversation_id, messages.length, lastMessageStatus])
+  }, [conversation?.conversation_id, messages.length, lastMessageStatus, pendingText])
 
   useEffect(() => {
     const viewport = scrollRef.current
@@ -142,6 +145,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
                 onAction={onAction}
               />
             )}
+            {pendingText && <PendingQuestion text={pendingText} />}
             <Composer draftText={draftText} onDraftChange={onDraftChange} bot={bot} sending={sending || !!inputBlocked} onSend={onSend} onUpload={onUpload} autoFocus />
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {suggestionsFor(bot, invoice).map((s) => (
@@ -160,8 +164,9 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
               <ol className="mx-auto flex max-w-[76ch] flex-col gap-9 px-5 pt-8 pb-10 @min-[640px]:px-8">
                 {orderCard && <li>{orderCard}</li>}
                 {messages.map((m) => (
-                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onOpenSource={onOpenSource} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
+                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage text={m.text} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onOpenSource={onOpenSource} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
+                {pendingText && <li className="scroll-mt-6"><PendingQuestion text={pendingText} /></li>}
                 {conversation && hasAnalysisTurn && bot === 'chief-accountant' && !invoiceId && !conversation.context?.invoice_id && !orderId && ['owner', 'accountant'].includes(readSession()?.user.role ?? '') && (
                   <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onOpenDetail={onOpenAnalysis && ((batchId) => onOpenAnalysis(conversation.conversation_id, batchId))} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
                 )}
@@ -273,10 +278,19 @@ function InvoiceChip({ invoice }: { invoice: InvoiceSummary }) {
   )
 }
 
-function UserMessage({ message }: { message: Message }) {
+function PendingQuestion({ text }: { text: string }) {
+  return (
+    <div className="mb-4">
+      <UserMessage text={text} />
+      <p role="status" className="mt-2 text-right text-xs text-muted">Đang gửi câu hỏi…</p>
+    </div>
+  )
+}
+
+function UserMessage({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <p className="[overflow-wrap:anywhere] max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[16px] leading-[1.6] whitespace-pre-line text-on-accent">{message.text}</p>
+      <p className="[overflow-wrap:anywhere] max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[16px] leading-[1.6] whitespace-pre-line text-on-accent">{text}</p>
     </div>
   )
 }

@@ -236,7 +236,7 @@ it('clears text only when a reread confirms an uncertain send was stored', async
   const input = await screen.findByRole('textbox', { name: 'Nhắn Kế toán trưởng' })
   fireEvent.change(input, { target: { value: question.text } })
   fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
-  expect(await screen.findByText(question.text, { selector: 'p' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByText(question.text, { selector: 'p' })).toBeInTheDocument())
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue(''))
   expect(screen.getByRole('button', { name: 'Gửi' })).toBeDisabled()
   expect(screen.queryByRole('alert')).toBeNull()

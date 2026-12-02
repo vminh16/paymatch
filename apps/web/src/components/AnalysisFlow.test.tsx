@@ -112,3 +112,12 @@ it('the side pane lists every invoice of the batch, filters by colour and opens 
   fireEvent.click(screen.getByRole('button', { name: /Công ty Đỏ/ }))
   expect(open).toHaveBeenCalledWith('inv_r')
 })
+
+it('a finished batch says which green invoices the auto-pay rule approved and where to stop them', async () => {
+  const scheduled = { ...row, status: 'scheduled', severity: 'green', job_status: 'completed', bot_states: [] }
+  const finished = { ...batch, completed_count: 1, rows: [scheduled] }
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/events') ? new Response(new ReadableStream()) : new Response(JSON.stringify({ proposal: null, batches: [finished] }))))
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnalysisFlow conversationId="cnv_sched" onOpenInvoice={vi.fn()} onAction={vi.fn()} /></QueryClientProvider>)
+  const card = await screen.findByRole('region', { name: 'Lô phân tích' })
+  expect(within(card).getByRole('note')).toHaveTextContent('1 hóa đơn xanh đã được quy tắc tự chi duyệt, tổng 26.500.000đ. Tiền chỉ bị trừ khi đến ngày chi')
+})

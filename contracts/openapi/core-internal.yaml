@@ -4327,6 +4327,24 @@ components:
           minimum: 1
           maximum: 30
           default: 7
+    DigestUpcomingPayment:
+      title: DigestUpcomingPayment
+      type: object
+      additionalProperties: false
+      required: [invoice_id, vendor_name, number, amount_vnd, scheduled_for, by_mandate, store_name]
+      properties:
+        invoice_id: {type: string}
+        vendor_name: {type: string}
+        number: {type: string}
+        amount_vnd:
+          type: [integer, 'null']
+        scheduled_for:
+          description: Business day the money leaves the wallet (VN date); null while the approval waits to be scheduled.
+          type: [string, 'null']
+          format: date
+        by_mandate: {type: boolean}
+        store_name:
+          type: [string, 'null']
     DigestMoneyCount:
       title: DigestMoneyCount
       type: object
@@ -4683,6 +4701,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DigestPayment'
+        upcoming:
+          $ref: '#/components/schemas/DigestMoneyCount'
+        upcoming_payments:
+          description: Approved or scheduled invoices that will be paid on a coming day, earliest first; by_mandate marks those the auto-pay rule approved without anyone tapping approve.
+          type: array
+          items:
+            $ref: '#/components/schemas/DigestUpcomingPayment'
         blocked:
           $ref: '#/components/schemas/DigestMoneyCount'
         blocked_invoices:

@@ -229,7 +229,7 @@ it('T18 keeps specialist chats unchanged and never offers a coordinator analysis
   vi.stubGlobal('fetch', fetch)
   render(<QueryClientProvider client={new QueryClient()}><ChatView
     conversation={{ conversation_id: 'cnv_tax', user_id: 'usr_fixture', title: 'Hỏi Thuế', context: { bot_id: 'tax' }, status: 'open', created_at: '', updated_at: '', messages: [
-      { message_id: 'q', conversation_id: 'cnv_tax', role: 'user', text: 'Hôm nay có gì?', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
+      { message_id: 'q', conversation_id: 'cnv_tax', role: 'user', text: 'Tuần sau chi gì cho quán 3?', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
     ] }} bot="tax" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
   /></QueryClientProvider>)
   expect(await screen.findByRole('heading', { name: 'Thuế', level: 1 })).toBeVisible()
@@ -288,4 +288,16 @@ it('T20 follows an asynchronously growing batch without pulling a reader away fr
   fireEvent.scroll(viewport)
   resize!()
   expect(viewport.scrollTop).toBe(500)
+})
+
+it('shows the question with a sending status from the click until the server echoes it', () => {
+  vi.stubGlobal('fetch', vi.fn(fakeFetch))
+  const qc = new QueryClient()
+  const view = (sending: boolean, messages: Message[] = []) => <QueryClientProvider client={qc}><ChatView conversation={messages.length ? { conversation_id: 'con', user_id: 'usr', title: null, context: null, status: 'open' as const, created_at: '', updated_at: '', messages } : null} bot="chief-accountant" sending={sending} sendingText="Tuần sau chi gì cho quán 3?" onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()} /></QueryClientProvider>
+  const r = render(view(true))
+  expect(screen.getByText('Tuần sau chi gì cho quán 3?')).toBeInTheDocument()
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Đang gửi câu hỏi…')
+  r.rerender(view(true, [{ message_id: 'm1', conversation_id: 'con', role: 'user', text: 'Tuần sau chi gì cho quán 3?', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' }]))
+  expect(screen.getAllByText('Tuần sau chi gì cho quán 3?')).toHaveLength(1)
+  expect(screen.queryByText('Đang gửi câu hỏi…')).toBeNull()
 })

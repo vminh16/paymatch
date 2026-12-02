@@ -202,7 +202,12 @@ def compute_daily_digest(
                        WHERE l.tenant_id = i.tenant_id
                          AND l.purchase_order_id = i.purchase_order_id
                          AND l.status = 'held'
-                   ) AS has_held_escrow
+                   ) AS has_held_escrow,
+                   (
+                       SELECT a.method FROM core.approvals a
+                       WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.invoice_id AND a.status = 'active'
+                       ORDER BY a.created_at DESC LIMIT 1
+                   ) AS approval_method
             FROM core.invoices i
             JOIN core.invoice_documents d ON d.tenant_id = i.tenant_id AND d.document_id = i.document_id
             LEFT JOIN core.vendors v ON v.tenant_id = i.tenant_id AND v.vendor_id = i.vendor_id
@@ -220,7 +225,12 @@ def compute_daily_digest(
                        WHERE l.tenant_id = i.tenant_id
                          AND l.purchase_order_id = i.purchase_order_id
                          AND l.status = 'held'
-                   ) AS has_held_escrow
+                   ) AS has_held_escrow,
+                   (
+                       SELECT a.method FROM core.approvals a
+                       WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.invoice_id AND a.status = 'active'
+                       ORDER BY a.created_at DESC LIMIT 1
+                   ) AS approval_method
             FROM core.invoices i
             JOIN core.invoice_documents d ON d.tenant_id = i.tenant_id AND d.document_id = i.document_id
             LEFT JOIN core.vendors v ON v.tenant_id = i.tenant_id AND v.vendor_id = i.vendor_id

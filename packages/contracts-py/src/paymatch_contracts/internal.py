@@ -2242,6 +2242,25 @@ class DailyDigestInput(BaseModel):
     due_days: Annotated[int | None, Field(ge=1, le=30)] = 7
 
 
+class DigestUpcomingPayment(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: str
+    vendor_name: str
+    number: str
+    amount_vnd: int | None
+    scheduled_for: Annotated[
+        date_aliased | None,
+        Field(
+            description='Business day the money leaves the wallet (VN date); null while the approval waits to be scheduled.'
+        ),
+    ]
+    by_mandate: bool
+    store_name: str | None
+
+
 class DigestMoneyCount(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2399,6 +2418,13 @@ class DailyDigestOutput(BaseModel):
     by_severity: list[DigestSeverityBucket]
     auto_paid_today: DigestMoneyCount
     auto_paid_payments: list[DigestPayment]
+    upcoming: DigestMoneyCount | None = None
+    upcoming_payments: Annotated[
+        list[DigestUpcomingPayment] | None,
+        Field(
+            description='Approved or scheduled invoices that will be paid on a coming day, earliest first; by_mandate marks those the auto-pay rule approved without anyone tapping approve.'
+        ),
+    ] = None
     blocked: DigestMoneyCount
     blocked_invoices: list[DigestBlockedInvoice]
     awaiting_approval: DigestMoneyCount

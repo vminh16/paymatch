@@ -67,6 +67,16 @@ export type DigestSeverityBucket = {
   share_pct: number
 }
 
+export type DigestUpcomingPayment = {
+  invoice_id: string
+  vendor_name: string
+  number: string
+  amount_vnd: number | null
+  scheduled_for: string | null
+  by_mandate: boolean
+  store_name: string | null
+}
+
 export type DigestPayment = {
   invoice_id: string
   vendor_name: string
@@ -146,6 +156,8 @@ export type DailyDigest = {
   by_severity: DigestSeverityBucket[]
   auto_paid_today: DigestMoneyCount
   auto_paid_payments: DigestPayment[]
+  upcoming?: DigestMoneyCount
+  upcoming_payments?: DigestUpcomingPayment[]
   blocked: DigestMoneyCount
   blocked_invoices: DigestBlockedInvoice[]
   awaiting_approval: DigestMoneyCount

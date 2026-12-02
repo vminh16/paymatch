@@ -108,6 +108,29 @@ afterEach(() => {
 })
 
 describe('TodayDigestCard and TodayDigestPane', () => {
+  it('reports money about to leave, flags what the auto-pay rule approved, and opens the list', async () => {
+    setRole('owner')
+    const upcoming = {
+      upcoming: { count: 2, total_vnd: 31_500_000 },
+      upcoming_payments: [
+        { invoice_id: 'inv_auto', vendor_name: 'Cà Phê Tây Nguyên', number: '00000001', amount_vnd: 26_500_000, scheduled_for: '2026-11-27', by_mandate: true, store_name: null },
+        { invoice_id: 'inv_late', vendor_name: 'Bao bì Việt', number: '00000002', amount_vnd: 5_000_000, scheduled_for: '2026-11-30', by_mandate: false, store_name: null },
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn(() => reply({ ...DIGEST_OWNER, ...upcoming })))
+    const openDetail = vi.fn()
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TodayDigestCard onAskAssistant={vi.fn()} onOpenDetail={openDetail} onAction={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    const note = await screen.findByRole('note', { name: 'Sắp trừ tiền' })
+    expect(note).toHaveTextContent('2 khoản · 31.500.000đ · sớm nhất ngày 27/11/2026 · 1 khoản do quy tắc tự chi duyệt')
+    expect(note).toHaveTextContent('Bạn vẫn hủy được từng khoản trước ngày chi.')
+    fireEvent.click(within(note).getByRole('button', { name: 'Xem các khoản sắp chi' }))
+    expect(openDetail).toHaveBeenCalled()
+  })
+
   it('shows honest loading and error with working retry, never fake zeros', async () => {
     setRole('owner')
     let calls = 0

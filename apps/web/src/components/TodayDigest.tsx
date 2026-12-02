@@ -2,7 +2,7 @@ import { snapshotTime, sourceLabel } from '../labels'
 import { BusinessHelp } from './BusinessHelp'
 import { motion } from 'motion/react'
 import { useState } from 'react'
-import { useDailyDigest, type DailyDigest, type DigestDueDay } from '../api/digest'
+import { useDailyDigest, type DailyDigest, type DigestDueDay, type DigestUpcomingPayment } from '../api/digest'
 import { vietnamDate } from '../api/money'
 import { operationMessage } from '../api/operation-errors'
 import type { ProposedAction } from '../api/types'
@@ -185,6 +185,8 @@ export function TodayDigestCard({ onAskAssistant, onOpenDetail, onAction }: Card
         )}
         <p className="mt-1 text-muted">{d.approval_guidance}</p>
       </div>
+
+      {!!d.upcoming_payments?.length && <UpcomingNotice payments={d.upcoming_payments} total={d.upcoming?.total_vnd ?? null} onOpenDetail={onOpenDetail} />}
 
       {ownerOrAccountant && (d.awaiting_approval.count > 0 || d.blocked.count > 0 || d.can_bulk_approve) && (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -388,6 +390,29 @@ export function TodayDigestPane({
         </div>
       </Section>
 
+      <Section title="Sắp trừ tiền">
+        {!d.upcoming_payments?.length ? (
+          <p className="text-sm text-muted">Chưa có khoản nào đã duyệt chờ chi.</p>
+        ) : (
+          <ul className="space-y-2 text-sm">
+            {d.upcoming_payments.map((p) => (
+              <li key={p.invoice_id} className="border-b border-line pb-2 last:border-b-0">
+                <p className="font-medium">
+                  {p.vendor_name} · <span className="whitespace-nowrap tabular-nums">{vnd(p.amount_vnd)}</span>
+                </p>
+                <p className="text-xs text-muted">
+                  Hóa đơn {p.number} · {p.scheduled_for ? `trừ tiền ngày ${vietnamDate(p.scheduled_for)}` : 'đang xếp lịch chi'} ·{' '}
+                  {p.by_mandate ? 'quy tắc tự chi đã duyệt, chưa ai bấm duyệt' : 'đã có người duyệt'}
+                </p>
+                <Button variant="outline" size="sm" className="mt-1" onClick={() => onPane({ kind: 'invoice', invoiceId: p.invoice_id })}>
+                  Xem hoặc hủy lịch chi
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
       <Section title="Tự chi đã trả hôm nay">
         {d.auto_paid_payments.length === 0 ? (
           <p className="text-sm text-muted">Chưa có khoản tự chi nào trong ngày.</p>
@@ -556,5 +581,22 @@ function DueDaysChart({ days }: { days: DigestDueDay[] }) {
         </div>
       )}
     </figure>
+  )
+}
+
+// Auto-pay must never be silent: say what will leave the wallet, when, and that it can still be stopped.
+function UpcomingNotice({ payments, total, onOpenDetail }: { payments: DigestUpcomingPayment[]; total: number | null; onOpenDetail?: () => void }) {
+  const auto = payments.filter((p) => p.by_mandate).length
+  const first = payments.find((p) => p.scheduled_for)?.scheduled_for
+  return (
+    <div role="note" aria-label="Sắp trừ tiền" className="mt-3 rounded-xl border border-line px-3 py-2 text-xs leading-relaxed">
+      <p>
+        <strong>Sắp trừ tiền:</strong> {payments.length} khoản · <strong className="whitespace-nowrap tabular-nums">{vnd(total)}</strong>
+        {first && <> · sớm nhất ngày {vietnamDate(first)}</>}
+        {auto > 0 && <> · {auto} khoản do quy tắc tự chi duyệt</>}.
+      </p>
+      <p className="mt-1 text-muted">Bạn vẫn hủy được từng khoản trước ngày chi.</p>
+      {onOpenDetail && <Button variant="outline" size="sm" className="mt-2" onClick={onOpenDetail}>Xem các khoản sắp chi</Button>}
+    </div>
   )
 }

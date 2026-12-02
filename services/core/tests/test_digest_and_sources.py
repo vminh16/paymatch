@@ -835,3 +835,25 @@ def test_digest_pending_label_reflects_actual_analysis_state(statuses, expected_
             'total_vnd': 100 * len(statuses), 'total_vnd_label': f'{100 * len(statuses)}đ',
             'missing_amount_count': 0} in digest['summary_table_rows']
     assert next(row for row in digest['by_severity'] if row['severity'] == 'green')['label'] == 'Xanh (không có vấn đề)'
+
+
+def test_digest_reports_money_about_to_leave_and_which_the_auto_pay_rule_approved():
+    base = {"source": "email", "severity": "green", "reason_codes": ["OK"], "received_at": _ts(9), "due_on": date(2026, 11, 30),
+            "store_name": "Quán 01", "symbol": "1C26TAA", "verification_required": False, "has_held_escrow": False}
+    invoices = [
+        {**base, "invoice_id": "inv_late", "number": "00000002", "vendor_name": "Bao bì Việt", "status": "scheduled",
+         "total_vnd": 5_000_000, "scheduled_for": date(2026, 11, 30), "approval_method": "single"},
+        {**base, "invoice_id": "inv_auto", "number": "00000001", "vendor_name": "Cà Phê Tây Nguyên", "status": "scheduled",
+         "total_vnd": 26_500_000, "scheduled_for": date(2026, 11, 27), "approval_method": "mandate"},
+        {**base, "invoice_id": "inv_wait", "number": "00000003", "vendor_name": "Sữa", "status": "pending_approval", "total_vnd": 1_000_000},
+    ]
+    digest = build_daily_digest(
+        target_date=date(2026, 11, 26), as_of=_ts(12), due_days=7, role="owner", invoices=invoices, payments_today=[],
+        paid_invoice_ids=set(), bulk_eligible_ids=[], mandate={"mode": "auto_pay"}, wallet_balance={"balance_vnd": 50_000_000, "as_of": _ts(12)},
+    )
+    assert [p["invoice_id"] for p in digest["upcoming_payments"]] == ["inv_auto", "inv_late"]
+    assert [p["by_mandate"] for p in digest["upcoming_payments"]] == [True, False]
+    assert digest["upcoming_payments"][0]["scheduled_for"] == "2026-11-27"
+    assert digest["upcoming"] == {"count": 2, "total_vnd": 31_500_000}
+    line = next(s for s in digest["summary_lines"] if s.startswith("Sắp trừ tiền"))
+    assert "1 hóa đơn do quy tắc tự chi duyệt" in line and "27/11/2026" in line
