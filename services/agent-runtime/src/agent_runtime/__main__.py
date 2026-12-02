@@ -88,7 +88,7 @@ def build_workers(
     """
     if llm_mode == "record":
         return [AgentWorker(api=api, llm=llm, config=config)]
-    general = max(1, int(env.get("AGENT_WORKER_SLOTS", "3")))
+    general = max(1, int(env.get("AGENT_WORKER_SLOTS", "10")))
     questions = max(0, int(env.get("AGENT_QUESTION_SLOTS", "1")))
 
     def slot(index: int, task_types: list[TaskType] | None = None) -> AgentWorker:

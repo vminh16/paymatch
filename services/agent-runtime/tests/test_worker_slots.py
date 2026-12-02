@@ -11,10 +11,10 @@ def _slots(mode: str, env: dict[str, str]):
 def test_default_slots_add_a_question_only_slot_with_distinct_lease_ids() -> None:
     config, workers = _slots("live", {})
     ids = [w._config.worker_id for w in workers]
-    assert len(workers) == 4
-    assert len(set(ids)) == 4 and all(i.startswith(f"{config.worker_id}-") for i in ids)
-    assert [w._task_types for w in workers[:3]] == [[TaskType.question, TaskType.investigate_invoice, TaskType.report]] * 3
-    assert workers[3]._task_types == [TaskType.question]
+    assert len(workers) == 11
+    assert len(set(ids)) == 11 and all(i.startswith(f"{config.worker_id}-") for i in ids)
+    assert [w._task_types for w in workers[:10]] == [[TaskType.question, TaskType.investigate_invoice, TaskType.report]] * 10
+    assert workers[10]._task_types == [TaskType.question]
 
 
 def test_slot_counts_come_from_env_and_never_drop_to_zero_general_slots() -> None:

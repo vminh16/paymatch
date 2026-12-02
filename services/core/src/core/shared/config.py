@@ -44,7 +44,7 @@ class CoreSettings:
     job_lease_seconds: int = 120
     # Wall-clock budget per agent task (seconds); real LLM calls take 5-20 s each (decision 28/11/2026).
     task_budget_seconds: dict[str, int] = field(default_factory=lambda: {"investigate_invoice": 300, "question": 120, "report": 180})
-    max_concurrent_jobs_per_tenant: int = 5
+    max_concurrent_jobs_per_tenant: int = 12
     session_ttl_seconds: int = 43200  # 12h
     sse_replay_window_seconds: int = 600  # 10 min
     sse_poll_interval_s: float = 0.25
@@ -120,7 +120,7 @@ class CoreSettings:
                 "question": int(os.getenv("BUDGET_QUESTION_SECONDS", "120")),
                 "report": int(os.getenv("BUDGET_REPORT_SECONDS", "180")),
             },
-            max_concurrent_jobs_per_tenant=int(os.getenv("MAX_CONCURRENT_JOBS_PER_TENANT", "5")),
+            max_concurrent_jobs_per_tenant=int(os.getenv("MAX_CONCURRENT_JOBS_PER_TENANT", "12")),
             session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", "43200")),
             sse_replay_window_seconds=int(os.getenv("SSE_REPLAY_WINDOW_SECONDS", "600")),
             sse_poll_interval_s=float(os.getenv("SSE_POLL_INTERVAL_S", "0.25")),
