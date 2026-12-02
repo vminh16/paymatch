@@ -5,12 +5,33 @@ import { botPurpose, conceptHelp, TOUR_STEPS, type TourTarget } from '../labels'
 import { displayText } from '../lib/display-text'
 import { Button } from './ui/button'
 
+const NOTE_WIDTH = 256
+const GAP = 8
+
+// The note renders in a portal at a fixed position so a scrolling or clipped parent (sidebar, pane, table) never cuts it.
 export function BusinessHelp({ concept, description }: { concept: string; description?: string }) {
-  const [open, setOpen] = useState(false)
+  const [place, setPlace] = useState<{ top?: number; bottom?: number; left: number } | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
   const id = useId()
-  return <span className="relative inline-block align-middle" onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}>
-    <button type="button" aria-label="Để làm gì?" aria-expanded={open} aria-controls={id} onClick={() => setOpen(v => !v)} className="mx-1 inline-grid size-6 place-items-center rounded-full border border-line text-xs text-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-ink">?</button>
-    {open && <span id={id} role="note" className="absolute right-0 top-full z-40 mt-1 block w-64 max-w-[80vw] rounded-xl border border-line bg-surface p-3 text-left text-xs font-normal text-ink shadow-lg">{description ? displayText(concept === 'bot' ? botPurpose(description) : description) : conceptHelp(concept)}</span>}
+  const open = place !== null
+  useEffect(() => {
+    if (!open) return
+    const close = () => setPlace(null)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => { window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
+  }, [open])
+  const toggle = () => {
+    if (open || !button.current) return setPlace(null)
+    const r = button.current.getBoundingClientRect()
+    const width = Math.min(NOTE_WIDTH, window.innerWidth - 2 * GAP)
+    const left = Math.min(Math.max(GAP, r.left), window.innerWidth - width - GAP)
+    // Open upward when the lower half of the screen has no room.
+    setPlace(r.bottom > window.innerHeight * 0.6 ? { bottom: window.innerHeight - r.top + 4, left } : { top: r.bottom + 4, left })
+  }
+  return <span className="inline-block align-middle" onKeyDown={e => { if (e.key === 'Escape') { setPlace(null); button.current?.focus() } }}>
+    <button ref={button} type="button" aria-label="Để làm gì?" aria-expanded={open} aria-controls={id} onClick={toggle} className="mx-1 inline-grid size-6 place-items-center rounded-full border border-line text-xs text-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-ink">?</button>
+    {place && createPortal(<span id={id} role="note" style={{ ...place, width: Math.min(NOTE_WIDTH, window.innerWidth - 2 * GAP) }} className="fixed z-50 block max-h-[60vh] overflow-y-auto rounded-xl border border-line bg-surface p-3 text-left text-xs font-normal leading-relaxed text-ink shadow-lg">{description ? displayText(concept === 'bot' ? botPurpose(description) : description) : conceptHelp(concept)}</span>, document.body)}
   </span>
 }
 

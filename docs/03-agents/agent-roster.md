@@ -12,6 +12,8 @@ Trạng thái: **Đã chốt (v0.4, 26/11/2026)**: điều phối là agent ReAc
 | 5 | `branch-operations` | **Vận hành chi nhánh** | Quản lý vận hành | 4 | Điện nước so 12 tháng **và** so doanh thu/số ly của quán trong tháng | `utility_bills`, `utility_baseline`, `momo_revenue` | — |
 | 6 | `treasury` | **Thủ quỹ** | Thủ quỹ / treasury | 5 | Số dư; hạn trả; hạn mức ngày; đề xuất kênh trả (lệnh chi / thẻ ảo / cọc tạm giữ); xếp lịch trả theo hạn (không gom giao dịch) | `account_balance`, `spending_limits`, `payables_ledger`, `purchase_orders`, `goods_receipts`, `payment_policy_preview` | **Phát lệnh trả** — chỉ đề xuất; Gate quyết |
 
+Kế toán trưởng là điều phối tích hợp trong runtime, không được seed như sáu bot chuyên môn. Danh mục Console vẫn hiển thị điều phối theo cấu hình mô hình tờ trình; phiên bản chưa được quản lý trong kho bot (xem [Console API §6](../05-api/console-api.md#6-nền-tảng-get-chỉ-đọc-cho-demo)).
+
 Người thật: chủ chuỗi (duyệt, ký mandate, gỡ khóa 🔴), kế toán (xem, chuẩn bị, gọi lại xác minh NCC; không duyệt), quản lý quán / quản lý bếp trung tâm (xác nhận nhận hàng → `goods_receipts`), nhân viên rủi ro MoMo (cảnh báo chéo, kill switch).
 
 ## Thanh toán: không phải agent

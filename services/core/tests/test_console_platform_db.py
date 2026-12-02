@@ -91,3 +91,28 @@ def test_console_platform_metrics_ignore_old_attempts_superseded_and_outside_win
     assert response.status_code == 200, response.text
     assert response.json() == {'window_days': 30, 'jobs': 1, 'findings_by_severity': {'green': 1, 'yellow': 1, 'red': 0}, 'timeout_rate': None, 'invalid_output_rate': None, 'false_alarm_rate': None}
     _assert_no_sensitive_fields(response.json())
+
+
+def test_console_platform_includes_builtin_chief_without_changing_specialist_catalog(seeded_db, console_db):
+    client, sign_in = _make_console_client(console_db)
+    headers = sign_in(STAFF_OPERATOR)
+    response = client.get('/console/bots', headers=headers)
+    assert response.status_code == 200, response.text
+    bots = response.json()
+    assert len(bots) == 7
+    chief = next(b for b in bots if b['bot_id'] == 'chief-accountant')
+    assert chief == {
+        'bot_id': 'chief-accountant', 'name': 'Kế toán trưởng',
+        'enabled': True, 'archived': False, 'active_version': None, 'tenant_bot_count': None,
+    }
+    with seeded_db.connect() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM control.bot_definitions WHERE scope='system'").fetchone()['n'] == 6
+        assert conn.execute("SELECT * FROM control.console_bots('missing-staff')").fetchall() == []
+    metrics = client.get('/console/bots/chief-accountant/metrics', headers=headers)
+    assert metrics.status_code == 200, metrics.text
+    assert metrics.json() == {
+        'window_days': 30, 'jobs': 0,
+        'findings_by_severity': {'green': 0, 'yellow': 0, 'red': 0},
+        'timeout_rate': None, 'invalid_output_rate': None, 'false_alarm_rate': None,
+    }
+    assert client.get('/console/bots', headers=sign_in(STAFF_CHECKER)).status_code == 403

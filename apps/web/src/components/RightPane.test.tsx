@@ -1026,3 +1026,18 @@ it('T20 distinguishes multiple evidence locations for assistive technology while
   expect(screen.getByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc' })).toHaveAttribute('aria-description', `Dòng ${raw.lines[0].position} trên hóa đơn`)
   expect(screen.getByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc · Hóa đơn gốc' })).toHaveAttribute('aria-description', 'Hóa đơn gốc')
 })
+
+it('the side pane can be widened from its left edge and remembers the width', () => {
+  localStorage.clear()
+  const show = () => render(<QueryClientProvider client={new QueryClient()}><RightPane pane={{ kind: 'mandate' }} userName="Demo" onClose={vi.fn()} onPane={vi.fn()} onChat={vi.fn()} /></QueryClientProvider>)
+  const first = show()
+  const handle = screen.getByRole('separator', { name: /đổi độ rộng/ })
+  expect(handle).toHaveAttribute('aria-valuenow', '420')
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+  expect(handle).toHaveAttribute('aria-valuenow', '460')
+  first.unmount()
+  show()
+  expect(screen.getByRole('separator', { name: /đổi độ rộng/ })).toHaveAttribute('aria-valuenow', '460')
+  fireEvent.doubleClick(screen.getByRole('separator', { name: /đổi độ rộng/ }))
+  expect(screen.getByRole('separator', { name: /đổi độ rộng/ })).toHaveAttribute('aria-valuenow', '420')
+})

@@ -77,7 +77,7 @@ it('reads tools, grants, bot quality, models and limits using Vietnamese labels'
   fireEvent.click(screen.getByRole('button', { name: 'Trợ lý' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Kiểm tra thuế' }))
   expect(await screen.findByText('2 lượt xử lý có kết quả')).toBeInTheDocument()
-  expect(screen.getAllByText(/Chưa có dữ liệu đo lường/)).toHaveLength(3)
+  expect(screen.getAllByText(/: Chưa đủ dữ liệu$/)).toHaveLength(3)
   fireEvent.click(screen.getByRole('button', { name: 'Mô hình' }))
   expect(await screen.findByText('Mô hình chính: GPT 4.1 mini')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Trần nền tảng' }))
@@ -96,4 +96,34 @@ it('keeps loading distinct from empty and ignores a late store response after sw
   expect(await screen.findByText('30.000.000đ')).toBeInTheDocument()
   resolveStores(Response.json([{ store_id: 'late-id', name: 'Cửa hàng cũ', address: '' }]))
   expect(screen.queryByText('Cửa hàng cũ')).not.toBeInTheDocument()
+})
+
+it.each(['Công cụ', 'Trợ lý'])('selects the whole %s card and closes the adjacent detail', async (section) => {
+  start(['platform_admin'])
+  fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Nền tảng' }))
+  fireEvent.click(screen.getByRole('button', { name: section }))
+  const label = section === 'Công cụ' ? 'Đọc hóa đơn' : 'Kiểm tra thuế'
+  const card = await screen.findByRole('button', { name: label })
+  expect(card).toHaveAttribute('aria-expanded', 'false')
+  // Clicking the summary, rather than just the name, opens the same card.
+  fireEvent.click(within(card).getByText(section === 'Công cụ' ? /khách hàng được cấp quyền/ : /Phiên bản hoạt động/))
+  expect(card).toHaveAttribute('aria-expanded', 'true')
+  expect(card).toHaveAttribute('aria-pressed', 'true')
+  const detail = screen.getByRole('region', { name: section === 'Công cụ' ? 'Khách hàng sử dụng Đọc hóa đơn' : 'Chất lượng Kiểm tra thuế' })
+  expect(card.nextElementSibling).toBe(detail)
+  expect(screen.queryByText('Chưa có dữ liệu đối chiếu mẫu trợ lý khách hàng')).not.toBeInTheDocument()
+  fireEvent.click(within(detail).getByRole('button', { name: 'Đóng chi tiết' }))
+  expect(card).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('region')).not.toBeInTheDocument()
+})
+
+it('shows readable quality proportions and does not turn missing measurements into zero', async () => {
+  start(['platform_admin'])
+  fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Nền tảng' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Trợ lý' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Kiểm tra thuế' }))
+  expect(await screen.findByRole('meter', { name: 'An toàn' })).toHaveAttribute('aria-valuenow', '50')
+  expect(screen.getByRole('meter', { name: 'Cần xác minh' })).toHaveAttribute('aria-valuenow', '50')
+  expect(screen.getByRole('meter', { name: 'Bị chặn' })).toHaveAttribute('aria-valuenow', '0')
+  expect(screen.getAllByText(/chưa đủ dữ liệu/i)).toHaveLength(3)
 })

@@ -63,3 +63,16 @@ it('uses a new bot description from data and explains business terms without sho
   expect(screen.getByRole('note')).toHaveTextContent('Đối chiếu đơn đặt hàng theo quy tắc chi đã ký; giá cao hơn hợp đồng')
   expect(screen.getByRole('note').textContent).not.toMatch(/PO|mandate|PRICE_ABOVE_CONTRACT/)
 })
+
+it('renders the note outside a clipping parent and keeps it inside the screen', () => {
+  render(<div style={{ overflow: 'hidden' }} data-testid="clip"><BusinessHelp concept="bot" description="Lập tờ trình" /></div>)
+  fireEvent.click(screen.getByRole('button', { name: 'Để làm gì?' }))
+  const note = screen.getByRole('note')
+  expect(screen.getByTestId('clip')).not.toContainElement(note)
+  expect(note.parentElement).toBe(document.body)
+  const left = parseFloat(note.style.left), width = parseFloat(note.style.width)
+  expect(left).toBeGreaterThanOrEqual(8)
+  expect(left + width).toBeLessThanOrEqual(window.innerWidth - 8)
+  fireEvent.scroll(window)
+  expect(screen.queryByRole('note')).toBeNull()
+})

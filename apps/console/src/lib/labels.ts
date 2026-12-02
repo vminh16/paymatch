@@ -100,6 +100,7 @@ export const BOT_LABEL: Record<string, string> = {
 export const botLabel = (id: string) => BOT_LABEL[id] ?? 'Trợ lý kiểm tra'
 
 export const TOOL_LABEL: Record<string, string> = {
+  daily_digest: 'Tổng hợp tình hình trong ngày',
   invoices: 'Đọc hóa đơn',
   invoice_search: 'Tìm kiếm hóa đơn',
   invoice_explain: 'Giải thích hóa đơn',

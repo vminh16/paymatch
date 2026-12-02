@@ -14,6 +14,7 @@ import { useApprovalQueue } from '../api/operation-queries'
 import { MessageCircle, MessageCircleQuestion, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useState, type ReactNode } from 'react'
+import type React from 'react'
 import type { BotId, InvoiceSummary, Severity } from '../api/types'
 import { reasonLabel, STATUS_LABEL } from '../labels'
 import { cn } from '../lib/cn'
@@ -85,6 +86,7 @@ export const vendorLabel = (i: InvoiceSummary) => i.vendor_name ?? 'Người bá
 type Props = { pane: Pane; userName: string; onClose: () => void; onPane: (p: Pane) => void; onChat: (target: ChatTarget) => void }
 
 export function RightPane({ pane, onClose, onPane, onChat }: Props) {
+  const [paneWidth, setPaneWidth] = usePaneWidth()
   if (((pane.kind === 'vendor' || pane.kind === 'queue') && readSession()?.user.role === 'store_manager') || (['mandate', 'cashflow', 'history', 'summary', 'stats', 'expenses'].includes(pane.kind) && readSession()?.user.role === 'store_manager') || (pane.kind === 'bulk' && readSession()?.user.role !== 'owner')) return null
   const title = TITLE[pane.kind]
   return (
@@ -94,8 +96,10 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: 24 }}
       transition={{ duration: 0.18, ease: 'easeOut' }}
-      className="flex w-[420px] max-w-full shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-xl"
+      style={{ '--pane-width': `${paneWidth}px` } as React.CSSProperties}
+      className="relative flex w-[var(--pane-width)] max-w-full shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:w-[420px] max-lg:shadow-xl"
     >
+      <PaneResizer width={paneWidth} onWidth={setPaneWidth} />
       <header className="flex h-16 shrink-0 items-center gap-2 border-b border-line px-5">
         {(pane.kind === 'invoice' || pane.kind === 'bulk') && (
           <button onClick={() => onPane({ kind: 'queue' })} className="text-sm text-muted hover:text-ink">
@@ -513,4 +517,53 @@ function Reinvestigate({ invoiceId }: { invoiceId: string }) {
     {write.isSuccess ? <p role="status">Đã tiếp nhận yêu cầu điều tra lại.</p> : confirm ? <><p>Điều tra lại sẽ thay thế kết quả cũ và cần duyệt lại. Bạn xác nhận?</p><Button disabled={write.isPending} onClick={() => write.mutate()}>Xác nhận điều tra lại</Button><Button disabled={write.isPending} onClick={() => setConfirm(false)}>Hủy</Button></> : <Button onClick={() => setConfirm(true)}>Điều tra lại hóa đơn</Button>}
     {write.error && <ActionFeedback message={operationMessage(write.error)} />}
   </Section>
+}
+
+// Side pane width: dragged or set with arrow keys on its left edge, remembered on this device only.
+const PANE_WIDTH_KEY = 'paymatch.pane-width'
+const PANE_MIN = 360
+const PANE_DEFAULT = 420
+const paneMax = () => Math.max(PANE_MIN, Math.round(window.innerWidth * 0.6))
+const clampPane = (w: number) => Math.min(Math.max(Math.round(w), PANE_MIN), paneMax())
+
+function usePaneWidth() {
+  const [width, setWidth] = useState(() => {
+    try { const saved = Number(localStorage.getItem(PANE_WIDTH_KEY)); return saved ? clampPane(saved) : PANE_DEFAULT } catch { return PANE_DEFAULT }
+  })
+  const update = (w: number) => {
+    const next = clampPane(w)
+    setWidth(next)
+    try { localStorage.setItem(PANE_WIDTH_KEY, String(next)) } catch { /* width still applies for this visit */ }
+  }
+  return [width, update] as const
+}
+
+function PaneResizer({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const start = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture(event.pointerId)
+    const x0 = event.clientX
+    const move = (e: PointerEvent) => onWidth(width + (x0 - e.clientX))
+    const stop = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', stop); handle.removeEventListener('pointercancel', stop) }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', stop)
+    handle.addEventListener('pointercancel', stop)
+  }
+  return <div
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Kéo để đổi độ rộng khung bên phải"
+    aria-valuemin={PANE_MIN}
+    aria-valuemax={paneMax()}
+    aria-valuenow={width}
+    tabIndex={0}
+    onPointerDown={start}
+    onDoubleClick={() => onWidth(PANE_DEFAULT)}
+    onKeyDown={(e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); onWidth(width + 40) }
+      if (e.key === 'ArrowRight') { e.preventDefault(); onWidth(width - 40) }
+    }}
+    className="group absolute inset-y-0 -left-1.5 z-10 hidden w-3 cursor-col-resize touch-none lg:block focus-visible:outline-none"
+  ><span aria-hidden className="mx-auto block h-full w-0.5 bg-transparent transition-colors group-hover:bg-accent/40 group-focus-visible:bg-accent" /></div>
 }
