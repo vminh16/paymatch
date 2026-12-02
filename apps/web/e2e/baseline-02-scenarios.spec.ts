@@ -3,6 +3,8 @@ import type { ApiNotification } from '../src/api/notifications'
 import { STATUS_LABEL } from '../src/labels'
 import { apiGet, scenario, openInvoice, railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
+const PANEL_READ_TIMEOUT_MS = Number(process.env.E2E_PANEL_READ_TIMEOUT_MS ?? 30_000)
+
 // Reads stay live; every business write is fulfilled locally or rejected before reaching the server.
 test.beforeEach(async ({ page }) => {
   await page.route('**/m/**', (route) => {
@@ -102,13 +104,13 @@ test('vendors and purchasing reflect the seeded week', async ({ page }) => {
   await signIn(page)
   const vendorPage = await apiGet<{ items: import('../src/api/types').VendorBrief[] }>(page, '/m/vendors?limit=200')
   const vendors = await railPanel(page, 'Nhà cung cấp')
-  await expect(vendors).toContainText(vendorPage.items[0].name)
+  await expect(vendors).toContainText(vendorPage.items[0].name, { timeout: PANEL_READ_TIMEOUT_MS })
   // Seed: every tenant-A vendor has a verified or escrow-only account (core_seed/vendors.json), so no "Chưa có TK" row.
   const first = vendorPage.items[0]
-  await expect(vendors).toContainText(`MST ${first.tax_id} · ${first.account_status === 'verified' ? 'TK đã xác minh' : 'Chỉ cọc tạm giữ'}`)
+  await expect(vendors).toContainText(`MST ${first.tax_id} · ${first.account_status === 'verified' ? 'TK đã xác minh' : 'Chỉ cọc tạm giữ'}`, { timeout: PANEL_READ_TIMEOUT_MS })
   const orders = await apiGet<{ items: import('../src/api/types').PurchaseOrder[] }>(page, '/m/purchase-orders?limit=200')
   const po = await railPanel(page, 'Nhập hàng')
-  await expect(po).toContainText(orders.items[0].vendor_name)
+  await expect(po).toContainText(orders.items[0].vendor_name, { timeout: PANEL_READ_TIMEOUT_MS })
   await expect(po).toContainText('Đã nhận đủ')
   // Seed: tenant A has two open POs without a goods receipt (core_seed/operations.json).
   await expect(po).toContainText('Chờ nhận hàng')

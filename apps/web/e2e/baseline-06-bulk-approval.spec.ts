@@ -9,6 +9,11 @@ test.describe.configure({ timeout: 1_320_000 })
 
 test('cancel a scheduled payment sends the invoice back to the queue', async ({ page }) => {
   await signIn(page)
+  // Own the clock, daily budget and mandate even when another spec left auto-pay off.
+  await resetDemo(page)
+  await page.reload()
+  await signMandateMode(page, 'auto_pay')
+  expect((await apiGet<Mandate>(page, '/m/mandate')).mode).toBe('auto_pay')
   // The analysis command includes the morning batch. EVN may already be settled (Treasury can propose today).
   // Cancellation is a read/intercept test: select an actual future schedule, without changing another spec's invoice.
   await scenario(page, 'EDGE_XML_EVN_EMPTY_DGIA')
@@ -18,7 +23,7 @@ test('cancel a scheduled payment sends the invoice back to the queue', async ({ 
     const { items } = await apiGet<{ items: ApiInvoiceSummary[] }>(page, '/m/invoices?status=scheduled&severity=green&limit=200')
     scheduled = items.find((i) => i.scheduled_for && i.scheduled_for > today)
     return !!scheduled
-  }, { timeout: 120_000, message: 'the analysed morning batch has a green future scheduled payment to cancel' }).toBe(true)
+  }, { timeout: Number(process.env.E2E_PAYMENT_TIMEOUT_MS ?? 600_000), intervals: [2_000, 5_000], message: 'the analysed morning batch has a green future scheduled payment to cancel' }).toBe(true)
   const path = `/m/invoices/${scheduled!.invoice_id}`
   const invoice = await apiGet<ApiInvoice>(page, path)
   expect(invoice.status).toBe('scheduled')

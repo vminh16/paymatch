@@ -2,7 +2,7 @@
 import asyncio
 from contextlib import contextmanager, suppress
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -334,12 +334,25 @@ async def test_preview_requires_payment_mandate(batch_http, mode):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('channel', ['bank_transfer'])
-async def test_bulk_events_enter_existing_worker_path(batch_http, channel):
+@pytest.mark.parametrize(
+    ('proposed', 'due_on', 'scheduled_for', 'expected'),
+    [
+        (None, date(2026, 11, 26), None, date(2026, 11, 26)),
+        (date(2026, 11, 28), date(2026, 11, 30), None, date(2026, 11, 27)),
+        (None, date(2026, 11, 29), None, date(2026, 11, 27)),
+        (None, None, None, date(2026, 11, 26)),
+        (date(2026, 11, 22), None, None, date(2026, 11, 26)),
+        (date(2026, 11, 28), None, date(2026, 11, 29), date(2026, 11, 29)),
+    ],
+    ids=['weekday', 'treasury-weekend', 'due-weekend', 'today-fallback', 'past-friday', 'existing-schedule-unchanged'],
+)
+async def test_bulk_events_enter_existing_worker_path(batch_http, fixed_clock, channel, proposed, due_on, scheduled_for, expected):
     from contextlib import nullcontext
     from core.entrypoints.worker import process_core_outbox_once
     h = batch_http
     h.gate.channel = channel
-    invoice = h.invoice(purchase_order_id=new_id('po'), due_on=h.db.now.date(), scheduled_for=None)
+    h.clock = fixed_clock
+    invoice = h.invoice(purchase_order_id=new_id('po'), due_on=due_on, scheduled_for=scheduled_for)
     result = await preview(h, [invoice])
     response = await approve(h, result)
     assert response.status_code == 201
@@ -370,7 +383,8 @@ async def test_bulk_events_enter_existing_worker_path(batch_http, channel):
             elif 'SELECT l.escrow_id, a.approval_id' in sql:
                 rows = [{'escrow_id': 'held-escrow', 'approval_id': approval_id, 'goods_receipt_id': 'receipt'}]
             elif 'FROM core.findings' in sql:
-                pass
+                if proposed:
+                    rows = [{'proposed_pay_on': proposed}]
             elif sql.startswith('UPDATE core.invoices') and "status = 'scheduled'" in sql:
                 h.db.invoices[invoice].update(status='scheduled', scheduled_for=params[0])
                 rows = [{'status': 'scheduled'}]
@@ -384,6 +398,7 @@ async def test_bulk_events_enter_existing_worker_path(batch_http, channel):
     assert process_core_outbox_once(worker, h.gate, clock=h.clock) == 2
     process_core_outbox_once(worker, h.gate, clock=h.clock)
     assert h.db.invoices[invoice]['status'] == 'scheduled'
+    assert h.db.invoices[invoice]['scheduled_for'] == expected
     assert releases == ([{'escrow_id': 'held-escrow', 'approval_id': approval_id, 'goods_receipt_id': 'receipt'}]
                         if channel == 'escrow' else [])
 

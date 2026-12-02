@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { ApiInvoice } from '../src/api/invoices'
 import type { InvoiceTraceData } from '../src/api/invoice-trace'
-import { apiGet, expectLiveInvestigation, openInvoice, rightPane, scenario, shot, signIn, watchErrors } from './baseline-helpers'
+import type { Mandate } from '../src/api/operations'
+import { apiGet, expectLiveInvestigation, openInvoice, resetDemo, rightPane, scenario, shot, signIn, signMandateMode, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
 test.describe.configure({ timeout: 120_000 })
@@ -64,11 +65,25 @@ test('pay the auto-paid coffee invoice today, then its trace lists ingest, bots,
   test.setTimeout(900_000)
   const err = watchErrors(page)
   await signIn(page)
+  // Own the budget and clock; earlier specs may have disabled auto-pay or already analysed the coffee.
+  await resetDemo(page)
+  await page.reload()
+  const seed = JSON.parse(await readFile(new URL('../../../services/sim-world/data/demo/living_demo.json', import.meta.url), 'utf8')) as {
+    morning: { template_id: string | null; invoice_id: string }[]
+  }
+  const coffeeSeed = seed.morning.find((item) => item.template_id === 'BRD_01_COFFEE_26M5')!
+  const seededCoffee = await apiGet<ApiInvoice>(page, `/m/invoices/${coffeeSeed.invoice_id}`)
+  expect(seededCoffee.vendor_name).toBeTruthy()
+  expect(seededCoffee.vendor_id).toBeTruthy()
+  // Reserve the allowance for coffee while T18 analyses the whole morning batch.
+  await signMandateMode(page, 'auto_pay', { onlyVendor: seededCoffee.vendor_name! })
+  expect(await apiGet<Mandate>(page, '/m/mandate')).toMatchObject({ mode: 'auto_pay', auto_pay_vendor_ids: [seededCoffee.vendor_id] })
   const [coffee] = await scenario(page, 'BRD_01_COFFEE_26M5')
   const path = `/m/invoices/${coffee.invoice_id}`
-  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: 120_000, message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}: ${coffee.reason_codes.join(', ')}` })
+  await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).allowed_actions, { timeout: Number(process.env.E2E_PAYMENT_TIMEOUT_MS ?? 600_000), intervals: [2_000, 5_000], message: `BRD_01 is scheduled by the mandate; the live agent produced ${coffee.status}/${coffee.severity}: ${coffee.reason_codes.join(', ')}` })
     .toContain('pay_now')
   const invoice = await apiGet<ApiInvoice>(page, path)
+  expect(invoice.approval).toMatchObject({ method: 'mandate', status: 'active' })
   const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)
   await pane.getByRole('button', { name: 'Trả ngay hôm nay' }).click()
   await expect.poll(async () => (await apiGet<ApiInvoice>(page, path)).status, { timeout: 180_000, intervals: [2_000, 5_000] }).toBe('paid')

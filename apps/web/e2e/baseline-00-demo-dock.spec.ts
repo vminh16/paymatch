@@ -56,16 +56,19 @@ test('demo dock advances the day, pays POS by virtual card and restores the seed
     { timeout: 240_000 }).toBe(0)
 
   const payOn = invoice.scheduled_for!
+  expect([0, 6], 'core schedules automatic payments on working days').not.toContain(new Date(`${payOn}T00:00:00Z`).getUTCDay())
   if (payOn > seedToday) expect((await readPos()).status).toBe('scheduled')
   else await expect.poll(async () => (await readPos()).status, { timeout: 120_000 }).toBe('paid')
   await page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true }).click()
   const dock = page.getByRole('region', { name: 'Bảng điều khiển demo' })
   // Treasury can legitimately propose today. The dock must still advance the business day in that case.
-  for (let day = 0; day < 10 && (day === 0 || (await today()) < payOn); day++) {
+  do {
     const before = await today()
+    const next = new Date(`${before}T00:00:00Z`)
+    do { next.setUTCDate(next.getUTCDate() + 1) } while ([0, 6].includes(next.getUTCDay()))
     await dock.getByRole('button', { name: 'Sang ngày tiếp theo' }).click()
-    await expect.poll(async () => (await today()) > before).toBe(true)
-  }
+    await expect.poll(today).toBe(next.toISOString().slice(0, 10))
+  } while ((await today()) < payOn)
   if (payOn > seedToday) expect(await today()).toBe(payOn)
   await expect(dock).toContainText(`Giờ nghiệp vụ: `)
   const pane = await openInvoice(page, invoice.vendor_name!, invoice.number, invoice.invoice_id)

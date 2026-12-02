@@ -16,6 +16,7 @@ from core.control.application.trace import prune_expired_trace_metadata
 from core.ingest.adapters.sim_world_sources import SimWorldInvoiceSourceAdapter
 from core.ingest.application.ingest_invoice import queue_invoice_investigation
 from core.ingest.application.poller import InvoiceSourcePort, poll_sources_once
+from core.merchant.domain.payment_schedule import automatic_payment_date
 from core.persistence.db import Database
 from core.entrypoints.worker_escrow import (
     handle_approval_created,
@@ -672,6 +673,7 @@ def _handle_invoice_status_changed(
             sched_date = inv["due_on"]
         else:
             sched_date = now.date()
+        sched_date = automatic_payment_date(sched_date, today=now.date())
 
     updated = conn.execute(
         """
