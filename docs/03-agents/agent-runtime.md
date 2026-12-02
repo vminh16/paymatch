@@ -162,3 +162,6 @@ T14 — Dữ kiện hỏi đơn: chỉ session có đơn còn thấy được c�
 **Tin đáng ngờ về khoản khác (T18b, 01/12).** `PERSONAL_ACCOUNT`/`PAYEE_CHANGE_REQUEST` của fraud-control được runtime đổi thành `PAYEE_VERIFICATION_REQUIRED` (vàng, gọi số đã lưu) chỉ khi: mọi trích dẫn nội dung của bot trỏ vào thư/chat có `about_this_invoice=false`, không trích hóa đơn hay thư/chat liên quan, mọi thư/chat đều có cờ, và kiểm tra TK đã xác minh của code (bỏ qua thư/chat về khoản khác) đạt. Thiếu cờ, lỗi tool, registry không khớp, hay tin nhắn nêu đúng số/tổng tiền hóa đơn này → giữ đỏ.
 
 Trong kiểm tra TK, dãy ghép bắt đầu bằng đúng số hóa đơn này và chỉ dư dưới 9 chữ số (vd "số 00002115 - 50 thùng" → `0000211550`) không tính là STK; dãy số liền vẫn bị xét riêng nên STK viết sau số hóa đơn vẫn bị bắt (T18b).
+
+
+T15: Runtime phát `supervisor.tool_called` tại lời gọi tool thật, không mang dữ liệu. UI lưu từng bước thật, giữ trace sau trả lời kể cả không gọi bot. Chỉ reveal chữ đã kiểm; lịch sử/reduced motion hiện ngay, screen reader nhận toàn văn. Không đổi prompt/schema trả lời model để giữ replay. Nguồn citation chỉ bổ sung ở merchant từ tool_call đã lưu. Số tháng trong kỳ trích dẫn, đếm mục có chứng cứ và chênh lệch/tỷ lệ từ hai giá trị trích dẫn được xác minh theo ngữ cảnh, không mở rộng nguồn cho tiền không liên quan.

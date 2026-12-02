@@ -279,3 +279,15 @@ async def test_trace_payment_and_approval_follow_core_event_causality_not_gate_t
     rows = (await h.client.get(h.path, headers=h.headers())).json()['items']
     descriptions = [r['description'] for r in rows]
     assert descriptions.index('Kết thúc điều tra') < descriptions.index('Duyệt từng hóa đơn') < descriptions.index('Tạo lệnh chi') < descriptions.index('Đã chi tiền') < descriptions.index('Từ Đang chi sang Đã chi')
+
+
+@pytest.mark.anyio
+async def test_shared_status_labels_keep_existing_paid_trace_transition(trace_http):
+    h = trace_http
+    h.db.records['outbox'] = [
+        dict(occurred_at=h.db.now, type='invoice.status_changed',
+             data={'from': 'scheduled', 'to': 'paid'}),
+    ]
+    response = await h.client.get(h.path, headers=h.headers('owner'))
+    assert response.status_code == 200, response.text
+    assert 'Từ Đã xếp lịch sang Đã chi' in [row['description'] for row in response.json()['items']]

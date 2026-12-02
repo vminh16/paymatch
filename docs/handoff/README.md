@@ -11,6 +11,7 @@ Yêu cầu gốc của chủ dự án (28/11):
 Phần nối web v1 đã xong (01/12, `feat/web-merchant-ui` đã push). Còn lại trước demo: dọn backlog lộ mã, tập dượt (mục 4). Sau v1: kế hoạch ở [mục 4a](#4a-kế-hoạch-sau-khi-nối-xong-eval--prompt--memory--v2).
 
 **Nhật ký 30/11–01/12** (đã làm gì, review tìm ra gì, vì sao chọn như vậy): [log-30-11-01-12.md](log-30-11-01-12.md).
+**Nhật ký 01/12–02/12** (T18, T19, T20, T15, kết quả e2e, việc còn mở): [log-01-12-02-12.md](log-01-12-02-12.md).
 
 ## 2. Trạng thái
 

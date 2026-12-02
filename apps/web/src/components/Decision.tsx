@@ -1,3 +1,5 @@
+import { BusinessHelp } from './BusinessHelp'
+import { useBotDisplay } from '../api/bots'
 import { useBusinessClock, type History } from '../api/money'
 import { displayText } from '../lib/display-text'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -10,18 +12,18 @@ import { ApiError, http } from '../api/http'
 import { operationMessage } from '../api/operation-errors'
 import { listStores, type MerchantInvoiceView } from '../api/invoices'
 import type { ApiJob } from '../api/jobs'
-import { getPurchaseOrder } from '../api/purchase-orders'
+import { createPurchaseOrder, getPurchaseOrder, listPurchaseOrders } from '../api/purchase-orders'
 import { forgetReceiptKey, useConfirmGoodsReceipt } from '../api/goods-receipts'
 import { useInvoiceView, useJobProgress, useLatestJobId } from '../api/queries'
 import type { BotId } from '../api/types'
-import { approveVendorVerification, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
+import { approveVendorVerification, registerInvoiceVendor, createAccountChange, getLatestAccountChange, getPendingEscrowAccount, getVendor, previewVendorVerification, recordVendorCallback, rejectVendorVerification, type CallbackResult, type ProposedAccount, type VendorAccount } from '../api/vendors'
 import { BOTS } from '../bots'
 import { FRAUD_SIGNALS, gateReasonLabel, reasonLabel } from '../labels'
 import { cn } from '../lib/cn'
 import { dayLabel, quantity, shortTime, vnd } from '../lib/format'
 import { readSession } from '../lib/session'
 import type { Invoice, JobEvent, Verification } from '../api/model'
-import { unlockOf, UNLOCK_TEXT } from '../lib/unlock'
+import { unlockOf, unlockWhy, UNLOCK_TEXT } from '../lib/unlock'
 import { BotAvatar } from './BotAvatar'
 import { RealStepUp } from './StepUp'
 import { TOOL_LABEL } from './ThinkingTimeline'
@@ -112,7 +114,7 @@ function InvestigationLive({ bots, events, botStates }: { bots: string[]; events
           <div key={bot} className={cn('flex items-center gap-2.5 rounded-lg px-1 py-1 text-[13px] transition-opacity', state === 'waiting' && 'opacity-45')}>
             <BotAvatar id={bot} size={26} animated={state === 'running'} />
             <span className="min-w-0 flex-1">
-              <span className="font-medium">{name}</span>{' '}
+              <span className="font-medium">{name}</span> <BotPurpose id={bot} />{' '}
               <span className="text-muted">{state === 'waiting' ? 'chờ lượt' : tool ? toolLabel : 'nhận việc'}{state === 'running' && '…'}</span>
             </span>
             {state === 'running' && <motion.span aria-hidden className="size-1.5 rounded-full bg-ink" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, repeat: Infinity }} />}
@@ -122,6 +124,11 @@ function InvestigationLive({ bots, events, botStates }: { bots: string[]; events
       })}
     </div>
   )
+}
+
+function BotPurpose({ id }: { id: string }) {
+  const bot = useBotDisplay(id)
+  return <BusinessHelp concept="bot" description={bot.role} />
 }
 
 // ---------- action loop: approve ----------
@@ -208,6 +215,7 @@ function PendingDecision({ invoice, preview, reviewOnly, error = null, approvalL
           <span role="status">Chưa duyệt được: {[...new Set(preview.gate_reasons.map((r) => gateReasonLabel(r.code)))].join(' ') || gateReasonLabel('')}</span>
         </Notice>
       )}
+      <p className="text-xs text-muted">Duyệt và xác thực <BusinessHelp concept="gate" />{preview?.verification_required && <BusinessHelp concept="callback" />}</p>
       <div className="flex gap-2">
         {renderApprove && <Button variant="primary" className="flex-1" disabled={!preview || approvalLoading || preview.gate_decision === 'DENY' || reviewOnly} onClick={() => setMode('approve')}>
           Duyệt {vnd(invoice.parsed.total_vnd)}
@@ -351,6 +359,7 @@ function ApprovalForm({ preview: p, dueOn, today, phone, prepare, onCancel }: {
           ))}
         </fieldset>
       )}
+      <p className="text-xs text-muted">{CHANNEL[p.channel]} <BusinessHelp concept={p.channel} /> · Xác minh gọi lại <BusinessHelp concept="callback" /></p>
       <ErrorLine error={error} />
       <div className="flex gap-2">
         <Button variant="primary" className="flex-1" disabled={!ready || preparing} onClick={startSigning}>Xác thực và duyệt</Button>
@@ -364,7 +373,7 @@ function GateLine({ decision, reasons }: { decision: string; reasons: { code: st
   const why = reasons.filter((r) => r.code !== 'APPROVAL_MISSING' || reasons.length === 1)
   return (
     <div className={cn('rounded-xl px-3 py-2.5 text-[13px]', decision === 'DENY' ? 'bg-red-soft text-red' : 'bg-ground')}>
-      <p className="font-medium">{decision === 'DENY' ? 'Cổng thanh toán PayMatch sẽ chặn khoản này' : 'Cổng thanh toán PayMatch: cần bạn duyệt'}</p>
+      <p className="font-medium">{decision === 'DENY' ? 'Cổng thanh toán PayMatch sẽ chặn khoản này' : 'Cổng thanh toán PayMatch: cần bạn duyệt'} <BusinessHelp concept="gate" /></p>
       <ul className="mt-1 space-y-0.5 text-muted">
         {why.map((r) => <li key={r.code} className={decision === 'DENY' ? 'text-red' : undefined}>{displayText(r.detail)}</li>)}
       </ul>
@@ -632,10 +641,17 @@ function Unlock({ invoice, renderReject, accountChange, escrow }: {
 }) {
   const [rejecting, setRejecting] = useState(false)
   const way = unlockOf(invoice.reason_codes)
+  const qc = useQueryClient()
+  const recheck = useMutation({
+    mutationFn: () => http(`/m/invoices/${invoice.invoice_id}:reinvestigate`, { body: {}, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+    onSuccess: () => invalidateInvoice(qc, invoice.invoice_id),
+  })
   if (rejecting && renderReject) return renderReject(() => setRejecting(false))
   return (
     <div className="space-y-3">
       <Notice tone="red" icon={<Lock size={15} />}>{way ? UNLOCK_TEXT[way] : 'Hóa đơn đang bị khóa'}. Cổng thanh toán PayMatch không cho chi hóa đơn đỏ, kể cả khi bạn bấm duyệt.</Notice>
+      <ul className="space-y-1 text-[13px] text-muted">{unlockWhy(invoice.reason_codes).map((why) => <li key={why}>{why}</li>)}</ul>
+      {way === 'check_failure' && <><Button variant="outline" disabled={recheck.isPending} onClick={() => recheck.mutate()}>Điều tra lại hóa đơn</Button><ErrorLine error={recheck.error ? actionError(recheck.error) : null} /></>}
       {way === 'account_change' && accountChange}
       {way === 'escrow' && escrow}
       {renderReject && <Button variant="outline" className="w-full" onClick={() => setRejecting(true)}>Từ chối hóa đơn</Button>}
@@ -802,25 +818,82 @@ function AccountChange({ vendorName, phone, current, verification: v, error, bus
 const NO_VENDOR_TEXT = 'Người bán chưa có trong danh bạ: thêm nhà cung cấp trước khi đặt cọc.'
 const NO_PO_TEXT = 'Cần một đơn đặt hàng để đặt cọc tạm giữ; hóa đơn này không gắn đơn đặt nào.'
 
+function RegisterVendor({ invoice }: { invoice: Invoice }) {
+  const qc = useQueryClient()
+  const [key] = useState(() => crypto.randomUUID())
+  const register = useMutation({
+    mutationFn: ({ phone, email }: { phone: string; email: string }) => registerInvoiceVendor(invoice.invoice_id, phone, email, key),
+    onSuccess: () => invalidateInvoice(qc, invoice.invoice_id),
+  })
+  return <div className="space-y-2 text-[13px]">
+    <p className="text-muted">{NO_VENDOR_TEXT}</p>
+    <Rows rows={[[ 'Người bán', invoice.parsed.untrusted.seller_name ], [ 'Mã số thuế', invoice.parsed.seller_tax_id ]]} />
+    <p className="text-muted">Tên và mã số thuế lấy từ hóa đơn. Số liên hệ phải lấy từ hợp đồng hoặc nguồn bạn đã xác minh, không từ tin nhắn yêu cầu trả tiền.</p>
+    {readSession()?.user.role === 'owner' ? <form className="space-y-2" onSubmit={(e) => {
+      e.preventDefault()
+      const fields = new FormData(e.currentTarget)
+      register.mutate({ phone: String(fields.get('phone')).trim(), email: String(fields.get('email')).trim() })
+    }}>
+      <label className="block">Số điện thoại lưu trong hợp đồng<input name="phone" type="tel" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" /></label>
+      <label className="block">Email liên hệ (không bắt buộc)<input name="email" type="email" className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" /></label>
+      <Button type="submit" variant="primary" disabled={register.isPending || register.isSuccess}>Thêm nhà cung cấp để đặt cọc</Button>
+    </form> : <p>Chủ chuỗi cần thêm nhà cung cấp trước khi tiếp tục.</p>}
+    {register.isSuccess && <p role="status">Đã ghi nhận nhà cung cấp. Đang kiểm tra lại hóa đơn; chờ kết quả trước khi tiếp tục đặt cọc.</p>}
+    <ErrorLine error={register.error ? actionError(register.error) : null} />
+  </div>
+}
+
+function PrepareEscrowOrder({ invoice, vendor, orders, today, busy, onSelect, onCreate }: {
+  invoice: Invoice; vendor: import('../api/vendors').VendorDetail; orders: import('../api/types').PurchaseOrder[]; today: string; busy: boolean
+  onSelect: (id: string) => void
+  onCreate: (body: { vendor_id: string; store_id: string; lines: { sku: string; quantity: string }[] }) => void
+}) {
+  const [lineCount, setLineCount] = useState(1)
+  const contracts = (vendor.contracts ?? []).filter((c) => c.status === 'active' && c.valid_from <= today && (!c.valid_to || c.valid_to >= today)).sort((a, b) => b.valid_from.localeCompare(a.valid_from))
+  const items = [...new Map(contracts.flatMap((contract) => contract.items).reverse().map((item) => [item.sku, item])).values()]
+  const choices = orders.filter((order) => order.vendor_id === invoice.vendor_id && order.store_id === invoice.store_id && order.status === 'open' && order.total_vnd === invoice.parsed.total_vnd)
+  return <div className="space-y-2 rounded-xl border border-line p-3">
+    <p>{NO_PO_TEXT}</p>
+    <p className="text-muted">Chọn đơn cùng quán và đúng tổng hóa đơn; chỉ gắn hóa đơn sau khi cọc được giữ.</p>
+    {choices.map((order) => <Button key={order.purchase_order_id} variant="outline" className="w-full" onClick={() => onSelect(order.purchase_order_id)}>{order.store_name} · đặt {dayLabel(order.created_at.slice(0, 10))} · {order.lines.map((l) => l.name).join(', ')} · {vnd(order.total_vnd)}</Button>)}
+    {items.length && invoice.store_id ? <form className="space-y-2" onSubmit={(e) => {
+      e.preventDefault()
+      const fields = new FormData(e.currentTarget)
+      if (Array.from({ length: lineCount }, (_, index) => Number(fields.get(`quantity-${index}`))).some((quantity) => !Number.isFinite(quantity) || quantity <= 0)) return
+      onCreate({ vendor_id: invoice.vendor_id!, store_id: invoice.store_id!, lines: Array.from({ length: lineCount }, (_, index) => ({ sku: String(fields.get(`sku-${index}`)), quantity: String(fields.get(`quantity-${index}`)) })) })
+    }}>
+      {Array.from({ length: lineCount }, (_, index) => <div key={index} className="space-y-2"><label className="block">Hàng theo hợp đồng<select name={`sku-${index}`} className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3">{items.map((item) => <option key={item.sku} value={item.sku}>{item.name} · {item.pack_spec} · {vnd(Number(item.unit_price))} trước thuế</option>)}</select></label>
+      <label className="block">Số lượng kiện<input name={`quantity-${index}`} type="number" min="0" step="any" required className="mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3" /></label>
+      </div>)}
+      <Button type="button" variant="outline" onClick={() => setLineCount((count) => count + 1)}>Thêm mặt hàng</Button>
+      <Button type="submit" disabled={busy}>Tạo đơn theo giá hợp đồng</Button>
+    </form> : <p className="text-muted">Chưa có hợp đồng đang hiệu lực hoặc chưa xác định quán. Chủ chuỗi cần thống nhất hợp đồng với người bán và bổ sung hồ sơ ngoài ứng dụng trước khi tạo đơn. Bạn có thể từ chối hóa đơn bên dưới.</p>}
+  </div>
+}
+
 function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
   const qc = useQueryClient()
   const owner = readSession()?.user.role === 'owner'
-  const { vendor_id: vendorId, purchase_order_id: poId } = invoice
+  const [selectedPo, setSelectedPo] = useState<string | null>(null)
+  const { vendor_id: vendorId } = invoice
+  const poId = invoice.purchase_order_id ?? selectedPo
   const known = !!vendorId && !invoice.reason_codes.includes('UNKNOWN_VENDOR')
   const businessClock = useBusinessClock()
   const today = businessClock.data?.today
   const [expiresOn, setExpiresOn] = useState('')
   const [accountSigning, setAccountSigning] = useState<{ id: string; note: string; actionHash: string } | null>(null)
   const [escrowSigning, setEscrowSigning] = useState(false)
+  const [createdEscrow, setCreatedEscrow] = useState<string | null>(null)
   const po = useQuery({ queryKey: ['purchase-order', poId], queryFn: () => getPurchaseOrder(poId!), enabled: known && !!poId, retry: false })
   const vendor = useQuery({ queryKey: ['vendor', vendorId], queryFn: () => getVendor(vendorId!), enabled: known, retry: false })
   const pending = useQuery({ queryKey: ['vendor-verifications', vendorId, 'escrow_only'], queryFn: () => getPendingEscrowAccount(vendorId!), enabled: known, retry: false })
   const account = vendor.data?.accounts.find((a) => a.kind === 'bank_account' && (a.status === 'escrow_only' || a.status === 'verified'))
+  const orders = useQuery({ queryKey: ['purchase-orders'], queryFn: listPurchaseOrders, enabled: known && !poId, retry: false })
   const amount = po.data?.total_vnd
   const preview = useQuery({
     queryKey: ['escrow-preview', poId, account?.vendor_account_id, amount],
     queryFn: () => getEscrowPreview(poId!, account!.vendor_account_id, amount!),
-    enabled: owner && !!account && amount !== undefined,
+    enabled: owner && !!account && amount !== undefined && (!!invoice.purchase_order_id || amount === invoice.parsed.total_vnd),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
@@ -833,30 +906,40 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
       qc.invalidateQueries({ queryKey: ['purchase-order', poId] }),
       qc.invalidateQueries({ queryKey: ['escrow-preview'] }),
       qc.invalidateQueries({ queryKey: ['escrow'] }),
-      invalidateInvoice(qc, invoice.invoice_id),
+      qc.invalidateQueries({ queryKey: ['escrows', vendorId] }),
+      invoice.purchase_order_id ? invalidateInvoice(qc, invoice.invoice_id) : Promise.resolve(),
     ]),
   })
+  const finishLink = async (escrowId: string) => {
+    const held = await getEscrow(escrowId)
+    if (held.status !== 'held') return
+    if (!invoice.purchase_order_id) {
+      await http(`/m/invoices/${invoice.invoice_id}:link-purchase-order`, { body: { purchase_order_id: poId }, headers: { 'Idempotency-Key': `link-${escrowId}` } })
+    }
+    await invalidateInvoice(qc, invoice.invoice_id)
+  }
   const previewAccount = useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => previewVendorVerification(id, note),
     onSuccess: ({ action_hash }, { id, note }) => setAccountSigning({ id, note, actionHash: action_hash }),
   })
   if (!today) return <div><ErrorLine error={businessClock.error ? operationMessage(businessClock.error, 'read') : null} /><p role="status">Đang tải ngày nghiệp vụ…</p><Button onClick={() => businessClock.refetch()}>Tải lại ngày nghiệp vụ</Button></div>
-  if (!known) return <p className="text-[13px] text-muted">{NO_VENDOR_TEXT}</p>
-  if (!poId) return <p className="text-[13px] text-muted">{NO_PO_TEXT}</p>
-  const message = feedbackOf(write.error, previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error)
-  if (!po.data || !vendor.data || pending.data === undefined) return <ErrorLine error={message} />
+  if (!known) return <RegisterVendor invoice={invoice} />
+  const message = feedbackOf(write.error, previewAccount.error ?? po.error ?? vendor.error ?? pending.error ?? preview.error ?? orders.error)
+  if ((poId && !po.data) || !vendor.data || pending.data === undefined) return <ErrorLine error={message} />
 
   const label = (a: VendorAccount) => `${a.bank_name ?? a.bank_code ?? ''} ${a.account_number_masked ?? ''}, ${a.account_name}`.trim()
   const p = pending.data
   const busy = write.isPending || previewAccount.isPending
+  if (createdEscrow) return <div className="space-y-2 text-[13px]"><p>Đã gửi yêu cầu đặt cọc. Kiểm tra trạng thái và gắn đơn đặt hàng sau khi MoMo giữ cọc; không tạo cọc lần nữa.</p><Button disabled={write.isPending} onClick={() => write.mutate(() => finishLink(createdEscrow))}>Kiểm tra cọc và tiếp tục</Button><ErrorLine error={message} /></div>
   return <EscrowSetup
-    po={{ total_vnd: po.data.total_vnd }}
+    po={po.data ? { total_vnd: po.data.total_vnd } : undefined}
+    orderForm={selectedPo && !invoice.purchase_order_id ? <Button variant="outline" disabled={busy} onClick={() => setSelectedPo(null)}>Chọn đơn đặt hàng khác</Button> : !poId && <PrepareEscrowOrder invoice={invoice} vendor={vendor.data} orders={orders.data ?? []} today={today} busy={busy} onSelect={setSelectedPo} onCreate={(body) => write.mutate(async () => { const order = await createPurchaseOrder(body); setSelectedPo(order.purchase_order_id) })} />}
     account={account && label(account)}
     pending={p ? `${p.proposed_account.bank_code} ${p.proposed_account.account_number}, ${p.proposed_account.account_name}` : undefined}
     expiresOn={expiresOn || undefined}
-    preview={preview.data && { ...preview.data, amount_vnd: po.data.total_vnd }}
+    preview={preview.data && { ...preview.data, amount_vnd: po.data!.total_vnd }}
     busy={busy}
-    error={message}
+    error={!invoice.purchase_order_id && po.data && po.data.total_vnd !== invoice.parsed.total_vnd ? 'Tổng đơn đặt hàng khác tổng hóa đơn. Chọn đơn đúng tổng trước khi đặt cọc.' : message}
     accountForm={<ProposedAccountForm busy={busy} submitLabel="Ghi nhận tài khoản công ty (chỉ nhận cọc)" onSubmit={(proposed) => write.mutate(() => createAccountChange(vendorId!, invoice.invoice_id, proposed, 'escrow_only'))} />}
     expiryField={<label className="block">
       <span className="text-xs text-muted">Ngày hết hạn cọc, quá hạn tự hoàn về ví</span>
@@ -884,14 +967,20 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
     /> : undefined}
     renderEscrowSigning={account && preview.data && escrowSigning ? () => <RealStepUp
       actionHash={preview.data.action_hash}
-      summary={`đặt cọc ${vnd(po.data.total_vnd)} vào ${label(account)}`}
+      summary={`đặt cọc ${vnd(po.data!.total_vnd)} vào ${label(account)}`}
       onCancel={() => setEscrowSigning(false)}
       onProof={async (proof) => {
         try {
-          await write.mutateAsync(() => createEscrow({
-            purchase_order_id: po.data.purchase_order_id, vendor_account_id: account.vendor_account_id, amount_vnd: po.data.total_vnd,
-            expires_on: expiresOn, source_invoice_id: invoice.invoice_id, auth_proof: proof,
-          }))
+          await write.mutateAsync(async () => {
+            const held = await createEscrow({
+              purchase_order_id: po.data!.purchase_order_id, vendor_account_id: account.vendor_account_id, amount_vnd: po.data!.total_vnd,
+              expires_on: expiresOn, source_invoice_id: invoice.invoice_id, auth_proof: proof,
+            })
+            if (!invoice.purchase_order_id || held.status === 'pending') {
+              setCreatedEscrow(held.escrow_id)
+              if (held.status === 'held') await finishLink(held.escrow_id)
+            }
+          })
         } finally {
           setEscrowSigning(false)
         }
@@ -900,8 +989,9 @@ function RealEscrowSetup({ invoice }: { invoice: InvoiceView }) {
   />
 }
 
-function EscrowSetup({ po, account, pending, expiresOn, preview, busy, error, accountForm, expiryField, onStartAccount, onStartEscrow, renderAccountSigning, renderEscrowSigning }: {
-  po: { total_vnd: number; item?: string }
+function EscrowSetup({ po, orderForm, account, pending, expiresOn, preview, busy, error, accountForm, expiryField, onStartAccount, onStartEscrow, renderAccountSigning, renderEscrowSigning }: {
+  po?: { total_vnd: number; item?: string }
+  orderForm?: ReactNode
   account?: string
   pending?: string
   expiresOn?: string
@@ -922,10 +1012,11 @@ function EscrowSetup({ po, account, pending, expiresOn, preview, busy, error, ac
       <Steps
         steps={[
           { label: 'Ghi nhận tài khoản công ty của người bán (chỉ nhận cọc)', meta: account ?? pending ?? 'Chưa có, xin người bán tài khoản đứng tên công ty', state: account ? 'done' : 'running' },
-          { label: `Đặt cọc ${vnd(po.total_vnd)} cho đơn đặt ${po.item ?? 'hàng'}`, meta: expiresOn ? `Hết hạn ${dayLabel(expiresOn)}` : undefined, state: account ? 'running' : 'todo' },
+          { label: po ? `Đặt cọc ${vnd(po.total_vnd)} cho đơn đặt ${po.item ?? 'hàng'}` : 'Chọn hoặc tạo đơn đặt hàng trước khi đặt cọc', meta: expiresOn ? `Hết hạn ${dayLabel(expiresOn)}` : undefined, state: account ? 'running' : 'todo' },
           { label: 'Quán xác nhận nhận hàng, bạn duyệt giải ngân', state: 'todo' },
         ]}
       />
+      {orderForm}
       {!account && !pending && accountForm}
       {!account && pending && (renderAccountSigning?.(note) ?? (
         <div className="space-y-2">

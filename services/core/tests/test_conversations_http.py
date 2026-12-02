@@ -251,7 +251,7 @@ def test_completion_removes_untraced_numbers_and_filters_actions_for_the_asker(c
     reply = _detail(chat, "store_manager", conversation_id).messages[-1]
     assert reply.status == "completed"
     assert reply.text == "Còn 3 hóa đơn chờ, tổng 26.500.000đ, hạn trong [?] ngày; tuần trước [?] hóa đơn."
-    assert [c.model_dump() for c in reply.citations] == [{"tool_call_id": tool_call_id, "values": ["3", "26500000"]}]
+    assert [c.model_dump() for c in reply.citations] == [{"tool_call_id": tool_call_id, "values": ["3", "26500000"], "source": {"label": "Theo thống kê chi tiêu", "open": None}}]
     assert [t.model_dump() for t in reply.tables] == [
         {"title": "Hóa đơn chờ", "columns": ["Số", "Tổng"], "rows": [[3, 26500000], ["[?]", "[?]"]],
          "tool_call_id": tool_call_id},

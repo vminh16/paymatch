@@ -52,7 +52,7 @@ export function useLatestJobId(invoiceId: string) {
   return data?.at(-1)?.job_id
 }
 
-const jobEvents = new Set<string>(['supervisor.step', 'bot.started', 'bot.tool_called', 'bot.finished', 'bot.failed', 'job.completed'])
+const jobEvents = new Set<string>(['supervisor.step', 'supervisor.tool_called', 'bot.started', 'bot.tool_called', 'bot.finished', 'bot.failed', 'job.completed'])
 
 export function useJobProgress(jobId: string | undefined, conversationId?: string, terminal = false) {
   const qc = useQueryClient()

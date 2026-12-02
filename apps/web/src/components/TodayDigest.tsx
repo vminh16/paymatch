@@ -1,3 +1,5 @@
+import { snapshotTime, sourceLabel } from '../labels'
+import { BusinessHelp } from './BusinessHelp'
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import { useDailyDigest, type DailyDigest, type DigestDueDay } from '../api/digest'
@@ -63,7 +65,7 @@ export function TodayDigestCard({ onAskAssistant, onOpenDetail, onAction }: Card
   const ownerOrAccountant = role === 'owner' || role === 'accountant'
   const sourceSummary = d.new_by_source
     .filter((s) => s.count > 0)
-    .map((s) => `${s.source_label}: ${s.count}`)
+    .map((s) => `${sourceLabel(s.source)}: ${s.count}`)
     .join(' · ')
 
   return (
@@ -71,7 +73,7 @@ export function TodayDigestCard({ onAskAssistant, onOpenDetail, onAction }: Card
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">Hôm nay · {vietnamDate(d.date)}</h3>
-          <p className="text-xs text-muted">Số liệu do hệ thống tính từ dữ liệu thật</p>
+          <p className="text-xs text-muted">Số liệu do hệ thống tính từ dữ liệu thật · cập nhật {snapshotTime(d.as_of)}</p>
         </div>
         <div className="ml-auto flex flex-wrap gap-1.5">
           <Button variant="outline" size="sm" onClick={onOpenDetail}>
@@ -143,7 +145,7 @@ export function TodayDigestCard({ onAskAssistant, onOpenDetail, onAction }: Card
               .map((b) => (
                 <span key={b.severity} className="inline-flex items-center gap-1 whitespace-nowrap">
                   <span aria-hidden className={cn('size-2 rounded-full', SEV_BAR_CLS[b.severity])} />
-                  {b.label}: <strong className="font-medium text-ink tabular-nums">{b.count}</strong>
+                  {b.label}{b.severity !== 'pending' && <BusinessHelp concept={b.severity} />}: <strong className="font-medium text-ink tabular-nums">{b.count}</strong>
                 </span>
               ))}
           </div>
@@ -156,7 +158,7 @@ export function TodayDigestCard({ onAskAssistant, onOpenDetail, onAction }: Card
             Đến hạn {d.due_vs_balance.window_days} ngày tới ({vietnamDate(d.due_vs_balance.from)} –{' '}
             {vietnamDate(d.due_vs_balance.to)}):{' '}
             <strong className="whitespace-nowrap tabular-nums">{vnd(d.due_vs_balance.due.total_vnd)}</strong> (
-            {d.due_vs_balance.due.count} HĐ) · Số dư ví:{' '}
+            {d.due_vs_balance.due.count} HĐ) · Số dư ví <BusinessHelp concept="wallet" />:{' '}
             <strong className="whitespace-nowrap tabular-nums">{vnd(d.due_vs_balance.wallet_balance_vnd)}</strong>
             {d.due_vs_balance.remaining_vnd !== null && (
               <>
@@ -322,7 +324,7 @@ export function TodayDigestPane({
         <ul className="space-y-1.5 text-sm">
           {d.new_by_source.map((s) => (
             <li key={s.source} className="flex items-center justify-between gap-2">
-              <span>{s.source_label}</span>
+              <span>{sourceLabel(s.source)}</span>
               <span className="whitespace-nowrap tabular-nums text-muted">
                 {s.count} HĐ · <strong className="font-medium text-ink">{vnd(s.total_vnd)}</strong>
               </span>
@@ -336,7 +338,7 @@ export function TodayDigestPane({
           {d.by_severity.map((b) => (
             <div key={b.severity}>
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span>{b.label}</span>
+                <span>{b.label}{b.severity !== 'pending' && <BusinessHelp concept={b.severity} />}</span>
                 <span className="whitespace-nowrap tabular-nums">
                   {b.count} HĐ · {vnd(b.total_vnd)} ({b.share_pct.toLocaleString('vi-VN')}%)
                 </span>

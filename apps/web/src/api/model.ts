@@ -35,12 +35,12 @@ export type Evidence = {
   text: string
   quote?: boolean
   // Where the evidence sits on the original document, so the viewer can highlight it.
-  anchor?: { line?: number; field?: DocField }
+  anchor?: { line?: number; field?: DocField; document?: true }
 }
 // 'system' = checks core runs itself (ingest, cross alerts), not a bot.
 export type Finding = { bot_id: BotId | 'system'; severity: Severity; reason_codes: string[]; evidence: Evidence[]; proposed_pay_on?: string; proposed_channel?: Channel }
 
-export type JobEvent = { event: 'supervisor.step' | 'bot.started' | 'bot.tool_called' | 'bot.finished' | 'bot.failed' | 'job.completed'; bot_id?: BotId; tool_id?: string; severity?: Severity; at: string; at_ms: number }
+export type JobEvent = { event: 'supervisor.step' | 'supervisor.tool_called' | 'bot.started' | 'bot.tool_called' | 'bot.finished' | 'bot.failed' | 'job.completed'; bot_id?: BotId; tool_id?: string; severity?: Severity; at: string; at_ms: number }
 
 export type Invoice = {
   invoice_id: string

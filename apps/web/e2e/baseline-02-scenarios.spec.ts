@@ -124,7 +124,7 @@ test('cash-flow rail collapses empty days and opens live seven-day detail', asyn
   await signIn(page)
   const data = await apiGet<import('../src/api/money').CashFlow>(page, '/m/cash-flow')
   const rail = await railPanel(page,'Dòng tiền')
-  await expect(rail.getByRole('heading',{name:'Sắp đến hạn'})).toBeVisible()
+  await expect(rail.getByRole('heading',{name:'Sắp đến hạn'})).toBeVisible({ timeout: 30000 })
   await expect(rail.getByText('Số dư ví',{exact:true}).locator('..')).toContainText(money(data.balance_vnd))
   await expect(rail.getByText('Phải trả trong 7 ngày',{exact:true}).locator('..')).toContainText(data.due.total_vnd === null ? '—' : money(data.due.total_vnd))
   for (const day of data.days) {

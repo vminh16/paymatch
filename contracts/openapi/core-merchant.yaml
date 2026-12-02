@@ -2293,7 +2293,7 @@ paths:
       summary: Gắn hóa đơn giao hàng với đơn đặt hàng đang giữ cọc (F7)
       description: |
         Vai được phép — `owner`, bắt buộc `Idempotency-Key`. Dùng khi ingest không tự gắn được (NCC có nhiều hơn một đơn giữ cọc hoặc tổng tiền lệch quá `ESCROW_LINK_TOLERANCE_VND`).
-        Hóa đơn chưa gắn đơn nào và ở `investigating`, `pending_approval` hoặc `blocked`, chưa có approval `active`; đơn đặt hàng `open`, cùng NCC, cùng quán với hóa đơn (nếu hóa đơn đã biết quán) và có đúng một cọc `held` với số tiền bằng đúng tổng hóa đơn (Gate chỉ giải ngân khi hai số bằng nhau). Sai điều kiện đơn → `400 VALIDATION_FAILED` field `purchase_order_id`, `detail` nêu chênh lệch nếu do số tiền; sai trạng thái → `409 INVALID_STATE`. Ghi `audit_events` `invoice.purchase_order_linked`. Trả `MerchantInvoice`.
+        Hóa đơn chưa gắn đơn nào và ở `investigating`, `pending_approval` hoặc `blocked`, chưa có approval `active`; riêng `escrow_held` chỉ cho phép nếu approval của khoản cọc đang giữ ghi `source_invoice_id` đúng hóa đơn này, vẫn chưa có approval `active` trên hóa đơn; đơn đặt hàng `open`, cùng NCC, cùng quán với hóa đơn (nếu hóa đơn đã biết quán) và có đúng một cọc `held` với số tiền bằng đúng tổng hóa đơn (Gate chỉ giải ngân khi hai số bằng nhau). Sai điều kiện đơn → `400 VALIDATION_FAILED` field `purchase_order_id`, `detail` nêu chênh lệch nếu do số tiền; sai trạng thái → `409 INVALID_STATE`. Ghi `audit_events` `invoice.purchase_order_linked`. Trả `MerchantInvoice`.
       tags: [Invoices]
       parameters:
         - $ref: '#/components/parameters/InvoiceId'
@@ -3408,6 +3408,43 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
 
   /m/vendors:
+    post:
+      operationId: createVendor
+      summary: Thêm người bán từ hóa đơn (O)
+      description: Tên và MST chỉ lấy từ trường người bán đã phân tích của hóa đơn. Không thêm tài khoản. MST đã có trong tenant thì dùng lại NCC, giữ nguyên liên hệ và trả 200; liên kết hóa đơn và điều tra lại theo quy tắc reinvestigate trong cùng giao dịch.
+      tags:
+      - Vendors
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVendorRequest'
+      responses:
+        '201':
+          description: Đã thêm người bán và xếp hàng điều tra lại
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/vendor.schema.json'
+        '200':
+          description: Dùng lại người bán cùng MST, không thay đổi liên hệ đã lưu
+          content:
+            application/json:
+              schema:
+                $ref: '../schemas/vendor.schema.json'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     get:
       operationId: listVendors
       summary: Danh sách nhà cung cấp (O A)
@@ -5246,6 +5283,20 @@ components:
           type:
           - string
           - 'null'
+    CreateVendorRequest:
+      type: object
+      additionalProperties: false
+      required: [invoice_id, phone_on_file]
+      properties:
+        invoice_id:
+          $ref: '../schemas/invoice.schema.json#/properties/invoice_id'
+        phone_on_file:
+          type: string
+          minLength: 1
+          pattern: '.*\S.*'
+          description: Số liên hệ do chủ chuỗi lấy từ hợp đồng, không lấy từ hóa đơn hay tin nhắn.
+        email:
+          type: string
     CreateVendorAccountChangeRequest:
       type: object
       additionalProperties: false

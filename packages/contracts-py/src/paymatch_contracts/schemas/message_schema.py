@@ -21,6 +21,33 @@ class Status(StrEnum):
     failed = 'failed'
 
 
+class Kind(StrEnum):
+    invoice = 'invoice'
+    purchase_order = 'purchase_order'
+    vendor = 'vendor'
+    stats = 'stats'
+    payments = 'payments'
+    cashflow = 'cashflow'
+
+
+class CitationOpen(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: Kind
+    id: str | None = None
+
+
+class CitationSource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    label: str
+    open: Annotated[CitationOpen | None, Field(title='CitationOpen')] = None
+
+
 class MessageCitation(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -28,6 +55,13 @@ class MessageCitation(BaseModel):
     )
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
     values: list[str]
+    source: Annotated[
+        CitationSource | None,
+        Field(
+            description='Construit par Core depuis le tool_call stocké, projection merchant uniquement.',
+            title='CitationSource',
+        ),
+    ] = None
 
 
 class MessageTable(BaseModel):

@@ -313,3 +313,35 @@ it('T11b opens the original document pane for a PDF upload and retains the local
   const note = await screen.findByText(/Tải lên chung-tu.pdf.*Chỉ hiển thị/)
   await waitFor(() => expect(note).toBeVisible())
 })
+
+it('T15 shows one most recent other draft with a count and preserves every user draft', async () => {
+  sessionStorage.setItem('paymatch.chat-work.usr_lan', JSON.stringify({
+    old: { text: 'Cần kiểm tra tiền điện', updatedAt: 1 },
+    recent: { text: 'So sánh chi phí quý này', updatedAt: 2 },
+  }))
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  const banners = await screen.findAllByRole('button', { name: /Quay lại bản nháp:/ })
+  expect(banners).toHaveLength(1)
+  expect(banners[0]).toHaveTextContent('So sánh chi phí quý này')
+  expect(banners[0]).toHaveTextContent('2 bản nháp')
+  fireEvent.click(banners[0])
+  expect(screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('So sánh chi phí quý này')
+  fireEvent.click(screen.getByRole('button', { name: /Quay lại bản nháp: Cần kiểm tra tiền điện/ }))
+  expect(screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' })).toHaveValue('Cần kiểm tra tiền điện')
+})
+
+it('T15 opening Hôm nay repeatedly leaves no artificial unsent draft', async () => {
+  renderApp()
+  fireEvent.click(screen.getAllByRole('button', { name: /Sign in to your store/ })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in as Nguyễn Thị Lan' }))
+  for (let index = 0; index < 3; index++) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Hôm nay' }))
+    // The previous pane may still be animating out; the newest button is the one on screen.
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Nhờ trợ lý nhận xét hôm nay' })).at(-1)!)
+  }
+  expect(screen.queryByRole('button', { name: /Quay lại bản nháp:/ })).toBeNull()
+  const box = screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' }) as HTMLTextAreaElement
+  expect(box.value.normalize('NFC')).toContain('Hôm nay có gì?'.normalize('NFC'))
+})

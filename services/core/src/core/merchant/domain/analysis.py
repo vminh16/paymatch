@@ -1,6 +1,6 @@
 """Code-owned analysis proposal and result text; no model decides membership or money."""
 from core.merchant.domain.digest import SOURCE_LABELS
-from core.risk.domain.aggregation import REASON_CODE_RULES
+from core.merchant.domain.reason_labels import owner_reason_label
 
 
 def analysis_proposal(invoices: list[dict]) -> dict | None:
@@ -21,8 +21,7 @@ def analysis_proposal(invoices: list[dict]) -> dict | None:
 def analysis_row(invoice: dict, job: dict, role: str) -> dict:
     status = invoice['status']
     auto_paid = status == 'paid' and invoice.get('approval_method') == 'mandate'
-    labels = [REASON_CODE_RULES[c].label_vi for c in invoice.get('reason_codes', [])
-              if c in REASON_CODE_RULES and c != 'OK']
+    labels = [owner_reason_label(c) for c in invoice.get('reason_codes', []) if c != 'OK']
     if auto_paid:
         reason = 'An toàn theo quy tắc chi đã ký; cổng thanh toán kiểm lại và đã chi thành công.'
     elif status == 'paid':
@@ -33,7 +32,11 @@ def analysis_row(invoice: dict, job: dict, role: str) -> dict:
         reason = '; '.join(labels) or 'Hóa đơn bị chặn vì rủi ro cần kiểm tra.'
         reason += ' Mở bằng chứng để xem cách xử lý hoặc từ chối.'
     elif status == 'pending_approval':
-        reason = ('; '.join(labels) or 'Chưa đủ điều kiện tự chi theo quy tắc hiện tại') + '; cần chủ chuỗi xem và duyệt.'
+        policy = {
+            'ask_first': 'Quy tắc đã ký yêu cầu hỏi chủ chuỗi trước khi chi',
+            'review_only': 'Quy tắc đã ký chỉ cho đối soát, chưa cho tự chi',
+        }.get(invoice.get('mandate_mode'), 'Chưa đủ điều kiện tự chi; mở hóa đơn để xem quy tắc và kiểm tra của cổng thanh toán')
+        reason = ('; '.join(labels) or policy) + '; cần chủ chuỗi xem và duyệt.'
     elif status == 'scheduled':
         reason = 'Đã lên lịch theo quy tắc chi; chưa chi tiền, sẽ được cổng thanh toán kiểm lại khi đến hạn.'
     elif status in {'approved', 'auto_pay_eligible', 'paying'}:

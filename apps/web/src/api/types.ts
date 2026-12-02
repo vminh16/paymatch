@@ -24,13 +24,15 @@ export type ProposedAction = {
   label: string
 }
 
+export type CitationSource = { label: string; open?: { kind: 'invoice' | 'purchase_order' | 'vendor' | 'stats' | 'payments' | 'cashflow'; id?: string } }
+
 export type Message = {
   message_id: string
   conversation_id: string
   role: 'user' | 'assistant'
   text: string
   status?: 'pending' | 'completed' | 'failed' | null
-  citations: { tool_call_id: string; values: string[] }[]
+  citations: { tool_call_id: string; values: string[]; source?: CitationSource }[]
   unverified_values: string[]
   tables: { title: string | null; columns: string[]; rows: (string | number)[][]; tool_call_id: string }[]
   proposed_actions: ProposedAction[]
@@ -86,7 +88,7 @@ export type Notification = { notification_id: string; kind: string; title: strin
 
 // Job progress as streamed by GET /m/jobs/{job_id}/events (events.md §3); carries ids and status, never free text.
 export type JobEvent = {
-  event: 'supervisor.step' | 'bot.started' | 'bot.tool_called' | 'bot.finished' | 'bot.failed' | 'job.completed'
+  event: 'supervisor.step' | 'supervisor.tool_called' | 'bot.started' | 'bot.tool_called' | 'bot.finished' | 'bot.failed' | 'job.completed'
   bot_id?: BotId
   tool_id?: string
   severity?: Severity

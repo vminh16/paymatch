@@ -56,8 +56,9 @@ it('shows the stored citation values even when the answer formats a number diffe
       { message_id: 'answer', conversation_id: 'con', role: 'assistant', text: 'Tổng 125.400.000đ.', status: 'completed', citations: [{ tool_call_id: 'tool', values: ['125400000'] }], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
     ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
   /></QueryClientProvider>)
-  expect(screen.getByText('Giá trị có nguồn (1)')).toBeInTheDocument()
-  expect(screen.getByText('125400000')).toBeInTheDocument()
+  // T15: no "Giá trị có nguồn" box; the formatted number itself is the clickable source.
+  expect(screen.queryByText(/Giá trị có nguồn/)).toBeNull()
+  expect(screen.getByRole('button', { name: /^125\.400\.000đ · / })).toBeInTheDocument()
   expect(screen.queryByText('tool')).toBeNull()
 })
 
@@ -85,7 +86,7 @@ it('labels duplicate invoice actions using real invoice data and never underline
   /></QueryClientProvider>)
   expect(await screen.findByRole('button', { name: /Mở hóa đơn.*00000412/ })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Mở hóa đơn.*00001180/ })).toBeInTheDocument()
-  expect(document.querySelector('mark')).toBeNull()
+  expect([...document.querySelectorAll('button[aria-label*=" · "]')]).toEqual([])
   expect(screen.queryByText(/inv_cups_0412/)).toBeNull()
   expect(screen.getByText(/420042/)).toHaveTextContent('giá cao hơn hợp đồng')
   expect(document.querySelector('article')).not.toHaveAttribute('aria-atomic', 'true')
@@ -113,7 +114,7 @@ it('T10c4 underlines formatted numbers and translated reasons without citing lon
       { message_id: 'answer', conversation_id: 'con', role: 'assistant', text: '7333333đ 7.333.333đ 7,333,333VND 73333330đ PRICE_ABOVE_CONTRACT', status: 'completed', citations: [{ tool_call_id: 'tool', values: ['7333333', 'PRICE_ABOVE_CONTRACT'] }], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' },
     ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
   /></QueryClientProvider>)
-  expect([...document.querySelectorAll('mark')].map((el) => el.textContent)).toEqual(['7333333đ', '7.333.333đ', '7,333,333VND', 'giá cao hơn hợp đồng'])
+  expect([...document.querySelectorAll('button[aria-label*=" · "]')].map((el) => el.textContent)).toEqual(['7333333đ', '7.333.333đ', '7,333,333VND', 'giá cao hơn hợp đồng'])
 })
 
 it('T10c4 joins a bot description without a double period', async () => {
@@ -245,4 +246,42 @@ it('T18 offers exactly one code-built start action for the latest daily answer',
   expect(await screen.findByRole('button', { name: 'Phân tích 1 hóa đơn mới' })).toBeEnabled()
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Mở hàng chờ duyệt' })).toBeNull())
   expect(screen.getByText('Đã nhận hóa đơn.')).toBeVisible()
+})
+
+it('T20 dates saved answer tables and leaves the original figures and composer available', () => {
+  vi.stubGlobal('fetch', vi.fn(fakeFetch))
+  const r = render(<QueryClientProvider client={new QueryClient()}><ChatView
+    conversation={{ conversation_id: 'saved', user_id: 'u', title: 'Hôm nay', context: null, status: 'open', created_at: '', updated_at: '', messages: [
+      { message_id: 'saved', conversation_id: 'saved', role: 'assistant', text: 'Đang kiểm tra 18', status: 'completed', citations: [], unverified_values: [], tables: [{ title: 'Hóa đơn', columns: ['Trạng thái', 'Số lượng'], rows: [['investigating', 18]], tool_call_id: 'call' }], proposed_actions: [], job_id: null, created_at: '2026-12-01T01:24:00Z' },
+    ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
+  /></QueryClientProvider>)
+  expect(screen.getByText(/Bản lưu lúc 08:24.*01\/12/)).toBeVisible()
+  expect(screen.getByText('Đang kiểm tra 18')).toBeVisible()
+  expect(within(screen.getByRole('table')).getByText('18')).toBeVisible()
+  expect(r.container.querySelector('form')?.parentElement).toHaveClass('shrink-0')
+})
+
+it('T20 follows an asynchronously growing batch without pulling a reader away from older messages', () => {
+  let resize: (() => void) | undefined
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback } observe() {} disconnect() {} })
+  vi.stubGlobal('fetch', vi.fn(fakeFetch))
+  const r = render(<QueryClientProvider client={new QueryClient()}><ChatView
+    conversation={{ conversation_id: 'grow', user_id: 'u', title: null, context: null, status: 'open', created_at: '', updated_at: '', messages: [
+      { message_id: 'result', conversation_id: 'grow', role: 'assistant', text: 'Kết quả đã lưu', status: 'completed', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '2026-12-01T01:24:00Z' },
+    ] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()}
+  /></QueryClientProvider>)
+  const viewport = r.container.querySelector('ol')!.parentElement!
+  Object.defineProperty(viewport, 'scrollHeight', { value: 300, configurable: true })
+  Object.defineProperty(viewport, 'clientHeight', { value: 100 })
+  resize!()
+  expect(viewport.scrollTop).toBe(300)
+  viewport.scrollTop = 0
+  fireEvent.scroll(viewport)
+  Object.defineProperty(viewport, 'scrollHeight', { value: 500 })
+  resize!()
+  expect(viewport.scrollTop).toBe(0)
+  viewport.scrollTop = 400
+  fireEvent.scroll(viewport)
+  resize!()
+  expect(viewport.scrollTop).toBe(500)
 })

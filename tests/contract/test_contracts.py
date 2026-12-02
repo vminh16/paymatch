@@ -1543,6 +1543,19 @@ def test_operational_document_create_contracts():
         CreateGoodsReceiptRequest.model_validate({**receipt, "lines": []})
 
 
+def test_vendor_registration_accepts_only_invoice_reference_and_owner_contact():
+    from paymatch_contracts.merchant import CreateVendorRequest
+
+    body = {"invoice_id": "inv_" + "1" * 26, "phone_on_file": "0901234567"}
+    assert CreateVendorRequest.model_validate(body).email is None
+    for field in ("name", "tax_id", "account_number", "proposed_account"):
+        with pytest.raises(ValidationError):
+            CreateVendorRequest.model_validate({**body, field: "untrusted override"})
+    for invalid in ({"invoice_id": "invalid"}, {"phone_on_file": "   "}):
+        with pytest.raises(ValidationError):
+            CreateVendorRequest.model_validate({**body, **invalid})
+
+
 def test_escrow_merchant_contracts():
     from paymatch_contracts import Invoice
     from paymatch_contracts.merchant import CreateEscrowRequest, EscrowPage, EscrowPreview
@@ -1606,3 +1619,17 @@ def test_conversation_context_excludes_combined_invoice_and_order():
     validator = Draft202012Validator(context_schema)
     assert not validator.is_valid({'invoice_id': 'inv_01M885AXP309SER6BAC46N5FJT', 'purchase_order_id': 'po_01M885AXP309SER6BAC46N5FJT'})
     assert validator.is_valid({'invoice_id': 'inv_01M885AXP309SER6BAC46N5FJT', 'bot_id': 'tax'})
+
+
+def test_t15_merchant_citation_source_and_supervisor_progress_contracts():
+    import json
+    from pathlib import Path
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    citation = json.loads((root / 'contracts/schemas/message.schema.json').read_text())['properties']['citations']['items']
+    assert 'source' in citation['properties']
+    progress = yaml.safe_load((root / 'contracts/openapi/core-internal.yaml').read_text())['components']['schemas']['JobProgressEventItem']
+    assert 'supervisor.tool_called' in progress['properties']['type']['enum']
+    submission = yaml.safe_load((root / 'contracts/openapi/core-internal.yaml').read_text())['components']['schemas']['AnswerCitationInput']
+    assert 'source' not in submission['properties']

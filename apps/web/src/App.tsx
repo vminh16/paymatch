@@ -27,7 +27,7 @@ const TITLE_MAX = 60
 const CHIEF: BotId = 'chief-accountant'
 
 type SendAttempt = { text: string; createKey: string; sendKey: string; id: string | null; before: string[] }
-type ChatWork = { dismissed?: boolean; target?: ChatTarget; text: string; error: string | null; pending: boolean; mustRefresh: boolean; conflict: boolean; createdId: string | null; attempt: SendAttempt | null }
+type ChatWork = { updatedAt?: number; dismissed?: boolean; target?: ChatTarget; text: string; error: string | null; pending: boolean; mustRefresh: boolean; conflict: boolean; createdId: string | null; attempt: SendAttempt | null }
 const EMPTY_WORK: ChatWork = { text: '', error: null, pending: false, mustRefresh: false, conflict: false, createdId: null, attempt: null }
 const UNKNOWN_RECHECKED = 'Chưa rõ máy chủ đã nhận câu hỏi hay chưa dù đã làm mới. Gửi lại đúng câu hỏi sẽ dùng cùng mã yêu cầu.'
 const UNKNOWN_SEND = 'Chưa rõ máy chủ đã nhận câu hỏi hay chưa. Hãy làm mới; gửi lại sẽ dùng cùng mã yêu cầu.'
@@ -129,7 +129,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const getWork = (id: string) => latest.current[id] ?? EMPTY_WORK
   const updateWork = (id: string, patch: Partial<ChatWork>) => {
     if (readSession()?.session_jwt !== session.session_jwt) return
-    const next = { ...latest.current, [id]: { ...getWork(id), ...patch, ...(patch.error && { dismissed: false }) } }
+    const next = { ...latest.current, [id]: { ...getWork(id), ...patch, ...(patch.text !== undefined && { updatedAt: Date.now() }), ...(patch.error && { dismissed: false }) } }
     latest.current = next
     sessionStorage.setItem(workKey, JSON.stringify(next))
     setWork(next)
@@ -175,7 +175,6 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       const savedId = saved.attempt?.id ?? saved.createdId
       const archived = savedId && (conversations.data?.some((c) => c.conversation_id === savedId && c.status === 'archived') || qc.getQueryData<{ status: string }>(['conversation', savedId])?.status === 'archived')
       if (archived) updateWork(key, { createdId: null, attempt: null, mustRefresh: false, conflict: false, error: null })
-      if (target.preparedText) updateWork(key, { text: target.preparedText })
       setDraftKey(key)
     }
     setDraft(target)
@@ -299,6 +298,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const unavailableBot = bot !== CHIEF && (!bots.data?.some((b) => b.bot_id === bot && acceptsQuestions(b)))
   const blocked = mustRefresh ? 'Kết quả chưa rõ. Cần đọc lại hội thoại trước khi gửi lại.' : conflict ? 'Đang chờ câu trả lời hoặc hội thoại đã lưu trữ. Hãy làm mới.' : unavailableBot ? (bots.isPending ? 'Đang tải danh sách bot…' : bots.isError ? 'Không tải được danh sách bot. Hãy bấm Làm mới hội thoại để thử lại.' : 'Bot này hiện không nhận câu hỏi. Hãy chọn Kế toán trưởng hoặc tải lại.') : null
 
+  const otherDrafts = Object.entries(work).filter(([id, value]) => id !== scope && value.text.trim() && !value.pending && !value.error).sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
   const backgroundErrors = Object.entries(work).filter(([id, value]) => id !== scope && value.error && !value.pending && !value.dismissed)
 
   return (
@@ -316,7 +316,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       />
       <div className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-canvas">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {Object.entries(work).filter(([id, value]) => id !== scope && value.text.trim() && !value.pending && !value.error).map(([id, value]) => <Button key={id} variant="outline" className="m-2 justify-start truncate" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? null) }}>Quay lại bản nháp: {value.text.slice(0, TITLE_MAX)}</Button>)}
+          {otherDrafts.slice(0, 1).map(([id, value]) => <Button key={id} variant="outline" className="mx-3 mt-2 flex h-8 min-w-0 shrink-0 justify-start gap-2 text-xs" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? null) }}><span className="min-w-0 truncate">Quay lại bản nháp: {value.text.slice(0, TITLE_MAX)}</span>{otherDrafts.length > 1 && <span className="shrink-0 text-muted">{otherDrafts.length} bản nháp</span>}</Button>)}
           {backgroundErrors.slice(0, 1).map(([id, value]) => (
             <div key={id} role="alert" className="shrink-0 border-b border-line bg-surface p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted">{backgroundErrors.length} thông báo</p><Button size="sm" onClick={() => updateWork(id, { dismissed: true })}>Ẩn thông báo</Button></div>
@@ -335,7 +335,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
               purchaseOrderId={activeId ? undefined : draft.purchaseOrderId}
               draftTitle={activeId ? undefined : draft.title}
               sending={local.pending}
-              draftText={local.text}
+              draftText={local.text || (!activeId && !local.updatedAt ? draft.preparedText : undefined)}
               onDraftChange={(text) => update({ text })}
               onSend={submit}
               blocked={blocked}
@@ -347,6 +347,14 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
               onAction={runAction}
               onUpload={upload}
               onOpenInvoice={(id) => setPane({ kind: 'invoice', invoiceId: id })}
+              onOpenSource={(source) => {
+                if (source.kind === 'invoice' && source.id) setPane({ kind: 'invoice', invoiceId: source.id })
+                else if (source.kind === 'purchase_order' && source.id) setPane({ kind: 'purchase_order', purchaseOrderId: source.id })
+                else if (source.kind === 'vendor' && source.id) setPane({ kind: 'vendor', vendorId: source.id })
+                else if (source.kind === 'stats') setPane({ kind: 'stats' })
+                else if (source.kind === 'payments') setPane({ kind: 'history' })
+                else if (source.kind === 'cashflow') setPane({ kind: 'cashflow' })
+              }}
               onOpenPurchaseOrder={(id) => setPane({ kind: 'purchase_order', purchaseOrderId: id })}
               onOpenToday={() => setPane({ kind: 'today' })}
               onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}

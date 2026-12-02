@@ -1,3 +1,5 @@
+import { AutoPayExplanation } from './AutoPayExplanation'
+import { BusinessHelp } from './BusinessHelp'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { analysisPath, getAnalysis, startAnalysis, type AnalysisBatch, type AnalysisRow, type ConversationAnalysis } from '../api/analysis'
@@ -8,7 +10,7 @@ import { BOTS } from '../bots'
 import { readSession } from '../lib/session'
 import { displayText } from '../lib/display-text'
 import { vnd } from '../lib/format'
-import { STATUS_LABEL } from '../labels'
+import { STATUS_LABEL, sourceLabel } from '../labels'
 import { Button } from './ui/button'
 
 export function AnalysisFlow({ conversationId, onOpenInvoice, onAction, onProposal }: {
@@ -31,7 +33,14 @@ export function AnalysisFlow({ conversationId, onOpenInvoice, onAction, onPropos
     const controller = new AbortController()
     void streamSse(`${analysisPath(conversationId)}/events`, ({ event, data }) => {
       if (event === 'analysis.snapshot' && data && typeof data === 'object') {
-        qc.setQueryData(['analysis', conversationId], data)
+        const snapshot = data as ConversationAnalysis
+        const previous = qc.getQueryData<ConversationAnalysis>(['analysis', conversationId])
+        const changed = snapshot.batches?.some(batch => {
+          const before = previous?.batches.find(b => b.batch_id === batch.batch_id)
+          return !before || before.completed_count !== batch.completed_count || batch.rows.some(row => before.rows.find(r => r.invoice_id === row.invoice_id)?.status !== row.status)
+        })
+        qc.setQueryData(['analysis', conversationId], snapshot)
+        if (changed) for (const queryKey of [['digest'], ['invoices'], ['approval-queue'], ['invoice'], ['findings']]) void qc.invalidateQueries({ queryKey })
       }
     }, controller.signal)
     return () => controller.abort()
@@ -86,9 +95,10 @@ function BatchCard({ batch, onOpenInvoice, onAction }: { batch: AnalysisBatch; o
   const groups = done ? (['green', 'yellow', 'red', null] as const).map((severity) => ({ severity, rows: batch.rows.filter((r) => r.severity === severity) })) : [{ severity: null, rows: batch.rows }]
   return <section aria-label="Lô phân tích" className="rounded-2xl border border-line bg-surface p-4">
     <div className="flex justify-between gap-3"><h2 className="font-semibold">Lô phân tích</h2><p role="status">{batch.completed_count}/{batch.total_count} xong</p></div>
+    <p className="text-xs text-muted">Kết quả cập nhật trực tiếp từ hệ thống <BusinessHelp concept="gate" /></p>
     {done && <p className="mt-2 text-sm">Tổng tự chi thành công: {vnd(paid)} qua cổng thanh toán. Phần cần duyệt và phần bị chặn ở bên dưới.</p>}
     {groups.filter((g) => g.rows.length).map((g, index) => <div key={index}>
-      {done && <h3 className={`mt-4 font-medium ${g.severity ? colour[g.severity].cls : ''}`}>{g.severity ? colour[g.severity].label : 'Chưa hoàn tất'} · {g.rows.length} hóa đơn</h3>}
+      {done && <h3 className={`mt-4 font-medium ${g.severity ? colour[g.severity].cls : ''}`}>{g.severity ? colour[g.severity].label : 'Chưa hoàn tất'} · {g.rows.length} hóa đơn{g.severity && <BusinessHelp concept={g.severity} />}</h3>}
       <ul className="divide-y divide-line">{g.rows.map((row) => <ResultRow key={row.invoice_id} row={row} onOpen={() => onOpenInvoice(row.invoice_id)} />)}</ul>
     </div>)}
     {done && owner && candidates.length > 0 && <Button className="mt-3" onClick={() => onAction({ kind: 'preview_bulk_approval', target_ids: candidates, label: 'Duyệt hàng loạt phần sạch' })}>Duyệt hàng loạt phần sạch</Button>}
@@ -98,9 +108,10 @@ function ResultRow({ row, onOpen }: { row: AnalysisRow; onOpen: () => void }) {
   const running = row.bot_states.filter((b) => b.state === 'running')
   return <li className="py-3 text-sm">
     <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{row.vendor_name}</span><span>{vnd(row.total_vnd)}</span></div>
-    <p className="text-xs text-muted">{row.source_label} · <span className={row.severity ? colour[row.severity].cls : ''}>{row.severity ? colour[row.severity].label : STATUS_LABEL[row.status]}</span></p>
+    <p className="text-xs text-muted">{sourceLabel(row.source_label)} · <span className={row.severity ? colour[row.severity].cls : ''}>{row.severity ? colour[row.severity].label : STATUS_LABEL[row.status]}</span></p>
     {row.job_status === 'running' || row.job_status === 'queued' ? <p className="mt-1 text-xs">{running.length ? running.map((b) => `${BOTS[b.bot_id]?.name ?? 'Trợ lý'} đang làm`).join(' · ') : 'Đang chờ đội trợ lý'}</p> : null}
     <p className="my-2">{displayText(row.reason)}</p>
+    {row.severity === 'green' && row.status === 'pending_approval' && <AutoPayExplanation invoiceId={row.invoice_id} amount={row.total_vnd} />}
     {row.auto_paid_vnd !== null && <p className="mb-2 text-green">Đã tự chi {vnd(row.auto_paid_vnd)}</p>}
     <Button size="sm" variant="outline" onClick={onOpen}>{row.primary_action}</Button>
   </li>

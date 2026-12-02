@@ -1,3 +1,4 @@
+import { sourceLabel } from '../labels'
 import { useQuery } from '@tanstack/react-query'
 import { getDocument } from '../api/documents'
 import { operationMessage } from '../api/operation-errors'
@@ -42,7 +43,7 @@ function Mark({ id, marks, children, className }: { id: string; marks: Marks; ch
     </div>
   )
 }
-const keyOf = (a: NonNullable<Anchor>) => (a.line ? `line:${a.line}` : a.field!)
+const keyOf = (a: NonNullable<Anchor>) => (a.document ? 'document' : a.line ? `line:${a.line}` : a.field!)
 
 // The original e-invoice laid out as the paper form reads, with every field a finding points at marked.
 // Seller text and field labels stay intact; highlights never execute seller instructions.
@@ -57,14 +58,15 @@ function DocumentFields({ invoice, highlight }: { invoice: Omit<Invoice, 'parsed
   const marks = { flagged, focus }
 
   useEffect(() => {
-    if (focus) scrollWithin(root.current?.querySelector(`[data-anchor="${focus}"]`) ?? null, 'center', undefined, 'smooth')
-  }, [focus])
+    if (focus) scrollWithin((focus === 'document' ? root.current : Array.from(root.current?.querySelectorAll('[data-anchor]') ?? []).find(el => el.getAttribute('data-anchor') === focus)) ?? null, focus === 'document' ? 'start' : 'center', undefined, 'smooth')
+  }, [focus, highlight])
 
   const issued = p.issued_on ? `${p.issued_on.slice(8, 10)}/${p.issued_on.slice(5, 7)}/${p.issued_on.slice(0, 4)}` : 'Chưa có ngày lập'
   const bank = p.untrusted.seller_bank_account
 
   return (
-    <div ref={root} className="min-w-0 space-y-3 break-words rounded-xl border border-line bg-paper px-4 py-4 text-[12.5px] leading-relaxed">
+    <div ref={root} data-anchor="document" className={cn('min-w-0 space-y-3 break-words rounded-xl border border-line bg-paper px-4 py-4 text-[12.5px] leading-relaxed', focus === 'document' && 'ring-2 ring-ink/70', flagged.get('document') === 'red' && 'border-red', flagged.get('document') === 'yellow' && 'border-amber')}>
+      {focus === 'document' && <p role="note">Bằng chứng trỏ tới cả hóa đơn; chưa xác định một dòng cụ thể.</p>}
       {invoice.document.format === 'pdf' && (
         <p className="rounded-md bg-ground px-2 py-1 text-xs text-muted">Ảnh/PDF: số liệu do người phụ trách nhập tay. {invoice.document.content}</p>
       )}
@@ -169,13 +171,17 @@ function StoredDocument({ invoice, highlight }: { invoice: Invoice; highlight: A
     return () => { active = false; if (url) URL.revokeObjectURL(url) }
   }, [doc.data])
   const loaded = content?.blob === doc.data ? content : undefined
-  return <div className="min-w-0 space-y-3">
-    {loaded && !doc.isError && <p className="text-xs text-muted">Nguồn: {invoice.source === 'upload' ? 'Tải lên' : invoice.source === 'bill_pay' ? 'Hóa đơn MoMo' : 'Email'} · chứng từ nhận lúc {new Date(invoice.document.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>}
+  const original = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (highlight && loaded && !loaded.parsed) scrollWithin(original.current, 'start', undefined, 'smooth')
+  }, [highlight, loaded])
+  return <div ref={original} className="min-w-0 space-y-3">
+    {loaded && !doc.isError && <p className="text-xs text-muted">Nguồn: {sourceLabel(invoice.source)} · chứng từ nhận lúc {new Date(invoice.document.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>}
     {doc.isError ? <div role="alert"><p>Không tải được chứng từ gốc. {operationMessage(doc.error, 'read')}</p><button onClick={() => void doc.refetch()}>Thử tải lại chứng từ</button></div>
       : !loaded ? <p aria-live="polite">Đang tải chứng từ gốc…</p>
       : loaded.unsupported ? <p role="alert">Không đọc được định dạng chứng từ gốc một cách an toàn.</p>
       : loaded.parsed ? <DocumentFields invoice={{ ...invoice, parsed: loaded.parsed }} highlight={highlight} />
-      : <><p className="text-xs text-muted">Chứng từ gốc nhận lúc {new Date(invoice.document.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
+      : <>{highlight && <p role="note">Bằng chứng trỏ tới chứng từ này; ảnh/PDF chưa có vị trí dòng để tô chính xác.</p>}<p className="text-xs text-muted">Chứng từ gốc nhận lúc {new Date(invoice.document.received_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
         {doc.data?.type.startsWith('image/') ? <img src={loaded.url} alt="Chứng từ gốc" className="max-h-[60vh] max-w-full object-contain" /> : <iframe title="Chứng từ gốc" referrerPolicy="no-referrer" src={loaded.url} className="h-[50vh] w-full min-w-0 border-0" />}<a className="inline-block text-sm underline" href={loaded.url} download={doc.data?.type.startsWith('image/') ? 'chung-tu-goc' : 'chung-tu-goc.pdf'}>Tải chứng từ gốc</a></>}
     {loaded && !loaded.parsed && !doc.isError && <DocumentMessages messages={invoice.messages} />}
     {invoice.reason_codes.includes('NON_XML_SOURCE') && <ManualFieldsForm key={invoice.invoice_id} invoiceId={invoice.invoice_id} />}

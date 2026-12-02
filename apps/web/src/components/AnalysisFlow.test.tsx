@@ -79,3 +79,17 @@ it('retains the last batch and offers retry if a background read fails', async (
   expect(await screen.findByRole('alert')).toHaveTextContent('đang giữ kết quả lần trước')
   expect(screen.getByRole('region', { name: 'Lô phân tích' })).toBeVisible()
 })
+
+it('T20 invalidates live merchant consumers when the batch snapshot completes', async () => {
+  let writer: ReadableStreamDefaultController<Uint8Array> | undefined
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/events')
+    ? new Response(new ReadableStream({ start(c) { writer = c } }))
+    : Response.json({ proposal: null, batches: [batch] })))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  render(<QueryClientProvider client={client}><AnalysisFlow conversationId="live" onOpenInvoice={vi.fn()} onAction={vi.fn()} /></QueryClientProvider>)
+  await waitFor(() => expect(writer).toBeDefined())
+  await act(async () => writer!.enqueue(new TextEncoder().encode(`event: analysis.snapshot\ndata: ${JSON.stringify({ proposal: null, batches: [{ ...batch, completed_count: 1, rows: [{ ...row, job_status: 'completed', status: 'paid', severity: 'green' }] }] })}\n\n`)))
+  expect(await screen.findByText('1/1 xong')).toBeVisible()
+  for (const key of ['digest', 'invoices', 'approval-queue', 'invoice', 'findings']) expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
+})

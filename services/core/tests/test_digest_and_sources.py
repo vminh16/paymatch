@@ -809,3 +809,29 @@ def test_every_gate_reason_has_a_digest_label():
     from paymatch_contracts.schemas.gate_reason_schema import Code
     from core.merchant.domain.digest import GATE_REASON_LABELS
     assert {c.value for c in Code} <= set(GATE_REASON_LABELS)
+
+
+@pytest.mark.parametrize(('statuses', 'expected_label'), [
+    (['new'], 'Chưa phân tích'),
+    (['investigating'], 'Đang kiểm tra'),
+    (['new', 'investigating'], 'Chưa có kết quả phân tích'),
+])
+def test_digest_pending_label_reflects_actual_analysis_state(statuses, expected_label):
+    invoices = [
+        {'invoice_id': f'inv_{index}', 'status': status, 'severity': None,
+         'source': 'email', 'total_vnd': 100, 'received_at': _ts(8), 'due_on': None}
+        for index, status in enumerate(statuses)
+    ]
+    digest = build_daily_digest(
+        target_date=date(2026, 11, 26), as_of=_ts(12), due_days=7, role='owner',
+        invoices=invoices, payments_today=[], paid_invoice_ids=set(),
+    )
+    pending = next(row for row in digest['by_severity'] if row['severity'] == 'pending')
+    assert pending == {
+        'severity': 'pending', 'label': expected_label, 'count': len(statuses),
+        'total_vnd': 100 * len(statuses), 'share_pct': 100.0,
+    }
+    assert {'group': 'by_severity', 'label': expected_label, 'invoice_count': len(statuses),
+            'total_vnd': 100 * len(statuses), 'total_vnd_label': f'{100 * len(statuses)}đ',
+            'missing_amount_count': 0} in digest['summary_table_rows']
+    assert next(row for row in digest['by_severity'] if row['severity'] == 'green')['label'] == 'Xanh (không có vấn đề)'

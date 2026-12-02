@@ -959,3 +959,64 @@ it('T18 shows collected invoices in the queue without codes and preserves pendin
   expect(onPane).toHaveBeenCalledWith({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
   expect(screen.queryByText('HIDDEN_INSTRUCTION')).toBeNull()
 })
+
+it('titles a new invoice Chưa phân tích and retains the active investigation title', async () => {
+  await showDecisionInvoice('inv_cups_0412', { detail: { status: 'new', severity: null, brief: null }, actions: [] })
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Chưa phân tích' })).toBeVisible())
+  expect(screen.queryByRole('heading', { name: 'Đang điều tra' })).toBeNull()
+  cleanup()
+  await showDecisionInvoice('inv_cups_0412', { detail: { status: 'investigating', severity: null, brief: null }, actions: [] })
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Đang điều tra' })).toBeVisible())
+})
+
+it('recovers an escrow-held source invoice with no linked order without offering unlink', async () => {
+  const { posts } = await showDecisionInvoice('inv_cups_0412', {
+    heldEscrow: true, detail: { status: 'escrow_held', purchase_order_id: null, approval: null },
+  })
+  const link = await screen.findByRole('button', { name: 'Gắn đơn này' })
+  expect(link).toBeEnabled()
+  fireEvent.click(link)
+  await waitFor(() => expect(posts()).toContainEqual([
+    `${APPROVAL_API}:link-purchase-order`, { purchase_order_id: 'po_fixture' },
+  ]))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Gắn đơn này' })).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Gỡ đơn này' })).toBeNull()
+})
+
+it('retains amount and approval guards when recovering an escrow-held source invoice', async () => {
+  await showDecisionInvoice('inv_cups_0412', {
+    heldEscrow: 24_000_000, detail: { status: 'escrow_held', purchase_order_id: null, approval: null },
+  })
+  expect(await screen.findByRole('button', { name: 'Gắn đơn này' })).toBeDisabled()
+  cleanup()
+  await showDecisionInvoice('inv_cups_0412', {
+    heldEscrow: true, detail: { status: 'escrow_held', purchase_order_id: null,
+      approval: { approval_id: 'apr_active', status: 'active', method: 'single', approver_user_id: 'usr_fixture', created_at: '2026-12-01T00:00:00Z' } },
+  })
+  expect(screen.queryByRole('button', { name: 'Gắn đơn này' })).toBeNull()
+})
+
+it('T20 preserves shared section/stat callers used by reports and operating screens', () => {
+  render(<Section title="Nội dung từ báo cáo"><Stat label="Số liệu từ máy chủ" value="123.456đ" hint="Khoản đã trả" /><button>Hành động hiện có</button></Section>)
+  expect(screen.getByRole('heading', { name: 'Nội dung từ báo cáo' })).toBeInTheDocument()
+  expect(screen.getByText('Số liệu từ máy chủ')).toBeInTheDocument()
+  expect(screen.getByText('123.456đ')).toBeInTheDocument()
+  expect(screen.getByText('Khoản đã trả')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Hành động hiện có' })).toBeEnabled()
+})
+
+it('T20 distinguishes multiple evidence locations for assistive technology while preserving the existing locator', async () => {
+  const { INVOICES } = await import('../test/api-fixtures')
+  const raw = INVOICES.inv_cups_0412.invoice
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/m/invoices/inv_cups_0412/findings') return Response.json([{ ...INVOICES.inv_cups_0412.findings[0], evidence: [
+      { kind: 'invoice_line', ref_id: raw.lines[0].line_id, tool_call_id: 'call' },
+      { kind: 'invoice_document', ref_id: raw.document.document_id, tool_call_id: 'call' },
+    ] }])
+    return fakeFetch(url, init)
+  }))
+  show({ kind: 'invoice', invoiceId: 'inv_cups_0412' })
+  await screen.findByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc · Hóa đơn gốc' })
+  expect(screen.getByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc' })).toHaveAttribute('aria-description', `Dòng ${raw.lines[0].position} trên hóa đơn`)
+  expect(screen.getByRole('button', { name: 'Chỉ chỗ này trên hóa đơn gốc · Hóa đơn gốc' })).toHaveAttribute('aria-description', 'Hóa đơn gốc')
+})

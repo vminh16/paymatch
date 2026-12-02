@@ -142,3 +142,20 @@ def test_t13_table_title_keeps_sourced_product_size_and_checks_other_numbers():
         'rows':[[name]], 'tool_call_id':TC_SPEND}]), {TC_SPEND:{'item_name':name}})
     assert result.tables[0]['title'] == name+'; tổng [?] đồng'
     assert result.unverified_values == ['700']
+
+
+def test_t15_contextual_months_counts_and_code_comparisons_do_not_authorize_other_amounts():
+    outputs = {'tc': {'period': '2026-08', 'items': [
+        {'name': 'Trà sen', 'amount': 180000}, {'name': 'Cà phê', 'amount': 240000}], 'contract': 300000}}
+    text = ('Tháng 8 có 2 mặt hàng tăng giá:\n- Trà sen: 180.000đ\n- Cà phê: 240.000đ\n\n'
+            'Giá 240.000đ so với 300.000đ, thấp hơn hợp đồng 20%. Phí thêm 20đ và 8đ.')
+    result = verify_answer(_answer(text, [{'tool_call_id': 'tc', 'values': ['2026-08', '180000', '240000', '300000']}]), outputs)
+    assert result.text == text.replace('20đ và 8đ', '[?] và [?]')
+    assert '20' in result.unverified_values and '8' in result.unverified_values
+
+
+def test_t15_false_count_period_and_comparison_still_masked():
+    outputs = {'tc': {'period': '2026-03', 'amounts': [120000, 150000], 'name': 'Trà'}}
+    text = 'Tháng 7 có 4 mặt hàng tăng giá:\n- Trà: 120.000đ\n\nGiá 120.000đ so với 150.000đ, thấp hơn hợp đồng 30%.'
+    result = verify_answer(_answer(text, [{'tool_call_id': 'tc', 'values': ['2026-03', '120000', '150000']}]), outputs)
+    assert result.text == 'Tháng [?] có [?] mặt hàng tăng giá:\n- Trà: 120.000đ\n\nGiá 120.000đ so với 150.000đ, thấp hơn hợp đồng [?].'

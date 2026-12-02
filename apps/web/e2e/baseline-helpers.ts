@@ -57,6 +57,9 @@ export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner') {
   } else await page.getByRole('button', { name: `Sign in as ${ACCOUNTS[who]}` }).click()
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
+  // The first-run tour floats over the bottom-right corner; dismiss it as a returning user would.
+  const tour = page.getByRole('region', { name: 'Hướng dẫn sử dụng' })
+  if (await tour.isVisible().catch(() => false)) await tour.getByRole('button', { name: 'Để sau' }).click()
 }
 
 // Opens a rail panel on hover (as a mouse user does) and returns its locator.
@@ -241,13 +244,17 @@ export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_fir
 }
 
 // The demo tenant collects documents and waits for the user's command (T18); specs give that command the way the chat does.
-let commandConversation: string | null = null
+// One command conversation per signed-in user: a conversation belongs to its tenant.
+const commandConversations = new Map<string, string>()
 export async function analyseNewInvoices(page: Page) {
   const headers = async () => ({ Authorization: `Bearer ${await jwtOf(page)}`, 'Idempotency-Key': randomUUID() })
+  const user = JSON.parse(Buffer.from((await jwtOf(page)).split('.')[1], 'base64url').toString()).sub as string
+  let commandConversation = commandConversations.get(user)
   if (!commandConversation) {
     const created = await page.request.post('/m/conversations', { headers: await headers(), data: { title: 'Phân tích hóa đơn mới', context: null } })
     expect(created.ok(), `create conversation -> ${created.status()}`).toBeTruthy()
     commandConversation = (await created.json()).conversation_id as string
+    commandConversations.set(user, commandConversation)
     const asked = await page.request.post(`/m/conversations/${commandConversation}/messages`, { headers: await headers(), data: { text: 'Hôm nay có gì?' } })
     expect(asked.ok(), `ask -> ${asked.status()}`).toBeTruthy()
   }

@@ -1,3 +1,5 @@
+import { AutoPayExplanation } from './AutoPayExplanation'
+import { BusinessHelp } from './BusinessHelp'
 import { uploadSourceLabel } from '../lib/upload-metadata'
 import { displayText } from '../lib/display-text'
 import { acceptsQuestions, useBotDisplay, useBots } from '../api/bots'
@@ -175,7 +177,7 @@ export const Section = ({ title, children, action }: { title: string; children: 
 export const invoiceTitle = (i: InvoiceSummary) => `Hóa đơn ${i.symbol} · ${i.number}`
 
 const DECISION_TITLE: Partial<Record<Invoice['status'], string>> = {
-  new: 'Đang điều tra',
+  new: 'Chưa phân tích',
   investigating: 'Đang điều tra',
   pending_approval: 'Cần bạn quyết định',
   blocked: 'Bị khóa: cách gỡ',
@@ -214,6 +216,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
       <div className="px-5 pt-5 pb-4">
         <div className="flex items-center gap-2">
           {sev && <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', sev.pill)}>{invoice.status === 'paid' ? `Kết quả điều tra: ${sev.label}` : sev.label}</span>}
+          {invoice.severity && <BusinessHelp concept={invoice.severity} />}
           <span className={cn('text-xs', invoice.status === 'paid' ? 'rounded-full bg-green-soft px-2 py-0.5 font-semibold text-green' : 'text-muted')}>{STATUS_LABEL[invoice.status]}</span>
           <Button size="sm" variant="ghost" aria-label="Hỏi Kế toán trưởng về hóa đơn này" className="ml-auto text-muted" onClick={() => ask('chief-accountant')}>
             <MessageCircleQuestion size={16} aria-hidden /> Hỏi
@@ -225,7 +228,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         <p className="mt-3 text-2xl font-semibold tracking-tight tabular-nums">{vnd(summary.total_vnd)}</p>
       </div>
 
-      {readSession()?.user.role === 'owner' && invoice.vendor_id && LINKABLE.has(invoice.status) && !invoice.approval?.status?.startsWith('active') && (
+      {readSession()?.user.role === 'owner' && invoice.vendor_id && (LINKABLE.has(invoice.status) || (invoice.status === 'escrow_held' && !invoice.purchase_order_id)) && !invoice.approval?.status?.startsWith('active') && (
         <LinkPurchaseOrder invoiceId={invoiceId} vendorId={invoice.vendor_id} linkedId={invoice.purchase_order_id} totalVnd={invoice.parsed.total_vnd || null} />
       )}
 
@@ -236,6 +239,7 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
         </Section>
       )}
 
+      {invoice.severity === 'green' && invoice.status === 'pending_approval' && <div className="px-5"><AutoPayExplanation invoiceId={invoiceId} vendorId={invoice.vendor_id} amount={summary.total_vnd} /></div>}
       {invoice.brief.length > 0 && (
         <Section title="Tờ trình">
           {invoice.brief_outdated && <p role="note" className="mb-2 rounded-lg bg-amber-soft px-3 py-2 text-[13px] text-amber">{invoice.brief_outdated}</p>}
@@ -300,12 +304,14 @@ function FindingRow({ finding: f, onAsk, onLocate }: { finding: Finding; onAsk?:
       )}
       {f.evidence.length > 0 && (
         <div className="mt-1 mb-2 ml-[54px] mr-2">
+          {f.bot_id !== 'system' && <p className="mb-1 text-xs text-muted">Để làm gì <BusinessHelp concept="bot" description={display.role} /></p>}
           <EvidenceList items={f.evidence} />
-          {located.length > 0 && (
-            <button onClick={() => onLocate(located[0].anchor)} className="mt-1.5 text-xs font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
-              Chỉ chỗ này trên hóa đơn gốc
+          {located.length > 0 && <p className="text-xs text-muted">Xem dòng sai trên hóa đơn gốc</p>}
+          {located.map((e, index) => (
+            <button key={index} aria-label={index === 0 ? 'Chỉ chỗ này trên hóa đơn gốc' : `Chỉ chỗ này trên hóa đơn gốc · ${e.where}`} aria-description={e.where} onClick={() => onLocate({ ...e.anchor })} className="mt-1.5 text-xs font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
+              Chỉ chỗ này trên hóa đơn gốc{located.length > 1 && ` · ${e.where}`}
             </button>
-          )}
+          ))}
         </div>
       )}
     </li>
@@ -350,6 +356,7 @@ function QueueView({ onPane, filter }: { onPane: (p: Pane) => void; filter?: 'bl
         if (list.length === 0) return null
         return (
           <Section key={sev} title={label}>
+            <BusinessHelp concept={sev} />
             <ul className="-mx-2">
               {list.map((i) => (
                 <li key={i.invoice_id}>

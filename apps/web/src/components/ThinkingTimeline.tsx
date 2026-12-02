@@ -1,15 +1,14 @@
 import { displayText } from '../lib/display-text'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useJobProgress } from '../api/queries'
 import type { BotId, JobEvent } from '../api/types'
 import { BOT_IDS, BOTS } from '../bots'
 import { cn } from '../lib/cn'
-import { buildSteps, type Step } from '../lib/job-steps'
+import { buildWorkSteps, type Step } from '../lib/job-steps'
 import { BotAvatar } from './BotAvatar'
 
-const SPOTLIGHT_MS = 1100
 export const TOOL_LABEL: Record<string, string> = {
   invoices: 'đọc hóa đơn',
   vendor_contracts: 'xem hợp đồng nhà cung cấp',
@@ -47,7 +46,7 @@ export const TOOL_LABEL: Record<string, string> = {
 }
 
 function stepText(step: Step): { who: BotId; running: string; done: string } {
-  if (step.kind !== 'bot') {
+  if (step.kind !== 'bot' && step.kind !== 'tool') {
     return step.kind === 'plan'
       ? { who: 'chief-accountant', running: 'Đọc câu hỏi, chọn bot cần hỏi', done: 'Chọn bot cần hỏi' }
       : { who: 'chief-accountant', running: 'Viết câu trả lời, kiểm từng con số', done: 'Viết câu trả lời, số liệu có nguồn' }
@@ -68,75 +67,38 @@ const seconds = (events: JobEvent[]) => {
 
 export function ThinkingTimeline({ jobId, pending, conversationId }: { jobId: string; pending: boolean; conversationId?: string }) {
   const progress = useJobProgress(jobId, conversationId, !pending)
-  const steps = buildSteps(progress.events)
+  const steps = buildWorkSteps(progress.events)
   if (pending) return <>
     <LiveStatus steps={steps} />
     {progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{displayText(progress.draft)}</div>}
   </>
-  if (!steps.some((s) => s.kind === 'bot')) return null
   return <Trace steps={steps} duration={seconds(progress.events)} />
 }
 
-// While working: one line that hops between the bots currently running, so the team visibly takes turns.
+// Keep all real steps visible while retaining the existing Motion transitions.
 function LiveStatus({ steps }: { steps: Step[] }) {
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    const timer = window.setInterval(() => setTick((t) => t + 1), SPOTLIGHT_MS)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  const running = steps.filter((s) => s.status === 'running')
-  const current = running.length > 0 ? running[tick % running.length] : steps.at(-1)
-  const text = current ? stepText(current) : { who: 'chief-accountant' as BotId, running: 'Đang nhận câu hỏi…', done: '' }
-  const asked = steps.filter((s): s is Extract<Step, { kind: 'bot' }> => s.kind === 'bot')
-
-  return (
-    <div role="status" className="mt-2 flex items-center gap-3">
-      <span className="grid size-11 place-items-center">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.span
-            key={text.who}
-            initial={{ opacity: 0, scale: 0.6, y: 6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.6, y: -6 }}
-            transition={{ duration: 0.22 }}
-          >
-            <BotAvatar id={text.who} size={42} mood="thinking" />
-          </motion.span>
-        </AnimatePresence>
-      </span>
-      <div className="min-w-0">
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.p
-            key={text.running}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18 }}
-            className="truncate text-sm font-medium"
-          >
-            {text.running}
-          </motion.p>
-        </AnimatePresence>
-        {asked.length > 0 && (
-          <div className="mt-1 flex items-center gap-1.5">
-            {asked.map((s) => (
-              <span key={s.bot_id} title={(BOTS[s.bot_id]?.name ?? 'Trợ lý')} className={cn('relative transition-opacity duration-300', s.status === 'running' ? 'opacity-100' : 'opacity-50')}>
-                <BotAvatar id={s.bot_id} size={22} animated={false} />
-                {s.status === 'done' && <Check size={10} strokeWidth={3.5} aria-hidden className="absolute -right-1 -bottom-0.5 rounded-full bg-green p-px text-surface" />}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+  return <div role="status" className="mt-3">
+    {!steps.length && <p className="text-sm text-muted">Đang nhận câu hỏi…</p>}
+    <ol className="space-y-2">
+      <AnimatePresence initial={false}>
+        {steps.map((step, index) => {
+          const text = stepText(step)
+          return <motion.li key={index} initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22 }} className="flex items-center gap-2.5 text-sm text-muted">
+            <BotAvatar id={text.who} size={24} mood={step.status === 'running' ? 'thinking' : 'idle'} />
+            <span>{step.status === 'running' ? text.running : text.done}</span>
+            {step.status === 'done' && <Check size={14} aria-label="xong" className="shrink-0 text-green" />}
+            {step.status === 'failed' && <X size={14} aria-label="lỗi" className="shrink-0 text-red" />}
+          </motion.li>
+        })}
+      </AnimatePresence>
+    </ol>
+  </div>
 }
 
 // After the answer: a quiet summary line that unfolds into the full step list.
 function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) {
   const [open, setOpen] = useState(false)
-  const bots = steps.flatMap((s) => (s.kind === 'bot' ? [s.bot_id] : []))
+  const bots = [...new Set(steps.flatMap((s) => (s.kind === 'bot' ? [s.bot_id] : [])))]
   return (
     <div className="mt-1.5">
       <button
@@ -151,7 +113,7 @@ function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) 
           ))}
         </span>
         <span>
-          Đã hỏi {bots.length} bot{duration && ` · ${duration}`}
+          Đã làm gì · {steps.length} bước{duration && ` · ${duration}`}
         </span>
         <ChevronRight size={15} aria-hidden className={cn('transition-transform duration-200', open && 'rotate-90')} />
       </button>
@@ -163,7 +125,7 @@ function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) 
           {steps.map((step, i) => {
             const text = stepText(step)
             return (
-              <li key={step.kind === 'bot' ? step.bot_id : `${step.kind}-${i}`} className="relative flex items-center gap-3 py-1.5 pl-1">
+              <li key={i} className="relative flex items-center gap-3 py-1.5 pl-1">
                 <span className="relative z-10 rounded-full bg-canvas p-0.5">
                   <BotAvatar id={text.who} size={28} animated={false} />
                 </span>

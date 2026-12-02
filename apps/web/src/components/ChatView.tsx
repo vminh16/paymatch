@@ -1,3 +1,5 @@
+import { AnswerBody, CitationValue } from './AnswerBody'
+import { BusinessHelp } from './BusinessHelp'
 import { AnalysisFlow } from './AnalysisFlow'
 import { PurchaseOrderContextCard } from './PurchaseOrderContextCard'
 import { useBotDisplay } from '../api/bots'
@@ -7,8 +9,7 @@ import { ArrowUp, FileCode2, Paperclip, PanelRightOpen, SquarePen, Upload } from
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react'
 import type { BotId, ConversationDetail, InvoiceSummary, Message, ProposedAction } from '../api/types'
 import { readSession } from '../lib/session'
-import { reasonLabel } from '../labels'
-import { splitCitations } from '../lib/citations'
+import { reasonLabel, sourceLabel, snapshotTime } from '../labels'
 import { cn } from '../lib/cn'
 import { vnd } from '../lib/format'
 import { scrollWithin } from '../lib/scroll'
@@ -50,12 +51,13 @@ type Props = {
   onAction: (action: ProposedAction) => void
   onUpload: (file: File | Blob, name: string) => Promise<string | null>
   onOpenInvoice: (invoiceId: string) => void
+  onOpenSource?: (source: NonNullable<import('../api/types').CitationSource['open']>) => void
   onOpenToday?: () => void
   onAskDigest?: (title: string, prompt: string) => void
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenSource, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
   const orderId = conversation?.context?.purchase_order_id ?? purchaseOrderId
   const orderCard = orderId && <PurchaseOrderContextCard purchaseOrderId={orderId} onOpen={() => onOpenPurchaseOrder?.(orderId)} />
   const display = useBotDisplay(bot)
@@ -68,6 +70,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
   const questions = messages.filter((m) => m.role === 'user')
   const hasAnalysisTurn = questions.some((q) => isAnalysisQuestion(q.text))
   const [analysisProposalFor, setAnalysisProposalFor] = useState<string | null>(null)
+  const hasMessages = messages.length > 0
   const lastMessageStatus = messages.at(-1)?.status
   // Show the latest message on open, send and answer; only this viewport moves, never the page.
   useEffect(() => {
@@ -75,10 +78,22 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
     if (viewport) viewport.scrollTop = viewport.scrollHeight
   }, [conversation?.conversation_id, messages.length, lastMessageStatus])
 
+  useEffect(() => {
+    const viewport = scrollRef.current
+    const content = viewport?.firstElementChild
+    if (!viewport || !content || typeof ResizeObserver === 'undefined') return
+    let following = true
+    const track = () => { following = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 8 }
+    const observer = new ResizeObserver(() => { if (following) viewport.scrollTop = viewport.scrollHeight })
+    observer.observe(content)
+    viewport.addEventListener('scroll', track, { passive: true })
+    return () => { observer.disconnect(); viewport.removeEventListener('scroll', track) }
+  }, [conversation?.conversation_id, hasMessages])
+
   return (
     <main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-5">
-        <BotAvatar id={bot} size={40} />
+        <BotAvatar id={bot} size={40} /><BusinessHelp concept="bot" description={display.role} />
         <div className="min-w-0">
           <h1 className="truncate text-[15px] leading-tight font-semibold">{display.name}</h1>
           <p className="truncate text-xs text-muted">{conversation?.title ?? (draftTitle || display.role)}</p>
@@ -140,10 +155,10 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
           <div className="relative min-h-0 flex-1">
             {questions.length > 1 && <QuestionNav questions={questions} scrollRef={scrollRef} />}
             <div ref={scrollRef} className="h-full overflow-y-auto">
-              <ol className="mx-auto flex max-w-[760px] flex-col gap-7 px-6 pt-6 pb-10">
+              <ol className="mx-auto flex max-w-[76ch] flex-col gap-9 px-5 pt-8 pb-10 @min-[640px]:px-8">
                 {orderCard && <li>{orderCard}</li>}
                 {messages.map((m) => (
-                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
+                  <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onOpenSource={onOpenSource} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
                 {conversation && hasAnalysisTurn && bot === 'chief-accountant' && !invoiceId && !conversation.context?.invoice_id && !orderId && ['owner', 'accountant'].includes(readSession()?.user.role ?? '') && (
                   <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
@@ -156,7 +171,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
               </ol>
             </div>
           </div>
-          <div className="mx-auto w-full max-w-[760px] px-6 pb-5">
+          <div className="mx-auto w-full max-w-[76ch] shrink-0 px-6 pb-5">
             <Composer draftText={draftText} onDraftChange={onDraftChange} bot={bot} sending={sending || !!inputBlocked} onSend={onSend} onUpload={onUpload} autoFocus />
           </div>
         </>
@@ -259,51 +274,40 @@ function InvoiceChip({ invoice }: { invoice: InvoiceSummary }) {
 function UserMessage({ message }: { message: Message }) {
   return (
     <div className="flex justify-end">
-      <p className="[overflow-wrap:anywhere] max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-line text-on-accent">{message.text}</p>
+      <p className="[overflow-wrap:anywhere] max-w-[80%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[16px] leading-[1.6] whitespace-pre-line text-on-accent">{message.text}</p>
     </div>
   )
 }
 
-function AssistantMessage({ message, bot, onAction, onRetry, suppressActions = false }: { suppressActions?: boolean; message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
+function AssistantMessage({ message, bot, onOpenSource, onAction, onRetry, suppressActions = false }: { onOpenSource?: Props['onOpenSource']; suppressActions?: boolean; message: Message; bot: BotId; onAction: (a: ProposedAction) => void; onRetry: () => void }) {
   const display = useBotDisplay(bot)
   const invoices = useInvoiceSummaries()
   const businessNames = message.tables.flatMap((table) => table.rows.flatMap((row) => row.filter((cell, index): cell is string => typeof cell === 'string' && /^(?:ncc|tên ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|quán|tên quán|người nhận)$/i.test(table.columns[index] ?? ''))))
   const humanize = (text: string) => displayText(text, invoices, businessNames)
   const cited = message.citations.flatMap((c) => c.values)
   const pending = message.status === 'pending'
+  // Reveal progressively only for an answer that arrived while this view was open, never for history.
+  const [sawPending, setSawPending] = useState(pending)
+  if (pending && !sawPending) setSawPending(true)
   const role = readSession()?.user.role
   const actions = suppressActions ? [] : message.proposed_actions.filter((a) => a.kind === 'open_invoice' || (a.kind === 'preview_bulk_approval' ? role === 'owner' : role === 'owner' || role === 'accountant'))
   const hiddenCount = ([message.text, ...message.tables.flatMap((t) => [t.title ?? '', ...t.columns, ...t.rows.flat()])].join(' ').match(/\[\?\]/g) ?? []).length
   const failed = message.status === 'failed'
   return (
-    <article aria-live="polite" aria-atomic="false" className="flex gap-3">
+    <article aria-live="polite" aria-atomic="false" className="flex gap-3 @min-[640px]:gap-4">
       <BotAvatar id={bot} size={40} className="-mt-1" mood={pending ? 'thinking' : 'idle'} />
       <div className="min-w-0 flex-1">
         <span className="text-sm font-semibold">{display.name}</span>
-        {message.job_id && !failed && (pending || cited.length > 0 || message.tables.length > 0) && <ThinkingTimeline jobId={message.job_id} pending={pending} conversationId={message.conversation_id} />}
+        {message.job_id && !failed && <ThinkingTimeline jobId={message.job_id} pending={pending} conversationId={message.conversation_id} />}
         {pending && <p className="mt-2 text-xs text-muted">Câu trả lời có thể mất nhiều thời gian. Nếu chưa có kết quả, dùng Làm mới hội thoại.</p>}
         {failed && <div role="alert"><p>Trả lời thất bại. Chưa trả lời được.</p><Button size="sm" onClick={onRetry}>Hỏi lại</Button></div>}
         {!pending && !failed && (
           <>
-            <div className="mt-2 [overflow-wrap:anywhere] text-[15px] leading-relaxed whitespace-pre-line">
-              {splitCitations(humanize(message.text), cited.map(humanize)).map((seg, i) =>
-                seg.cited ? (
-                  <mark key={i} title="Con số này có nguồn từ dữ liệu gốc" className="rounded-sm bg-transparent font-medium text-ink underline decoration-[#5b2fc2]/50 decoration-dotted decoration-2 underline-offset-4">
-                    {seg.text}
-                  </mark>
-                ) : (
-                  <span key={i}>{seg.text}</span>
-                ),
-              )}
-            </div>
-            {cited.length > 0 && <details className="mt-3 rounded-xl border border-line p-3 text-sm [overflow-wrap:anywhere]">
-              <summary className="cursor-pointer font-medium">Giá trị có nguồn ({cited.length})</summary>
-              <p className="mt-2 text-xs text-muted">Máy chủ đã đối chiếu các giá trị sau với dữ liệu gốc. Định dạng trong câu trả lời có thể khác.</p>
-              <ul className="mt-2 list-inside list-disc">{cited.map((value, index) => <li key={index}>{humanize(value)}</li>)}</ul>
-            </details>}
+            <p className="mt-2 text-xs text-muted">Bản lưu {snapshotTime(message.created_at)} (theo thời điểm câu hỏi). Trạng thái mới nhất ở thẻ lô phân tích hoặc chi tiết hóa đơn.</p>
+            <AnswerBody text={humanize(message.text)} citations={message.citations.map((c) => ({ ...c, values: c.values.map(humanize) }))} reveal={sawPending} onOpenSource={onOpenSource} />
             {hiddenCount > 0 && <p className="mt-2 text-sm text-amber">[?]: {hiddenCount} giá trị không truy được nguồn nên đã bị ẩn.</p>}
             {message.tables.map((t, idx) => (
-              <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={humanize} />
+              <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={humanize} source={message.citations.find((c) => c.tool_call_id === t.tool_call_id)?.source} onOpenSource={onOpenSource} />
             ))}
             {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
@@ -314,7 +318,7 @@ function AssistantMessage({ message, bot, onAction, onRetry, suppressActions = f
                 ))}
               </div>
             )}
-            <p className="mt-3 text-xs text-muted">
+            <p className="mt-4 text-[11px] leading-relaxed text-muted/80">
               Trả lời do AI soạn.{cited.length > 0 && ' Số gạch chân đã được đối chiếu với dữ liệu gốc.'}
             </p>
           </>
@@ -326,7 +330,7 @@ function AssistantMessage({ message, bot, onAction, onRetry, suppressActions = f
 
 const isQuote = (cell: string | number) => typeof cell === 'string' && cell.startsWith('“')
 
-function DataTable({ table, humanize }: { table: Message['tables'][number]; humanize: (text: string) => string }) {
+function DataTable({ table, humanize, source, onOpenSource }: { source?: import('../api/types').CitationSource; onOpenSource?: Props['onOpenSource']; table: Message['tables'][number]; humanize: (text: string) => string }) {
   return (
     <figure className="mt-4 overflow-x-auto rounded-xl border border-line bg-surface">
       <figcaption className="border-b border-line px-4 py-2 text-xs font-medium text-muted">{humanize(table.title || 'Số liệu có nguồn')}</figcaption>
@@ -343,7 +347,7 @@ function DataTable({ table, humanize }: { table: Message['tables'][number]; huma
             <tr key={r} className="border-t border-line">
               {row.map((cell, c) => (
                 <td key={c} className={cn('px-4 py-2 align-top whitespace-nowrap', c > 0 && 'tabular-nums', c === 0 && table.columns.length === 2 && 'w-[38%] text-[13px] text-muted', isQuote(cell) && 'italic')}>
-                  {cell == null ? '—' : typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^(?:trạng thái|kênh|nguồn|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
+                  {source && (typeof cell === 'number' || typeof cell === 'string' && /^[-\d][\d.,/%đ\s-]*$/.test(cell)) ? <CitationValue text={String(cell)} source={source} onOpenSource={onOpenSource} /> : cell == null ? '—' : typeof cell !== 'string' ? cell : /^(?:ncc|nhà cung cấp|tên nhà cung cấp|mặt hàng|tên mặt hàng|sản phẩm|người nhận|lý do|email|tệp)$/i.test(table.columns[c]) || isQuote(cell) ? cell : /^nguồn$/i.test(table.columns[c]) ? sourceLabel(cell) : /^(?:trạng thái|kênh|loại hóa đơn|vai trò|bot|trợ lý)$/i.test(table.columns[c]) ? enumLabel(cell) : humanize(cell)}
                   {isQuote(cell) && <span className="mt-1 block text-[11.5px] font-medium text-red not-italic">Nguyên văn người bán viết. Hệ thống không làm theo.</span>}
                 </td>
               ))}
@@ -363,7 +367,7 @@ function InvoiceCard({ invoiceId, bot, compact, onOpen }: { invoiceId: string; b
   if (!inv || !summary) return null
   const sev = inv.severity ? SEVERITY_STYLE[inv.severity] : null
   return (
-    <article aria-label="Hóa đơn trong cuộc trò chuyện" className="flex gap-3">
+    <article aria-label="Hóa đơn trong cuộc trò chuyện" className="flex gap-3 @min-[640px]:gap-4">
       <BotAvatar id={bot} size={40} className="-mt-1" mood={inv.status === 'investigating' ? 'thinking' : 'idle'} animated={inv.status === 'investigating'} />
       <section className="min-w-0 flex-1 rounded-2xl border border-line bg-surface">
         <header className="flex items-center gap-2 border-b border-line px-4 py-2.5">

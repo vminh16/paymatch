@@ -103,6 +103,7 @@ def verify_answer(answer: dict[str, Any], tool_outputs: dict[str, Any]) -> Verif
         lambda token: any(_same_value(token, value) for value in verified_values),
         unverified,
         protected=verified_values,
+        context=lambda formatted: _contextual_numbers(formatted, verified_values),
     )
     tables = [
         _verify_table(table, tool_outputs[table["tool_call_id"]], unverified)
@@ -163,8 +164,10 @@ def _verify_cell(cell: Any, output: Any, unverified: list[str]) -> Any:
     return UNVERIFIED_PLACEHOLDER
 
 
-def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str], *, protected: list[str] | None = None) -> str:
+def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str], *, protected: list[str] | None = None,
+           context: Callable[[str], set[int]] | None = None) -> str:
     text = format_answer_dates(text)
+    allowed_at = context(text) if context else set()
     names = {value for value in (protected or []) if " " in value and any(c.isalpha() for c in value)}
     pattern = re.compile("|".join(r"(?<!\w)" + re.escape(v) + r"(?!\w)" for v in sorted(names, key=len, reverse=True)) + "|" + _WORD.pattern) if names else _WORD
     def replace(match: re.Match[str]) -> str:
@@ -177,7 +180,7 @@ def _scrub(text: str, is_verified: Callable[[str], bool], unverified: list[str],
         if not any(ch.isdigit() for ch in inner):
             return word
         core = _core(inner)
-        if is_verified(core):
+        if is_verified(core) or match.start() + lead in allowed_at:
             return word
         _add_unverified(unverified, core)
         return word[:lead] + UNVERIFIED_PLACEHOLDER + word[len(word) - trail :]
@@ -275,3 +278,36 @@ def citation_values(value: str) -> list[str]:
     """Verify a calendar range by its two independently sourced endpoints."""
     parts = format_answer_dates(value).split(" đến ")
     return parts if len(parts) == 2 and all(_calendar_value(p) is not None for p in parts) else [value]
+
+
+_MONTH_WORD = re.compile(r"(?i)\btháng\s+(\d{1,2})\b(?![/.\-]\d)")
+_COUNT_THEN_LIST = re.compile(r"(?i)\b(\d{1,3})\s+(?:mặt hàng|hóa đơn|khoản|nhà cung cấp|ncc|quán|sản phẩm|giao dịch)\b[^\n]*:\s*\n((?:[ \t]*[-•*][^\n]*\n?)+)")
+_PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+_SENTENCE = re.compile(r"(?:[^.!?\n]|[.,](?=\d))+")  # a dot or comma between digits stays inside the number
+
+
+def _contextual_numbers(text: str, verified: list[str]) -> set[int]:
+    """Start offsets of numbers code can justify from the answer itself plus cited values (T15 #10):
+    a month that equals the month of a cited period/date, a count that equals the number of list lines
+    right below it, and a percentage that equals the relative difference of two cited amounts in the same
+    sentence. Amounts are never authorised here."""
+    allowed: set[int] = set()
+    months = {int(c[5:7]) for c in (_calendar_value(v) for v in verified) if c and len(c) >= 7}
+    for m in _MONTH_WORD.finditer(text):
+        if int(m.group(1)) in months:
+            allowed.add(m.start(1))
+    for m in _COUNT_THEN_LIST.finditer(text):
+        lines = [line for line in m.group(2).splitlines() if line.strip()]
+        if int(m.group(1)) == len(lines):
+            allowed.add(m.start(1))
+    cited = [n for n in (parse_number(_core(v)) for v in verified) if n is not None and n != 0]
+    for sentence in _SENTENCE.finditer(text):
+        body = sentence.group(0)
+        present = [n for n in cited if any(_same_value(w.strip(".,:;"), str(n)) for w in _WORD.findall(body))]
+        for m in _PERCENT.finditer(body):
+            pct = Decimal(m.group(1).replace(",", "."))
+            for a in present:
+                for b in present:
+                    if a != b and abs(abs(a - b) / b * 100 - pct) < Decimal("0.5"):
+                        allowed.add(sentence.start() + m.start(1))
+    return allowed

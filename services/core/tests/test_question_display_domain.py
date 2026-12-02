@@ -180,3 +180,58 @@ def test_finding_text_keeps_ordinary_words_after_bot():
     from core.merchant.domain.finding_display import finding_display_text
     assert 'các bot gian lận, mua hàng' in finding_display_text('Đã chạy các bot gian lận, mua hàng.')
     assert 'fraud_control' not in finding_display_text('Theo bot fraud_control.')
+
+
+def test_new_invoice_status_is_unanalysed_in_answer_cells_without_rewriting_names():
+    answer = humanize_question_answer({
+        'text': 'Công ty new goods',
+        'tables': [{'columns': ['NCC', 'Trạng thái'],
+                    'rows': [['Công ty new goods', 'new'], ['Đang giao', 'investigating']]}],
+    })
+    assert answer['text'] == 'Công ty new goods'
+    assert answer['tables'][0]['rows'] == [
+        ['Công ty new goods', 'Chưa phân tích'], ['Đang giao', 'Đang kiểm tra'],
+    ]
+
+
+@pytest.mark.parametrize('proposal', [
+    'cổng thanh toán trả Cần duyệt do thiếu phê duyệt',
+    'Payment Gate trả REQUIRE_APPROVAL do APPROVAL_MISSING',
+])
+def test_recorded_approval_removes_stale_gate_missing_approval_advice(proposal):
+    from core.merchant.domain.finding_display import finding_display_text
+    text = f'Số dư thấp; {proposal}; Vượt hạn mức ngày.'
+    assert finding_display_text(text, approval_method='mandate') == (
+        'Số dư thấp. Vượt hạn mức ngày. Đã tự duyệt theo quy tắc chi tiền.'
+    )
+    # Historical and pending findings retain the Gate preview until approval is recorded.
+    assert finding_display_text(text, invoice_status='pending_approval') == humanize_question_text(text)
+
+
+def test_recorded_approval_keeps_risk_information_in_same_gate_clause():
+    from core.merchant.domain.finding_display import finding_display_text
+    text = 'cổng thanh toán trả Cần duyệt do thiếu phê duyệt, số dư thấp.'
+    assert finding_display_text(text, approval_method='mandate') == (
+        'số dư thấp. Đã tự duyệt theo quy tắc chi tiền.'
+    )
+
+
+def test_finding_serializer_preserves_historical_advice_and_evidence():
+    from datetime import datetime, timezone
+    from core.merchant.application.serializers import serialize_finding
+    text = 'cổng thanh toán trả Cần duyệt do thiếu phê duyệt.'
+    row = dict(
+        finding_id='fnd_original', job_id='job_original', attempt=1, bot_id='treasury',
+        bot_version=1, skill_version=1, prompt_hash='original', severity='green',
+        severity_reported='green', reason_codes=['OK'],
+        reason={'text': text, 'provenance': 'untrusted', 'source': 'bot_reason'},
+        evidence=[{'tool_call_id': 'tcl_original'}], provenance='untrusted',
+        created_at=datetime(2026, 11, 26, tzinfo=timezone.utc),
+    )
+    historical = serialize_finding(row)
+    assert historical['reason'] == row['reason']
+    assert historical['evidence'] == row['evidence']
+    current = serialize_finding(row, approval_method='mandate', invoice_status='scheduled')
+    assert current['reason'] == {**row['reason'], 'text': 'Đã tự duyệt theo quy tắc chi tiền.'}
+    assert current['evidence'] == row['evidence']
+    assert row['reason']['text'] == text

@@ -1,5 +1,6 @@
+import { BusinessHelp } from './BusinessHelp'
 import { Check } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getInvoice, listStores, type ApiInvoiceSummary } from '../api/invoices'
 import { getMe } from '../api/auth'
@@ -261,27 +262,27 @@ const channelLabel = (rule: MandatePayload['channel_rules'][number]) =>
 function ChannelRules({ rules }: { rules: MandatePayload['channel_rules'] }) {
   const software = rules.filter((r) => r.invoice_type === 'software')
   return <div className="space-y-1 text-sm">
-    {rules.length ? rules.map((r, i) => <p key={i}>{channelLabel(r)}</p>) : <p>Chưa có quy tắc kênh thanh toán.</p>}
+    {rules.length ? rules.map((r, i) => <p key={i}>{channelLabel(r)} <BusinessHelp concept={r.channel} /></p>) : <p>Chưa có quy tắc kênh thanh toán.</p>}
     {!!software.length && software.every((r) => r.channel === 'virtual_card') && <p>Phần mềm chỉ thanh toán bằng thẻ ảo.</p>}
   </div>
 }
 
 export function MandateDetails({ mandate, platform, vendors, suspensions }: { mandate: Mandate | null; platform: PlatformLimits; vendors: Vendor[]; suspensions: Suspension[] }) {
-  return <dl className="mx-1 mt-1 divide-y divide-line rounded-xl border border-line">
+  return <><p className="mx-2 text-xs text-muted">Tự chi theo quy tắc <BusinessHelp concept="auto_pay" /> · Ví <BusinessHelp concept="wallet" /> · Ký quỹ <BusinessHelp concept="escrow" /></p><dl className="mx-1 mt-1 divide-y divide-line rounded-xl border border-line">
     {([
       ['Chế độ', mandate ? MODES.find((x) => x.id === mandate.mode)!.label : 'Chưa ký · Chỉ đối soát'],
       ['Phiên bản', mandate ? String(mandate.version) : 'Chưa có'],
       ['Trần MoMo', `${vnd(platform.auto_pay_per_invoice_vnd)} mỗi hóa đơn, ${vnd(platform.auto_pay_per_day_vnd)} mỗi ngày`],
       ...(mandate ? [
         ['Hạn mức mỗi hóa đơn', vnd(mandate.limits.per_invoice_vnd)], ['Hạn mức mỗi ngày', vnd(mandate.limits.per_day_vnd)],
-        ['Kênh thanh toán', mandate.channel_rules.map(channelLabel).join('; ') || 'Chưa có quy tắc kênh thanh toán'],
+        ['Kênh thanh toán', mandate.channel_rules.length ? mandate.channel_rules.map((rule, index) => <span key={index}>{index > 0 && '; '}{channelLabel(rule)} <BusinessHelp concept={rule.channel} /></span>) : 'Chưa có quy tắc kênh thanh toán'],
         ['Khung giờ tự chi', `${mandate.auto_pay_window.start}–${mandate.auto_pay_window.end} (giờ Việt Nam)`],
         ['Nhà cung cấp được tự chi', mandate.auto_pay_vendor_ids.map((id) => vendors.find((v) => v.vendor_id === id)?.name ?? 'Chưa tải được tên nhà cung cấp').join(', ') || 'Không có'],
         ['Duyệt hàng loạt', mandate.bulk_approvable.map((r) => `${r.reason_codes.map(reasonLabel).join(', ')}: tối đa ${vnd(r.max_amount_vnd)}`).join('; ') || 'Không có quy tắc bổ sung'],
       ] : []),
       ['Tạm dừng tự chi', suspensions.map((x) => `${vendors.find((v) => v.vendor_id === x.vendor_id)?.name ?? 'Chưa tải được tên nhà cung cấp'}: ${x.reason_codes.map(reasonLabel).join(', ')}`).join('; ') || 'Không có'],
-    ] as [string, string][]).map(([label, value]) => <div key={label} className="flex flex-col gap-0.5 px-3 py-2.5"><dt className="text-xs text-muted">{label}</dt><dd className="text-sm font-medium">{value}</dd></div>)}
-  </dl>
+    ] as [string, ReactNode][]).map(([label, value]) => <div key={label} className="flex flex-col gap-0.5 px-3 py-2.5"><dt className="text-xs text-muted">{label}</dt><dd className="text-sm font-medium">{value}</dd></div>)}
+  </dl></>
 }
 
 function MandateContent({ mandate, platform, vendors, suspensions, owner, readError, onPreview, onSave, onLift, onReload }: {

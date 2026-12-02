@@ -110,7 +110,7 @@ Quy tắc hội thoại (v1):
 | Method | Path | Vai | Body → Kết quả |
 |---|---|---|---|
 | GET | `/m/vendors` | O A | lọc `q`, `status` → trang `MerchantVendorSummary` = `Vendor` + `account_status` (`verified` nếu có TK đã xác minh, else `escrow_only`, else `null`) |
-| POST | `/m/vendors` | O, step-up | `{name, tax_id, phone_on_file, auth_proof}` → `201 Vendor` (chưa có TK). Tên/MST do bot `tax` đối chiếu khi điều tra hóa đơn đầu tiên. A soạn sẵn được ở UI nhưng chỉ O ghi |
+| POST | `/m/vendors` | O, Idempotency-Key | `{invoice_id, phone_on_file, email?}` → `201 Vendor` (không có TK). Code chỉ lấy tên/MST từ trường người bán đã phân tích của hóa đơn, không nhận tên/MST hay TK nhập tay. MST đã có trong tenant → `200 Vendor` hiện có, không đổi liên hệ. Liên kết `invoice.vendor_id` và xếp hàng điều tra lại trong cùng giao dịch theo quy tắc `:reinvestigate`; thiếu MST/tên → `400 VALIDATION_FAILED`, hóa đơn khác tenant → `404 NOT_FOUND`. Số gọi lại do chủ chuỗi lấy từ hợp đồng, không lấy từ hóa đơn/tin nhắn. Audit `vendor.created` khi tạo mới và `invoice.vendor_linked`. Đăng ký không cấp quyền chi; F12 và tạo cọc vẫn yêu cầu step-up riêng |
 | POST | `/m/vendors/{vendor_id}:change-phone` | O, step-up | `{phone_on_file, source_note, auth_proof}` → `Vendor`. SĐT lưu sẵn là mốc tin cậy của gọi lại xác minh nên chỉ đổi bằng xác thực mạnh; không bao giờ lấy từ hóa đơn/tin nhắn |
 | GET | `/m/vendors/{vendor_id}` | O A | `Vendor` + `accounts: [VendorAccount]` + `contracts: [VendorContract]` |
 | POST | `/m/vendors/{vendor_id}/account-changes` | O A | `{target_status: verified \| escrow_only, proposed_account: {bank_code, account_number, account_name}, origin}` → `201 VendorVerification (pending)`. Core kiểm `account_name` trùng tên NCC sau chuẩn hóa (bỏ dấu, `đ→d`, `&→VA`, chữ hoa, ký tự không phải chữ/số thành khoảng trắng, gộp khoảng trắng, quy hình thức pháp lý về một dạng: `CTY`→`CONG TY`, `CTCP`→`CONG TY CO PHAN`, `CP`→`CO PHAN`, `TNHH`↔`TRACH NHIEM HUU HAN`); không trùng (gồm TK cá nhân) → `422 VALIDATION_FAILED` (`errors: [{field: "proposed_account", code: "PERSONAL_ACCOUNT_NOT_ALLOWED"}]`). MST không kiểm được bằng code (tra tên TK chỉ trả tên): người gọi lại số lưu sẵn xác nhận |
@@ -275,3 +275,16 @@ Thành viên lô (batch_id, thời điểm, cặp invoice/job) lưu tại JSON `
 Thẻ lô nhóm theo màu. Chỉ ghi đã tự chi khi `paid` và phê duyệt `mandate`; lịch chi chưa đến hạn không phải đã chi. Lý do bằng code. Một hành động chính/dòng mở luồng khung hóa đơn hiện có; chỉ chủ chuỗi được duyệt. Duyệt lô mở preview cũ, preview/Gate kiểm lại phần hợp lệ.
 
 T18: `bulk_candidate_invoice_ids` do server chọn bằng bulk_exclusion hiện có (mandate, mã lý do, xác minh, escrow và job hoàn tất); UI chỉ chuyển danh sách này vào preview hiện có để Gate kiểm lại.
+
+### T19 — đường xử lý hóa đơn đỏ (01/12/2026)
+
+Mọi lý do có đúng cách gỡ ở §6b; lý do ngoài danh mục không được suy thành cho phép chi: giải thích kiểm tra chưa hoàn tất, cho điều tra lại hoặc từ chối. Mỗi cách gỡ có câu giải thích nghiệp vụ; không hiện mã nội bộ. NCC chưa có được thêm từ trường tên/MST đã phân tích của hóa đơn bằng POST /m/vendors, tuyệt đối không sao chép TK cá nhân. Trạng thái cho phép đăng ký/liên kết/điều tra lại: pending_approval, blocked, approved, scheduled, payment_failed; thay approval/lịch chi như reinvestigate.
+
+Khi cọc chưa có PO: chủ chuỗi chọn PO đang mở cùng NCC/quán hoặc tạo PO theo giá hợp đồng có hiệu lực qua API hiện có. Chưa có hợp đồng thì phải thỏa thuận hợp đồng trước, không dùng giá trên hóa đơn làm giá hợp đồng. PO được chọn cho tạo cọc trước; chỉ gọi link-purchase-order khi cọc held, giữ kiểm tra cùng quán và tổng hóa đơn bằng cọc. Đăng ký NCC sẽ điều tra lại, phải chờ kết quả blocked mới tạo cọc theo quy tắc hiện có. Tài khoản công ty escrow_only vẫn qua F12 và xác thực mạnh.
+
+T19 hiển thị: trạng thái `new` ghi “Chưa phân tích” trên thẻ, digest và bảng trả lời. Nhóm pending gồm cả new/investigating ghi “Chưa có kết quả phân tích” khi trộn hai trạng thái, không giả tất cả đang chạy. Kết luận Thủ quỹ bỏ câu Gate thiếu phê duyệt đã lỗi thời khi đã có hồ sơ duyệt thực tế; giữ nguyên cảnh báo rủi ro và payload nội bộ.
+
+T19 xử lý thứ tự sự kiện: `:link-purchase-order` cũng nhận hóa đơn `escrow_held` chưa gắn đơn và chưa có approval active trên hóa đơn, nhưng chỉ khi approval của đúng cọc held ghi `source_invoice_id` là hóa đơn này. Giữ nguyên mọi kiểm tra cùng NCC/quán/tổng tiền; hóa đơn giữ cọc khác không được gắn. Ngoại lệ không áp dụng cho `:unlink-purchase-order`.
+
+
+T15: Trích dẫn merchant bổ sung `source: {label, open?: {kind: invoice|purchase_order|vendor|stats|payments|cashflow, id?}}`, code dựng từ tool_call đã lưu cùng tenant/job/attempt; record kiểm lại tenant/quán trước khi trả liên kết. Nguồn không mở được hiện nhãn tiếng Việt. Không lưu source vào lịch sử nội bộ/AnswerSubmission. Nhấp số mở pane hoặc nguồn ngắn; bỏ hộp “Giá trị có nguồn”.

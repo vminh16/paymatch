@@ -1,3 +1,4 @@
+import { BusinessHelp, BusinessTour } from './BusinessHelp'
 import { uploadSourceLabel } from '../lib/upload-metadata'
 import { listStores, listInvoices, toSummary } from '../api/invoices'
 import { AnimatePresence, motion } from 'motion/react'
@@ -89,6 +90,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
         {SECTIONS.filter((s) => !['mandate', 'reports', 'cashflow', 'vendors'].includes(s.id) || ['owner', 'accountant'].includes(readSession()?.user.role ?? '')).map(({ id, label, icon: Icon, bottom }) => (
           <button
             key={id}
+            data-tour={id}
             aria-label={label}
             aria-expanded={shown === id}
             aria-pressed={pinned === id}
@@ -108,6 +110,13 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
             {pinned === id && <span aria-hidden className="absolute -left-[7px] h-5 w-[3px] rounded-full bg-ink" />}
           </button>
         ))}
+        {readSession()?.user && <BusinessTour showPaymentRules={readSession()?.user.role !== 'store_manager'} key={readSession()!.user.user_id} userId={readSession()!.user.user_id} onStep={target => {
+          const section = target === 'approval' ? 'queue' : target === 'gate' ? 'mandate' : target
+          setPinned(section)
+          setHovered(null)
+          if (target === 'approval') onPane({ kind: 'queue' })
+          if (target === 'gate' && readSession()?.user.role !== 'store_manager') onPane({ kind: 'mandate' })
+        }} />}
         {footer}
       </nav>
 
@@ -190,7 +199,8 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed 
   const now = clock ? new Date(clock.now) : undefined
   const q = query.trim().toLowerCase()
   const catalog = useBots()
-  const available = [ { id: CHIEF, name: BOTS[CHIEF].name, role: BOTS[CHIEF].role }, ...(catalog.data ?? []).filter(acceptsQuestions).map((b) => ({ id: b.bot_id, name: activeManifest(b)!.name, role: activeManifest(b)!.description })) ]
+  const chief = catalog.data?.find(b => b.bot_id === CHIEF)
+  const available = [ { id: CHIEF, name: BOTS[CHIEF].name, role: (chief && activeManifest(chief)?.description) ?? BOTS[CHIEF].role }, ...(catalog.data ?? []).filter(acceptsQuestions).map((b) => ({ id: b.bot_id, name: activeManifest(b)!.name, role: activeManifest(b)!.description })) ]
   const bots = available.filter((b) => b.name.toLowerCase().includes(q))
   const threads = conversations.filter((c) => (c.title ?? 'Cuộc trò chuyện').toLowerCase().includes(q))
 
@@ -208,15 +218,14 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed 
         {bots.map(({ id, name, role }) => {
           const latest = conversations.find((c) => botOf(c) === id)
           return (
-            <Row
-              key={id}
+            <li key={id} className="list-none"><ul><Row
               active={activeBot === id}
               onClick={() => onOpen({ botId: id, conversationId: latest?.conversation_id })}
               leading={<BotAvatar id={id} size={44} />}
               title={name}
               meta={latest && shortTime(latest.updated_at, now)}
               sub={latest?.title || role}
-            />
+            /></ul><p className="px-3 pb-1 text-xs text-muted">Để làm gì <BusinessHelp concept="bot" description={role} /></p></li>
           )
         })}
       </ul>
@@ -263,7 +272,7 @@ function QueuePanel({ onOpen, onPane }: { onOpen: (t: ChatTarget) => void; onPan
       </section>}
       {groups.filter(([sev]) => queue.some((i) => i.severity === sev)).map(([sev, label]) => (
         <section key={sev}>
-          <Label>{label}</Label>
+          <Label>{label}</Label><BusinessHelp concept={sev} />
           <ul>
             {queue.filter((i) => i.severity === sev).map((i) => (
               <Row key={i.invoice_id} onClick={() => onOpen(invoiceTarget(i))} leading={<SeverityDot severity={i.severity} />} title={vendorName(i)} meta={vnd(i.total_vnd)} sub={i.store_name}>

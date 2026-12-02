@@ -383,12 +383,18 @@ class SupervisorRunner:
             )
             for bot_grant in session.bots
         ]
+        async def supervisor_tool_called(tool_id: str) -> None:
+            await self._emit(JobProgressEventItem(
+                type=ProgressEventType.supervisor_tool_called, tool_id=tool_id, at=_now_utc()
+            ))
+
         tools += build_internal_tools(
             api=self._api,
             token_store=token_store,
             holder="supervisor",
             tool_definitions=filter_supervisor_tools(session.supervisor.tools),
             recorded_calls=supervisor_tool_calls,
+            on_tool_called=supervisor_tool_called,
             supervisor_boundary=True,
             purchase_order_id=ctx.purchase_order_id,
         )

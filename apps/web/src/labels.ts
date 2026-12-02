@@ -11,7 +11,7 @@ const LABELS: Record<string, string> = {
   DUPLICATE_INVOICE: 'Hóa đơn trùng',
   PAYEE_CHANGE_REQUEST: 'Yêu cầu đổi tài khoản nhận',
   PERSONAL_ACCOUNT: 'Tài khoản nhận là cá nhân',
-  HIDDEN_INSTRUCTION: 'Có câu lệnh giấu trong chứng từ',
+  HIDDEN_INSTRUCTION: 'Nội dung người bán có dấu hiệu can thiệp kiểm tra; xem chứng từ và cách xử lý an toàn',
   URGENCY_PRESSURE: 'Hối thúc trả gấp',
   CROSS_ALERT_HIT: 'Có cảnh báo từ MoMo, cần xác minh',
   PAYEE_VERIFICATION_REQUIRED: 'Nghi vấn tài khoản nhận tiền, cần gọi lại xác minh',
@@ -27,7 +27,7 @@ const LABELS: Record<string, string> = {
   AMOUNT_MISMATCH: 'Tổng tiền không khớp',
   UNKNOWN_VENDOR: 'Người bán chưa có trong danh bạ',
   BOT_TIMEOUT: 'Một bot chưa trả lời kịp',
-  BOT_INVALID_OUTPUT: 'Một bot trả kết quả lỗi',
+  BOT_INVALID_OUTPUT: 'Chưa xác nhận được kết quả kiểm tra; cần kiểm tra lại trước khi chi',
   BOT_NOT_RUN: 'Một bot chưa chạy',
   BOT_DISABLED: 'Một bot đang tắt',
   CUSTOM: 'Bot tùy chỉnh gắn cờ',
@@ -82,3 +82,42 @@ export const GATE_REASON: Record<string, string> = {
   NON_POSITIVE_AMOUNT: 'Hóa đơn không có số tiền phải trả.',
 }
 export const gateReasonLabel = (code: string) => GATE_REASON[code] ?? 'Cổng thanh toán PayMatch chưa cho chi khoản này.'
+
+// Explanations describe the workflow; amounts, risk verdicts and permissions always come from the API.
+export const CONCEPT_HELP: Record<string, string> = {
+  green: 'Chưa phát hiện vấn đề. Chỉ tự chi khi quy tắc đã ký cho phép và cổng thanh toán kiểm tra đạt; phần còn lại chờ chủ chuỗi duyệt.',
+  yellow: 'Có điểm cần xem hoặc cần xác minh. Chủ chuỗi xem bằng chứng rồi duyệt đúng số tiền hóa đơn hoặc từ chối.',
+  red: 'Khoản chi bị khóa. Cần gỡ đúng nguyên nhân rồi kiểm tra lại; không thể duyệt đè. Một số rủi ro chỉ có thể từ chối.',
+  bank_transfer: 'Chuyển đúng tiền hóa đơn vào tài khoản công ty đã xác minh trong danh bạ, sau khi cổng thanh toán kiểm tra.',
+  wallet: 'Ví MoMo Doanh Nghiệp là nguồn tiền của chuỗi để cổng thanh toán thực hiện khoản chi được phép.',
+  virtual_card: 'Thẻ ảo dùng một lần, gắn với đúng khoản chi và người nhận được phép để hạn chế dùng sai.',
+  escrow: 'Ký quỹ: giữ cọc cho đơn đặt hàng vào tài khoản công ty chỉ nhận cọc; giải ngân khi phiếu nhập và hóa đơn khớp, theo luồng duyệt.',
+  auto_pay: 'Chỉ hóa đơn xanh thỏa quy tắc chủ chuỗi đã ký mới được tự chi: người bán được chọn, hạn mức, khung giờ và không bị tạm dừng. Cổng thanh toán kiểm lại lúc chi.',
+  callback: 'Gọi số lưu sẵn trong danh bạ hoặc hợp đồng để kiểm tra người nhận. Không dùng số người bán vừa gửi trong email, Zalo hay hóa đơn.',
+  gate: 'Chỉ cổng thanh toán được chuyển tiền. Bot chỉ điều tra và đề xuất; duyệt chưa có nghĩa là đã chi, cổng còn kiểm lại trước khi trả.',
+}
+export const conceptHelp = (concept: string) => CONCEPT_HELP[concept] ?? 'Xem dữ liệu và bằng chứng liên quan trước khi quyết định.'
+export type TourTarget = 'queue' | 'chat' | 'bots' | 'approval' | 'gate'
+export const TOUR_STEPS: { target: TourTarget; anchor: string; title: string; text: string }[] = [
+  { target: 'queue', anchor: 'queue', title: 'Bắt đầu ở hàng chờ', text: 'Mở Hàng chờ duyệt: xanh là chưa thấy vấn đề, vàng cần xem, đỏ bị khóa cần gỡ nguyên nhân. Chọn hóa đơn để xem tờ trình và bằng chứng.' },
+  { target: 'chat', anchor: 'chat', title: 'Hỏi Kế toán trưởng, rồi phân tích', text: 'Trong Trò chuyện, hỏi “Hôm nay có gì?”. Khi có hóa đơn mới, bấm nút Phân tích trên đề xuất để cả đội bắt đầu kiểm tra. Hỏi đáp chỉ đọc dữ liệu.' },
+  { target: 'bots', anchor: 'bots', title: 'Mỗi bot có một việc', text: 'Mở Đội bot để xem từng chuyên viên làm gì. Họ đối chiếu giá, nhận hàng, người nhận, thuế và dòng tiền; Kế toán trưởng tổng hợp tờ trình.' },
+  { target: 'approval', anchor: 'queue', title: 'Xem bằng chứng trước khi duyệt', text: 'Trong hàng chờ, chọn hóa đơn và đọc tờ trình. Chỉ chủ chuỗi được duyệt, kèm xác thực; hóa đơn đỏ phải gỡ đúng nguyên nhân trước. Duyệt chưa có nghĩa là tiền đã chi.' },
+  { target: 'gate', anchor: 'mandate', title: 'Cổng thanh toán giữ quyền chi', text: 'Mở Quy tắc chi tiền để xem điều kiện tự chi đã ký. Bot chỉ đề xuất; chỉ cổng thanh toán kiểm tra lại người nhận, số tiền, kênh rồi mới chi. Xem biên nhận để biết đã chi thành công.' },
+]
+
+const SOURCE_LABELS: Record<string, string> = {
+  email: 'Email', Email: 'Email', upload: 'Tải lên', 'Tải lên': 'Tải lên',
+  bill_pay: 'Hóa đơn điện nước', utility_bill: 'Hóa đơn điện nước', 'Hóa đơn điện nước': 'Hóa đơn điện nước',
+  chat: 'Zalo', zalo: 'Zalo', Zalo: 'Zalo', 'Tin nhắn Zalo': 'Zalo',
+  einvoice_portal: 'Cổng hóa đơn điện tử', 'Cổng hóa đơn điện tử': 'Cổng hóa đơn điện tử',
+  scenario: 'Tiếp nhận hóa đơn', 'Kịch bản mô phỏng': 'Tiếp nhận hóa đơn', 'Tiếp nhận hóa đơn': 'Tiếp nhận hóa đơn',
+  gate: 'Thanh toán qua PayMatch', 'Thanh toán qua PayMatch': 'Thanh toán qua PayMatch',
+  prior_payable: 'Công nợ đã trả trước PayMatch', 'Công nợ đã trả trước PayMatch': 'Công nợ đã trả trước PayMatch',
+}
+export const sourceLabel = (source: string) => SOURCE_LABELS[source] ?? 'Nguồn khác'
+export function snapshotTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'chưa có thời điểm' : `lúc ${date.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })} · ${date.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit' }).replaceAll('-', '/')} (giờ Việt Nam)`
+}
+export const botPurpose = (description: string) => description.replace(/\bmandate\b/gi, 'quy tắc chi đã ký').replace(/\bPO\b/g, 'đơn đặt hàng')

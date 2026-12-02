@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from core.merchant.domain.bulk_approval import bulk_exclusion
-from core.risk.domain.aggregation import REASON_CODE_RULES
+from core.merchant.domain.reason_labels import owner_reason_label
 from core.tools.domain.payments import VN_TZ
 from core.tools.domain.projections import sanitize_supervisor_number, sanitize_supervisor_symbol
 
@@ -19,14 +19,14 @@ SOURCE_LABELS: dict[str, str] = {
     "email": "Email",
     "bill_pay": "Hóa đơn điện nước",
     "upload": "Tải lên",
-    "scenario": "Kịch bản mô phỏng",
+    "scenario": "Tiếp nhận hóa đơn",
 }
 
 SEVERITY_LABELS: dict[str, str] = {
     "green": "Xanh (không có vấn đề)",
     "yellow": "Vàng (cần xem xét)",
     "red": "Đỏ (bị chặn)",
-    "pending": "Đang kiểm tra",
+    "pending": "Chưa có kết quả phân tích",
 }
 
 GATE_REASON_LABELS: dict[str, str] = {
@@ -109,10 +109,7 @@ def _count_money(amounts: Sequence[int | None]) -> dict[str, int | None]:
 def _reason_label_vi(code: str) -> str:
     if code in GATE_REASON_LABELS:
         return GATE_REASON_LABELS[code]
-    rule = REASON_CODE_RULES.get(code)
-    if rule is not None:
-        return rule.label_vi.replace(" (shrinkflation)", "")
-    return "Cần kiểm tra thêm"
+    return owner_reason_label(code)
 
 
 def _invoice_reason_labels(
@@ -180,6 +177,12 @@ def build_daily_digest(
 
     # 2. Severity breakdown for invoices received on target_date
     total_new = len(new_rows)
+    pending_statuses = {inv.get("status") for inv in new_rows if inv.get("severity") is None}
+    pending_label = (
+        "Chưa phân tích" if pending_statuses == {"new"}
+        else "Đang kiểm tra" if pending_statuses == {"investigating"}
+        else SEVERITY_LABELS["pending"]
+    )
     by_severity = []
     for sev_key in ("green", "yellow", "red", "pending"):
         if sev_key == "pending":
@@ -191,7 +194,7 @@ def build_daily_digest(
         by_severity.append(
             {
                 "severity": sev_key,
-                "label": SEVERITY_LABELS[sev_key],
+                "label": pending_label if sev_key == "pending" else SEVERITY_LABELS[sev_key],
                 "count": cm["count"],
                 "total_vnd": cm["total_vnd"],
                 "share_pct": share_pct,
@@ -413,7 +416,7 @@ def build_daily_digest(
         summary_table_rows.append(
             {
                 "group": "by_severity",
-                "label": SEVERITY_LABELS[sev_key],
+                "label": pending_label if sev_key == "pending" else SEVERITY_LABELS[sev_key],
                 "invoice_count": len(matching),
                 "total_vnd": tot,
                 "total_vnd_label": lbl,

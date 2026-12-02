@@ -13,7 +13,7 @@ from paymatch_contracts.schemas.problem_schema import Code as ProblemCode
 from paymatch_contracts.schemas.tool_result_schema import Code as ToolErrorCode
 
 STATUS_LABELS = {
-    "new": "Mới",
+    "new": "Chưa phân tích",
     "investigating": "Đang kiểm tra",
     "pending_approval": "Chờ duyệt",
     "auto_pay_eligible": "Đủ điều kiện tự chi",

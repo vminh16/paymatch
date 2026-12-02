@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveSession } from '../lib/session'
-import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch, storeManagerFetch } from '../test/api-fixtures'
+import { ACCOUNT_CHANGE_INVOICE_ID, CHALLENGE_API, ESCROW_INVOICE_ID, ESCROW_NOTE, INVESTIGATING_INVOICE_ID, INVESTIGATION_JOB_ID, PERSONAL_ACCOUNT_DETAIL, PO_FIXTURE, STEP_UP_PREVIEW_API, VENDOR_API, VERIFICATION_API, VERIFICATIONS_API, VERIFY_API, accountChangeFetch, escrowFetch, investigationFetch, storeManagerFetch } from '../test/api-fixtures'
 import { DecisionArea } from './Decision'
 
 let closeStream: (() => void) | undefined
@@ -199,9 +199,10 @@ it.each([['confirmed', confirmedButton, approveButton], ['denied_by_vendor', den
   },
 )
 
-function showEscrow(options: Parameters<typeof escrowFetch>[0], role: 'owner' | 'accountant' = 'owner') {
+function showEscrow(options: Parameters<typeof escrowFetch>[0], role: 'owner' | 'accountant' = 'owner', override?: (url: string, init?: RequestInit) => Promise<Response> | undefined) {
   saveSession({ session_jwt: 'jwt', expires_at: '2099-01-01T00:00:00Z', user: { user_id: 'usr_fixture', name: 'Demo', role, store_ids: [] }, momo_token: 'momo-token' })
-  const fetch = vi.fn(escrowFetch(options))
+  const baseFetch = escrowFetch(options)
+  const fetch = vi.fn((url: string, init?: RequestInit) => override?.(url, init) ?? baseFetch(url, init))
   vi.stubGlobal('fetch', fetch)
   render(<QueryClientProvider client={new QueryClient()}><DecisionArea invoiceId={ESCROW_INVOICE_ID} /></QueryClientProvider>)
   return { fetch, posts: () => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [url, JSON.parse(String(init?.body))]) }
@@ -351,4 +352,103 @@ it('T11c2 the escrow confirm shares the purchasing caches and the stored receipt
   const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))
   for (const key of ['["purchase-order","po_fixture"]', '["purchase-orders"]', '["goods-receipts"]']) expect(keys).toContain(key)
   expect(Object.keys(sessionStorage).some((k) => k.startsWith('paymatch.goods-receipt-key.'))).toBe(false)
+})
+
+
+it('registers contact without trusting seller account details and reaches escrow-only account setup without an order', async () => {
+  let registered = false
+  const base = escrowFetch({ stage: 'no_account', withPo: false })
+  const { posts } = showEscrow({ stage: 'no_account', unknownVendor: true, withPo: false }, 'owner', (url, init) => {
+    if (url === '/m/vendors' && init?.method === 'POST') {
+      registered = true
+      return Promise.resolve(Response.json({ vendor_id: 'ven_1' }, { status: 201 }))
+    }
+    if (registered && url === `/m/invoices/${ESCROW_INVOICE_ID}`) return base(url, init)
+  })
+  fireEvent.change(await screen.findByLabelText('Số điện thoại lưu trong hợp đồng'), { target: { value: '0901234567' } })
+  fireEvent.change(screen.getByLabelText('Email liên hệ (không bắt buộc)'), { target: { value: 'owner@example.com' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Thêm nhà cung cấp để đặt cọc' }))
+  expect(await screen.findByRole('button', { name: 'Ghi nhận tài khoản công ty (chỉ nhận cọc)' })).toBeVisible()
+  expect(screen.getByText(/Chưa có hợp đồng đang hiệu lực/)).toBeVisible()
+  expect(posts()).toEqual([['/m/vendors', { invoice_id: ESCROW_INVOICE_ID, phone_on_file: '0901234567', email: 'owner@example.com' }]])
+  expect(screen.queryByRole('button', { name: /^Đặt cọc tạm giữ/ })).not.toBeInTheDocument()
+})
+
+it('keeps vendor registration owner-only', async () => {
+  const { posts } = showEscrow({ stage: 'no_account', unknownVendor: true }, 'accountant')
+  expect(await screen.findByText('Chủ chuỗi cần thêm nhà cung cấp trước khi tiếp tục.')).toBeVisible()
+  expect(screen.queryByLabelText('Số điện thoại lưu trong hợp đồng')).not.toBeInTheDocument()
+  expect(posts()).toEqual([])
+})
+
+it('offers re-investigation and rejection when no reason has a documented unlock route', async () => {
+  const { posts } = showEscrow({ stage: 'no_account' }, 'owner', (url) => {
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}`) return escrowFetch({ stage: 'no_account' })(url).then(async (response) => Response.json({ ...await response.json(), reason_codes: ['FUTURE_FAILURE'] }))
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}/findings`) return Promise.resolve(Response.json([{ finding_id: 'fin_unknown', bot_id: 'tax', severity: 'red', reason_codes: ['FUTURE_FAILURE'], reason: { text: 'check failed' }, evidence: [] }]))
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}:reinvestigate`) return Promise.resolve(Response.json({}))
+  })
+  expect(await screen.findByText(/Chưa kiểm tra đủ để chi tiền/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Từ chối hóa đơn' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Ghi nhận tài khoản công ty (chỉ nhận cọc)' })).not.toBeInTheDocument()
+  expect(screen.queryByText('FUTURE_FAILURE')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Điều tra lại hóa đơn' }))
+  await waitFor(() => expect(posts()).toEqual([[`/m/invoices/${ESCROW_INVOICE_ID}:reinvestigate`, {}]]))
+})
+
+
+it.each(['held', 'pending'] as const)('selects a matching open order and retries a failed link after a %s deposit without another escrow', async (status) => {
+  let links = 0
+  const base = escrowFetch({ stage: 'account', withPo: false })
+  const { posts } = showEscrow({ stage: 'account', withPo: false }, 'owner', (url, init) => {
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}`) return base(url, init).then(async (response) => Response.json({ ...await response.json(), total_vnd: PO_FIXTURE.total_vnd }))
+    if (url === '/m/escrows' && init?.method === 'POST') return Promise.resolve(Response.json({ escrow_id: 'esc_fixture', status, amount_vnd: 8_424_000, expires_on: '2026-12-12' }, { status: 201 }))
+    if (url === '/m/purchase-orders?limit=200') return Promise.resolve(Response.json({ items: [PO_FIXTURE, { ...PO_FIXTURE, purchase_order_id: 'po_wrong_store', store_id: 'other_store', store_name: 'Other store' }], next_cursor: null }))
+    if (url === `/m/invoices/${ESCROW_INVOICE_ID}:link-purchase-order`) {
+      links += 1
+      return Promise.resolve(links === 1 ? Response.json({ code: 'UPSTREAM_UNAVAILABLE', detail: 'Try later' }, { status: 503 }) : Response.json({}))
+    }
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Quán Quận 1.*8.424.000đ/ }))
+  expect(screen.queryByRole('button', { name: /Other store/ })).not.toBeInTheDocument()
+  fireEvent.change(await screen.findByLabelText('Ngày hết hạn cọc, quá hạn tự hoàn về ví'), { target: { value: '2026-12-12' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Đặt cọc tạm giữ 8.424.000đ' }))
+  await signWithOtp()
+  expect(await screen.findByRole('button', { name: 'Kiểm tra cọc và tiếp tục' })).toBeVisible()
+  if (status === 'pending') {
+    expect(links).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra cọc và tiếp tục' }))
+  }
+  await waitFor(() => expect(links).toBe(1))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Kiểm tra cọc và tiếp tục' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra cọc và tiếp tục' }))
+  await waitFor(() => expect(links).toBe(2))
+  expect(posts().filter(([url]) => url === '/m/escrows')).toHaveLength(1)
+  expect(posts().filter(([url]) => url === `/m/invoices/${ESCROW_INVOICE_ID}:link-purchase-order`)).toEqual([
+    [`/m/invoices/${ESCROW_INVOICE_ID}:link-purchase-order`, { purchase_order_id: PO_FIXTURE.purchase_order_id }],
+    [`/m/invoices/${ESCROW_INVOICE_ID}:link-purchase-order`, { purchase_order_id: PO_FIXTURE.purchase_order_id }],
+  ])
+})
+
+it('creates a multi-line PO from the latest effective price for each SKU across active contracts', async () => {
+  const base = escrowFetch({ stage: 'no_account', withPo: false })
+  const { posts } = showEscrow({ stage: 'no_account', withPo: false }, 'owner', (url, init) => {
+    if (url === VENDOR_API) return base(url, init).then(async (response) => Response.json({ ...await response.json(), contracts: [
+      { status: 'active', valid_from: '2020-01-01', valid_to: null, items: [{ sku: 'one', name: 'First old', pack_spec: 'Thùng', unit_price: '100' }, { sku: 'two', name: 'Second item', pack_spec: 'Kiện', unit_price: '200' }] },
+      { status: 'active', valid_from: '2021-01-01', valid_to: null, items: [{ sku: 'one', name: 'First current', pack_spec: 'Thùng', unit_price: '150' }] },
+      { status: 'draft', valid_from: '2022-01-01', valid_to: null, items: [{ sku: 'draft', name: 'Unapproved item', pack_spec: 'Thùng', unit_price: '1' }] },
+    ] }))
+    if (url === '/m/purchase-orders' && init?.method === 'POST') return Promise.resolve(Response.json(PO_FIXTURE, { status: 201 }))
+  })
+  expect(await screen.findByRole('option', { name: /First current/ })).toBeVisible()
+  expect(screen.queryByRole('option', { name: /First old|Unapproved item/ })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Hàng theo hợp đồng'), { target: { value: 'one' } })
+  fireEvent.change(screen.getByLabelText('Số lượng kiện'), { target: { value: '2.5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Thêm mặt hàng' }))
+  fireEvent.change(screen.getAllByLabelText('Hàng theo hợp đồng')[1], { target: { value: 'two' } })
+  fireEvent.change(screen.getAllByLabelText('Số lượng kiện')[1], { target: { value: '3' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo đơn theo giá hợp đồng' }))
+  await waitFor(() => expect(posts()).toContainEqual(['/m/purchase-orders', { vendor_id: 'ven_1', store_id: 'sto_q1', lines: [{ sku: 'one', quantity: '2.5' }, { sku: 'two', quantity: '3' }] }]))
+  expect(await screen.findByRole('button', { name: 'Chọn đơn đặt hàng khác' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Chọn đơn đặt hàng khác' }))
+  expect(await screen.findByRole('button', { name: 'Tạo đơn theo giá hợp đồng' })).toBeVisible()
 })

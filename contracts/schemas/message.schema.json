@@ -73,6 +73,44 @@
             "items": {
               "type": "string"
             }
+          },
+          "source": {
+            "title": "CitationSource",
+            "description": "Construit par Core depuis le tool_call stocké, projection merchant uniquement.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "open": {
+                "title": "CitationOpen",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "invoice",
+                      "purchase_order",
+                      "vendor",
+                      "stats",
+                      "payments",
+                      "cashflow"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }

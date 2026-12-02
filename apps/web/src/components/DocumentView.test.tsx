@@ -128,3 +128,31 @@ it('T13b labels common demo TT78 fields and unknown fields without changing thei
   expect(screen.getByText('Nguyên văn tax F12').textContent).toBe('  Nguyên văn tax F12  ')
   expect(view.container.textContent).not.toMatch(/SellerBankName|MainCurrency|InvoiceTemplateID|UnknownTag|Amount/)
 })
+
+it('T20 highlights and scrolls to a line resolved from evidence, and marks a document ref without guessing a field', async () => {
+  const raw = INVOICES.inv_cups_0412.invoice
+  const invoice = toInvoiceView(raw, [{ ...INVOICES.inv_cups_0412.findings[0], evidence: [
+    { kind: 'invoice_line', ref_id: raw.lines[0].line_id, tool_call_id: 'call' },
+    { kind: 'invoice_document', ref_id: raw.document.document_id, tool_call_id: 'call' },
+  ] }])
+  const line = invoice.findings[0].evidence.find(e => e.kind === 'invoice_line')!.anchor!
+  const doc = invoice.findings[0].evidence.find(e => e.kind === 'invoice_document')!.anchor!
+  const client = stored(invoice)
+  const view = (highlight: typeof line | null) => <QueryClientProvider client={client}><div data-testid="line-viewport" style={{ overflowY: 'auto' }}><DocumentView invoice={invoice} highlight={highlight} /></div></QueryClientProvider>
+  const r = render(view(null))
+  await screen.findByText('HÓA ĐƠN GIÁ TRỊ GIA TĂNG')
+  const viewport = screen.getByTestId('line-viewport')
+  const scroll = vi.fn()
+  viewport.scrollTo = scroll
+  Object.defineProperty(viewport, 'clientHeight', { value: 100 })
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 120 } as DOMRect)
+  const row = viewport.querySelector(`[data-anchor="line:${line.line}"]`)!
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 200, bottom: 240 } as DOMRect)
+  r.rerender(view(line))
+  expect(row).toHaveClass('ring-2')
+  expect(scroll).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' })
+  r.rerender(view(doc))
+  expect(viewport.querySelector('[data-anchor="document"]')).toHaveClass('ring-2')
+  expect(screen.getByRole('note')).toHaveTextContent('chưa xác định một dòng cụ thể')
+  expect(viewport.querySelector('[data-anchor="seller_bank_account"]')).not.toHaveClass('ring-2')
+})

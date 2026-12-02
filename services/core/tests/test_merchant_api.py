@@ -1811,6 +1811,191 @@ def _vendor_post(actions, path, body, *, role="owner", key=None):
     return client.post(path, json=body, headers={**headers[role], "Idempotency-Key": key or new_id("req")})
 
 
+@pytest.mark.parametrize("different_invoice", [False, True])
+def test_register_vendor_locks_idempotency_before_reading_invoice(monkeypatch, different_invoice):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from paymatch_contracts.merchant import CreateVendorRequest
+
+    import core.entrypoints.merchant_api as merchant_api
+    from core.shared.errors import ProblemError
+
+    original = CreateVendorRequest(invoice_id=new_id("inv"), phone_on_file="0907654321")
+    body = original.model_copy(update={"invoice_id": new_id("inv")}) if different_invoice else original
+    statements = []
+    def execute(sql, params=()):
+        statements.append(sql)
+        if "pg_advisory_xact_lock" in sql:
+            row = None
+        elif "FROM core.idempotency_keys" in sql:
+            row = {"request_hash": merchant_api._hash_request(original.model_dump_json()),
+                   "status_code": 201, "response_body": {"vendor_id": "cached"}}
+        else:
+            pytest.fail("Idempotency replay/conflict must precede invoice reads and every mutation")
+        return SimpleNamespace(fetchone=lambda: row)
+    conn = SimpleNamespace(execute=execute)
+    db = SimpleNamespace(connect=lambda **kwargs: nullcontext(conn))
+    app = create_merchant_app(CoreSettings(), db=db)
+    endpoint = next(route.endpoint for route in app.routes if route.path == "/m/vendors" and "POST" in route.methods)
+    args = (body, SimpleNamespace(url=SimpleNamespace(path="/m/vendors")))
+    kwargs = {"idempotency_key": "same-key", "principal": SimpleNamespace(tenant_id=TENANT_A, user_id=OWNER_A, role="owner")}
+    if different_invoice:
+        with pytest.raises(ProblemError) as exc:
+            endpoint(*args, **kwargs)
+        assert (exc.value.status, exc.value.code) == (409, "IDEMPOTENCY_KEY_REUSED")
+    else:
+        assert endpoint(*args, **kwargs).status_code == 201
+    assert "pg_advisory_xact_lock" in statements[0]
+    assert "FROM core.idempotency_keys" in statements[1]
+
+
+@pytest.mark.db
+def test_register_vendor_links_reinvestigates_without_creating_payee(invoice_actions, seeded_db):
+    from paymatch_contracts.merchant import Vendor
+
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        before = conn.execute("SELECT * FROM core.invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()
+        conn.execute(
+            """
+            INSERT INTO core.approvals (
+                approval_id, tenant_id, invoice_id, status, amount_vnd, payee_account_id,
+                channel, intent_hash, method, approver_user_id
+            )
+            SELECT %s, i.tenant_id, i.invoice_id, 'active', i.total_vnd, va.vendor_account_id,
+                   'bank_transfer', %s, 'single', %s
+            FROM core.invoices i JOIN core.vendor_accounts va
+              ON va.tenant_id = i.tenant_id AND va.vendor_id = i.vendor_id
+            WHERE i.invoice_id = %s AND va.status = 'verified' LIMIT 1
+            """,
+            (new_id("apv"), "a" * 64, OWNER_A, invoice_id),
+        )
+        conn.execute(
+            "UPDATE core.invoices SET status = 'scheduled', scheduled_for = '2026-12-03', "
+            "vendor_id = NULL, seller_tax_id = '0999999999' WHERE invoice_id = %s", (invoice_id,),
+        )
+        conn.execute(
+            "INSERT INTO core.vendors (vendor_id, tenant_id, name, tax_id, phone_on_file, created_at) "
+            "VALUES (%s, %s, 'Other tenant supplier', '0999999999', '0901111222', now())",
+            (new_id("ven"), TENANT_B),
+        )
+        unrelated = conn.execute("SELECT * FROM core.vendors WHERE vendor_id = %s", (before["vendor_id"],)).fetchone()
+    body = {"invoice_id": invoice_id, "phone_on_file": "0907654321", "email": "supplier@example.test"}
+    request_headers = {**headers["owner"], "Idempotency-Key": "register-vendor"}
+    result = client.post("/m/vendors", json=body, headers=request_headers)
+    assert result.status_code == 201, result.text
+    vendor = Vendor.model_validate(result.json())
+    assert vendor.name == before["untrusted"]["seller_name"]["text"]
+    assert vendor.tax_id == "0999999999"
+    assert vendor.phone_on_file_masked == "0907***321"
+    replay = client.post("/m/vendors", json=body, headers=request_headers)
+    assert (replay.status_code, replay.json()) == (201, result.json())
+    with seeded_db.connect() as conn:
+        invoice = conn.execute("SELECT * FROM core.invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()
+        assert invoice["vendor_id"] == vendor.vendor_id
+        assert invoice["status"] == "investigating"
+        assert invoice["scheduled_for"] is None
+        assert invoice["version"] == before["version"] + 1
+        assert conn.execute("SELECT * FROM core.vendors WHERE vendor_id = %s", (before["vendor_id"],)).fetchone() == unrelated
+        assert conn.execute("SELECT count(*) AS n FROM core.vendor_accounts WHERE vendor_id = %s", (vendor.vendor_id,)).fetchone()["n"] == 0
+        assert conn.execute("SELECT count(*) AS n FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()["n"] == 2
+        assert conn.execute("SELECT status, superseded_reason FROM core.approvals WHERE invoice_id = %s", (invoice_id,)).fetchone() == {
+            "status": "superseded", "superseded_reason": "NEW_JOB",
+        }
+        audit = conn.execute(
+            "SELECT action FROM core.audit_events WHERE data->>'invoice_id' = %s ORDER BY action", (invoice_id,),
+        ).fetchall()
+        assert [row["action"] for row in audit] == ["invoice.vendor_linked", "vendor.created"]
+        assert conn.execute(
+            "SELECT count(*) AS n FROM core.outbox WHERE type = 'invoice.status_changed' AND data->>'invoice_id' = %s",
+            (invoice_id,),
+        ).fetchone()["n"] == 1
+
+
+@pytest.mark.db
+def test_register_vendor_reuses_tax_id_without_overwriting_contacts(invoice_actions, seeded_db):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'pending_approval' WHERE invoice_id = %s", (invoice_id,))
+        vendor_before = conn.execute(
+            "SELECT v.* FROM core.vendors v JOIN core.invoices i USING (vendor_id) WHERE i.invoice_id = %s", (invoice_id,),
+        ).fetchone()
+    result = client.post(
+        "/m/vendors", json={"invoice_id": invoice_id, "phone_on_file": "0907654321", "email": "new@example.test"},
+        headers={**headers["owner"], "Idempotency-Key": "reuse-vendor"},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["vendor_id"] == vendor_before["vendor_id"]
+    with seeded_db.connect() as conn:
+        assert conn.execute("SELECT * FROM core.vendors WHERE vendor_id = %s", (vendor_before["vendor_id"],)).fetchone() == vendor_before
+        assert conn.execute("SELECT count(*) AS n FROM core.jobs WHERE invoice_id = %s", (invoice_id,)).fetchone()["n"] == 2
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("role", ["accountant", "store_manager"])
+def test_register_vendor_requires_owner(invoice_actions, role):
+    client, invoice_id, headers = invoice_actions
+    result = client.post(
+        "/m/vendors", json={"invoice_id": invoice_id, "phone_on_file": "0907654321"},
+        headers={**headers[role], "Idempotency-Key": "forbidden-vendor"},
+    )
+    assert result.status_code == 403
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("missing", ["tax_id", "name"])
+def test_register_vendor_requires_parsed_seller_identity(invoice_actions, seeded_db, missing):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = 'pending_approval' WHERE invoice_id = %s", (invoice_id,))
+        if missing == "tax_id":
+            conn.execute("UPDATE core.invoices SET seller_tax_id = '' WHERE invoice_id = %s", (invoice_id,))
+        else:
+            conn.execute("UPDATE core.invoices SET untrusted = '{}'::jsonb WHERE invoice_id = %s", (invoice_id,))
+    result = client.post(
+        "/m/vendors", json={"invoice_id": invoice_id, "phone_on_file": "0907654321"},
+        headers={**headers["owner"], "Idempotency-Key": "missing-vendor-identity"},
+    )
+    assert result.status_code == 400
+    assert result.json()["code"] == "VALIDATION_FAILED"
+    assert {"field": missing, "code": "required"} in result.json()["errors"]
+
+
+@pytest.mark.db
+def test_register_vendor_cannot_read_cross_tenant_invoice(invoice_actions, seeded_db):
+    client, _, headers = invoice_actions
+    foreign_invoice, foreign_doc = new_id("inv"), new_id("doc")
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "INSERT INTO core.invoice_documents (document_id, tenant_id, format, sha256, raw_bytes, received_at) "
+            "VALUES (%s, %s, 'xml', %s, %s, now())", (foreign_doc, TENANT_B, "b" * 64, b"<foreign/>"),
+        )
+        conn.execute(
+            "INSERT INTO core.invoices (invoice_id, tenant_id, document_id, invoice_type, source, status) "
+            "VALUES (%s, %s, %s, 'goods', 'upload', 'pending_approval')", (foreign_invoice, TENANT_B, foreign_doc),
+        )
+    result = client.post(
+        "/m/vendors", json={"invoice_id": foreign_invoice, "phone_on_file": "0907654321"},
+        headers={**headers["owner"], "Idempotency-Key": "foreign-vendor"},
+    )
+    assert result.status_code == 404
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("status", ["investigating", "paid", "paying", "rejected", "escrow_held"])
+def test_register_vendor_respects_reinvestigation_states(invoice_actions, seeded_db, status):
+    client, invoice_id, headers = invoice_actions
+    with seeded_db.connect() as conn:
+        conn.execute("UPDATE core.invoices SET status = %s WHERE invoice_id = %s", (status, invoice_id))
+    result = client.post(
+        "/m/vendors", json={"invoice_id": invoice_id, "phone_on_file": "0907654321"},
+        headers={**headers["owner"], "Idempotency-Key": "invalid-vendor-state"},
+    )
+    assert result.status_code == 409
+    assert result.json()["current_status"] == status
+
+
 def _account_change_path(actions):
     return f"/m/vendors/{actions[2]}/account-changes"
 
@@ -3022,6 +3207,99 @@ def test_f7_delivery_invoice_links_to_the_escrow_held_purchase_order(vendor_acti
     assert {"action": "invoice.purchase_order_unlinked", "actor_id": OWNER_A, "data": body} in audit
     frozen = _vendor_post(vendor_actions, f"/m/invoices/{delivery}:unlink-purchase-order", {})
     assert (frozen.status_code, frozen.json()["code"]) == (409, "INVALID_STATE")
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("status", "matching_source", "active_approval", "expected_status"),
+    [("escrow_held", True, False, 200), ("escrow_held", False, False, 409),
+     ("approved", True, False, 409), ("escrow_held", True, True, 409)],
+)
+def test_link_purchase_order_after_source_escrow_event(
+    vendor_actions, escrow_case, seeded_db, status, matching_source, active_approval, expected_status,
+):
+    assert _create_escrow(vendor_actions, escrow_case).status_code == 201
+    po = escrow_case["po"]
+    with seeded_db.connect() as conn:
+        invoice_id = escrow_case["source"] if matching_source else _insert_vendor_test_invoice(
+            conn, vendor_actions[2], "OK", total_vnd=po["total_vnd"], store_id=po["store_id"],
+        )
+        conn.execute(
+            "UPDATE core.invoices SET status = %s, total_vnd = %s, store_id = %s WHERE invoice_id = %s",
+            (status, po["total_vnd"], po["store_id"], invoice_id),
+        )
+        if active_approval:
+            conn.execute(
+                "INSERT INTO core.approvals (approval_id, tenant_id, invoice_id, status, amount_vnd, "
+                "payee_account_id, channel, intent_hash, method, approver_user_id) "
+                "VALUES (%s, %s, %s, 'active', %s, %s, 'bank_transfer', %s, 'single', %s)",
+                (new_id("apv"), TENANT_A, invoice_id, po["total_vnd"], escrow_case["good"], "a" * 64, OWNER_A),
+            )
+    result = _vendor_post(
+        vendor_actions, f"/m/invoices/{invoice_id}:link-purchase-order",
+        {"purchase_order_id": po["purchase_order_id"]}, key="link-source-after-event",
+    )
+    assert result.status_code == expected_status, result.text
+    with seeded_db.connect() as conn:
+        linked = conn.execute("SELECT purchase_order_id FROM core.invoices WHERE invoice_id = %s", (invoice_id,)).fetchone()
+        assert linked["purchase_order_id"] == (po["purchase_order_id"] if expected_status == 200 else None)
+    if expected_status == 200:
+        assert result.json()["status"] == "escrow_held"
+        refused_unlink = _vendor_post(vendor_actions, f"/m/invoices/{invoice_id}:unlink-purchase-order", {})
+        assert refused_unlink.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("status", "matching_source", "active_approval", "allowed"),
+    [("escrow_held", True, False, True), ("escrow_held", False, False, False),
+     ("approved", True, False, False), ("escrow_held", True, True, False)],
+)
+def test_source_escrow_link_route_safety_without_database(monkeypatch, fixed_clock, status, matching_source, active_approval, allowed):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from paymatch_contracts.merchant import LinkInvoicePurchaseOrderRequest
+
+    import core.entrypoints.merchant_api as merchant_api
+    from core.shared.errors import ProblemError
+
+    invoice_id, po_id = new_id("inv"), new_id("po")
+    invoice = {"invoice_id": invoice_id, "tenant_id": TENANT_A, "vendor_id": new_id("ven"),
+               "store_id": new_id("sto"), "status": status, "total_vnd": 1000, "purchase_order_id": None}
+    updates = []
+
+    def execute(sql, params=()):
+        rows = []
+        if "SELECT * FROM core.invoices" in sql:
+            rows = [invoice]
+        elif "SELECT 1 FROM core.approvals" in sql:
+            rows = [{"exists": 1}] if active_approval else []
+        elif "SELECT p.store_id, a.amount_vnd" in sql:
+            rows = [{"store_id": invoice["store_id"], "amount_vnd": 1000,
+                     "source_invoice_id": invoice_id if matching_source else new_id("inv")}]
+        elif "UPDATE core.invoices" in sql:
+            updates.append(params)
+            rows = [{**invoice, "purchase_order_id": po_id}]
+        return SimpleNamespace(fetchone=lambda: rows[0] if rows else None, fetchall=lambda: rows)
+
+    conn = SimpleNamespace(execute=execute, transaction=lambda: nullcontext())
+    db = SimpleNamespace(connect=lambda **kwargs: nullcontext(conn))
+    monkeypatch.setattr(merchant_api, "_lock_operational_idempotency", lambda *args: {})
+    monkeypatch.setattr(merchant_api, "_check_idempotency", lambda *args, **kwargs: None)
+    monkeypatch.setattr(merchant_api, "_store_idempotency", lambda *args, **kwargs: None)
+    monkeypatch.setattr(merchant_api, "build_full_invoice", lambda conn, inv, **kwargs: {**inv, "etag": "test"})
+    app = create_merchant_app(CoreSettings(), db=db, clock=fixed_clock)
+    endpoint = next(route.endpoint for route in app.routes if route.path == "/m/invoices/{invoice_id}:link-purchase-order")
+    args = (invoice_id, LinkInvoicePurchaseOrderRequest(purchase_order_id=po_id), SimpleNamespace())
+    kwargs = {"idempotency_key": "source-link", "principal": SimpleNamespace(tenant_id=TENANT_A, user_id=OWNER_A, role="owner")}
+    if allowed:
+        assert endpoint(*args, **kwargs).status_code == 200
+        assert len(updates) == 1
+    else:
+        with pytest.raises(ProblemError) as exc:
+            endpoint(*args, **kwargs)
+        assert (exc.value.status, exc.value.code) == (409, "INVALID_STATE")
+        assert updates == []
 
 
 @pytest.mark.db

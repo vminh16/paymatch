@@ -23,3 +23,26 @@ it('labels collected invoices without changing paid and owner-approval labels us
   expect(STATUS_LABEL.paid).toBe('Đã chi')
   expect(STATUS_LABEL.pending_approval).toBe('Chờ duyệt')
 })
+
+it('uses business wording and safe fallbacks for future reason codes', async () => {
+  const { reasonLabel, conceptHelp } = await import('./labels')
+  expect(reasonLabel('BOT_INVALID_OUTPUT')).toMatch(/kiểm tra lại/)
+  expect(reasonLabel('HIDDEN_INSTRUCTION')).toMatch(/người bán/)
+  expect(reasonLabel('FUTURE_REASON')).toBe('Cần xem thêm')
+  expect(reasonLabel('FUTURE_REASON')).not.toContain('FUTURE_REASON')
+  expect(conceptHelp('future_concept')).not.toContain('future_concept')
+  expect(reasonLabel('PRICE_ABOVE_CONTRACT')).toBe('Giá cao hơn hợp đồng')
+})
+
+it('maps all source families, legacy snapshots and unknown sources without guessing channels', async () => {
+  const { sourceLabel, snapshotTime } = await import('./labels')
+  expect(sourceLabel('scenario')).toBe('Tiếp nhận hóa đơn')
+  expect(sourceLabel('Kịch bản mô phỏng')).toBe('Tiếp nhận hóa đơn')
+  expect(sourceLabel('email')).toBe('Email')
+  expect(sourceLabel('upload')).toBe('Tải lên')
+  expect(sourceLabel('einvoice_portal')).toBe('Cổng hóa đơn điện tử')
+  expect(sourceLabel('chat')).toBe('Zalo')
+  expect(sourceLabel('future_source')).toBe('Nguồn khác')
+  expect(snapshotTime('2026-12-01T01:24:00Z')).toContain('08:24')
+  expect(snapshotTime('')).toBe('chưa có thời điểm')
+})

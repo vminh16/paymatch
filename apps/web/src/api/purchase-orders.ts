@@ -27,3 +27,6 @@ export const confirmGoodsReceipt = ({ purchase_order_id, store_id, lines }: Purc
     body: { purchase_order_id, store_id, lines: lines.map(({ sku, quantity }) => ({ sku, quantity_received: quantity })) },
     headers: { 'Idempotency-Key': idempotencyKey },
   })
+
+export const createPurchaseOrder = (body: { vendor_id: string; store_id: string; lines: { sku: string; quantity: string }[] }, idempotencyKey: string = crypto.randomUUID()) =>
+  http<PurchaseOrder>('/m/purchase-orders', { body, headers: { 'Idempotency-Key': idempotencyKey } })

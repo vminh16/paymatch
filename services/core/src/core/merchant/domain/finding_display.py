@@ -1,6 +1,7 @@
 """Merchant finding text only; stored evidence and agent payloads stay untouched."""
 import re
 
+from core.merchant.domain.reason_labels import OWNER_REASON_LABELS
 from core.merchant.domain.question_display import BOT_LABELS, TOOL_LABELS, humanize_question_text
 
 
@@ -26,10 +27,16 @@ def finding_display_text(text: str, *, approval_method: str | None = None, invoi
     if status:
         # Approval is recorded by code; old bot advice cannot describe its current state.
         approval_subjects = ("chủ chuỗi", "payment policy", TOOL_LABELS["payment_policy_preview"].casefold())
+        text = re.sub(
+            r"(?:cổng thanh toán(?: PayMatch)?|Payment Gate)\s+(?:trả|báo)\s+"
+            r"(?:Cần duyệt|REQUIRE_APPROVAL)\s+(?:do|vì)\s+"
+            r"(?:thiếu phê duyệt|chưa có (?:lượt duyệt hợp lệ|phê duyệt)|APPROVAL_MISSING)",
+            "", text, flags=re.I,
+        )
         clauses = re.split(r"(?<=[.!?])\s+|;\s*", text)
         text = " ".join(
-            clause.rstrip(" .") + "." for clause in clauses
-            if clause.strip() and not any(subject in clause.casefold() for subject in approval_subjects)
+            clause.strip(" .,:\n") + "." for clause in clauses
+            if clause.strip(" .,:\n") and not any(subject in clause.casefold() for subject in approval_subjects)
         )
         text = (text + " " + status).strip()
-    return humanize_question_text(text)
+    return humanize_question_text(text, labels=OWNER_REASON_LABELS)

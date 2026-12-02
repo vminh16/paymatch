@@ -95,7 +95,9 @@ function evidenceOf(e: ApiEvidence, inv: ApiInvoice, codes: string[]): Evidence 
   const bank = inv.untrusted.seller_bank_account
   // A document pointer supports the account text, but does not locate a field highlight.
   if (e.kind === 'invoice_document' && bank && codes.some((c) => PAYEE_CODES.has(c)))
-    return { kind: e.kind, where: 'Tài khoản nhận tiền ghi trên hóa đơn', text: `${bank.number} · ${bank.bank_name}` }
+    return { kind: e.kind, where: 'Tài khoản nhận tiền ghi trên hóa đơn', text: `${bank.number} · ${bank.bank_name}`, ...(e.ref_id === inv.document.document_id ? { anchor: { document: true as const } } : {}) }
+  if (e.kind === 'invoice_document' && e.ref_id === inv.document.document_id)
+    return { kind: e.kind, where: 'Hóa đơn gốc', text: '', anchor: { document: true } }
   return { kind: e.kind, where: KIND_LABEL[e.kind], text: '' }
 }
 
@@ -104,7 +106,7 @@ function toFinding(f: ApiFinding, inv: ApiInvoice): Finding {
   const reason: Evidence = { kind: 'tool_call', where: 'Giải thích của bot', text: f.reason.text }
   return {
     bot_id: f.bot_id as BotId | 'system', severity: f.severity, reason_codes: f.reason_codes,
-    evidence: [reason, ...f.evidence.map((e) => evidenceOf(e, inv, f.reason_codes)).filter((e) => e.text)],
+    evidence: [reason, ...f.evidence.map((e) => evidenceOf(e, inv, f.reason_codes)).filter((e) => e.text || e.anchor)],
     proposed_pay_on: f.proposed_pay_on ?? undefined, proposed_channel: f.proposed_channel ?? undefined,
   }
 }
@@ -117,7 +119,7 @@ export type MerchantInvoiceView = Invoice & Pick<ApiInvoice, 'allowed_actions' |
 export function toInvoiceView(inv: ApiInvoice, findings: ApiFinding[]): MerchantInvoiceView {
   return {
     invoice_id: inv.invoice_id, store_id: inv.store_id, vendor_id: inv.vendor_id, invoice_type: inv.invoice_type,
-    source: inv.source === 'upload' ? 'upload' : inv.source === 'bill_pay' ? 'bill_pay' : 'email',
+    source: inv.source,
     document: { format: inv.document.format === 'xml' ? 'xml' : 'pdf', sha256: inv.document.sha256, content: '', received_at: inv.document.received_at },
     parsed: {
       seller_tax_id: inv.seller_tax_id, symbol: inv.symbol, number: inv.number, issued_on: inv.issued_on, buyer_tax_id: inv.buyer_tax_id,

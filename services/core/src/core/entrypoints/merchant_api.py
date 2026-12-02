@@ -1,6 +1,7 @@
 """FastAPI process for merchant-api (port 8001, prefix /m) per contracts/openapi/core-merchant.yaml."""
 
 from __future__ import annotations
+from core.merchant.domain.citation_sources import citation_source
 
 import asyncio
 import base64
@@ -779,6 +780,83 @@ def create_merchant_app(
         if row is None:
             raise ProblemError(404, "NOT_FOUND", "Verification not found", "Không tìm thấy yêu cầu xác minh.")
         return row
+
+    @app.post("/m/vendors", status_code=201, response_model=merchant_models.Vendor)
+    def create_vendor(
+        body: merchant_models.CreateVendorRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        traceparent: str | None = Header(default=None),
+        principal: SessionPrincipal = Depends(require_roles("owner")),
+    ) -> JSONResponse:
+        tenant_id = principal.tenant_id
+        with database.connect(role="merchant", tenant_id=tenant_id) as conn:
+            idem = _lock_operational_idempotency(conn, request, principal, idempotency_key, body.model_dump_json())
+            cached = _check_idempotency(conn, **idem)
+            if cached is not None:
+                return JSONResponse(status_code=cached[0], content=cached[1])
+            inv = conn.execute(
+                "SELECT * FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s FOR UPDATE",
+                (tenant_id, body.invoice_id),
+            ).fetchone()
+            if inv is None:
+                raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
+            if inv["status"] not in {"pending_approval", "blocked", "approved", "scheduled", "payment_failed"}:
+                raise ProblemError(
+                    409, "INVALID_STATE", "Action not allowed in current state",
+                    "Không thể thêm nhà cung cấp ở trạng thái hiện tại của hóa đơn.", current_status=inv["status"],
+                )
+            tax_id = inv["seller_tax_id"].strip()
+            name = (inv["untrusted"].get("seller_name", {}).get("text") or "").strip()
+            missing = [{"field": field, "code": "required"} for field, value in (("tax_id", tax_id), ("name", name)) if not value]
+            if missing:
+                raise ProblemError(
+                    400, "VALIDATION_FAILED", "Missing seller identity",
+                    "Hóa đơn chưa có đủ tên và mã số thuế người bán.", errors=missing,
+                )
+            now = clk.now()
+            phone = body.phone_on_file.strip()
+            vendor = conn.execute(
+                """
+                INSERT INTO core.vendors
+                    (vendor_id, tenant_id, name, tax_id, phone_on_file, phone_on_file_masked, email, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, tax_id) DO NOTHING RETURNING *
+                """,
+                (new_id("ven"), tenant_id, name, tax_id, phone, mask_phone(phone), body.email or "", now),
+            ).fetchone()
+            status_code = 201 if vendor else 200
+            if vendor is None:
+                vendor = conn.execute(
+                    "SELECT * FROM core.vendors WHERE tenant_id = %s AND tax_id = %s", (tenant_id, tax_id),
+                ).fetchone()
+            updated = conn.execute(
+                """
+                UPDATE core.invoices SET vendor_id = %s, status = 'investigating', scheduled_for = NULL,
+                    version = version + 1, updated_at = %s
+                WHERE tenant_id = %s AND invoice_id = %s RETURNING *
+                """,
+                (vendor["vendor_id"], now, tenant_id, body.invoice_id),
+            ).fetchone()
+            _supersede_invoice_approval(conn, inv=inv, now=now, reason="NEW_JOB")
+            queue_invoice_investigation(conn, tenant_id=tenant_id, invoice_id=body.invoice_id, now=now)
+            actions = [("invoice.vendor_linked", "invoice", body.invoice_id)]
+            if status_code == 201:
+                actions.append(("vendor.created", "vendor", vendor["vendor_id"]))
+            for action, resource_type, resource_id in actions:
+                conn.execute(
+                    "INSERT INTO core.audit_events "
+                    "(audit_id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, data, created_at) "
+                    "VALUES (%s, %s, 'user', %s, %s, %s, %s, %s, %s)",
+                    (new_id("aud"), tenant_id, principal.user_id, action, resource_type, resource_id,
+                     Jsonb({"invoice_id": body.invoice_id, "vendor_id": vendor["vendor_id"]}), now),
+                )
+            emit_invoice_status_changed(
+                conn, previous_status=inv["status"], inv=updated, now=now, trace_id=_extract_trace_id(traceparent),
+            )
+            response = _serialize_vendor(vendor)
+            _store_idempotency(conn, **idem, status_code=status_code, response_body=response, now=now)
+        return JSONResponse(status_code=status_code, content=response)
 
     @app.get("/m/vendors", response_model=merchant_models.VendorPage)
     def list_vendors(
@@ -2259,11 +2337,18 @@ def create_merchant_app(
             ).fetchone()
             if inv is None:
                 raise ProblemError(404, "NOT_FOUND", "Invoice not found", "Không tìm thấy hóa đơn.")
-            if inv.get("purchase_order_id") or not _escrow_link_editable(conn, inv):
+            source_escrow_held = inv["status"] == "escrow_held"
+            editable = _escrow_link_editable(conn, inv)
+            if source_escrow_held:
+                editable = conn.execute(
+                    "SELECT 1 FROM core.approvals WHERE tenant_id = %s AND invoice_id = %s AND status = 'active' LIMIT 1",
+                    (tenant, invoice_id),
+                ).fetchone() is None
+            if inv.get("purchase_order_id") or not editable:
                 raise ProblemError(409, "INVALID_STATE", "Invoice cannot be linked",
                                    "Hóa đơn đã gắn đơn đặt hàng, đã được duyệt hoặc không còn ở trạng thái gắn được.", current_status=inv["status"])
             escrows = conn.execute(
-                "SELECT p.store_id, a.amount_vnd FROM core.purchase_orders p "
+                "SELECT p.store_id, a.amount_vnd, a.source_invoice_id FROM core.purchase_orders p "
                 "JOIN core.escrow_links l ON l.tenant_id = p.tenant_id AND l.purchase_order_id = p.purchase_order_id "
                 "JOIN core.approvals a ON a.tenant_id = l.tenant_id AND a.approval_id = l.approval_id "
                 "WHERE p.tenant_id = %s AND p.purchase_order_id = %s AND p.status = 'open' AND p.vendor_id = %s AND l.status = 'held'",
@@ -2275,6 +2360,11 @@ def create_merchant_app(
             if len(escrows) != 1:
                 raise not_eligible("Chỉ gắn được đơn đặt hàng đang mở, cùng người bán và đang giữ đúng một khoản cọc.")
             escrow = escrows[0]
+            if source_escrow_held and escrow["source_invoice_id"] != invoice_id:
+                raise ProblemError(
+                    409, "INVALID_STATE", "Invoice is not the escrow source",
+                    "Chỉ gắn khoản cọc được tạo từ chính hóa đơn này.", current_status=inv["status"],
+                )
             if inv.get("store_id") and escrow["store_id"] != inv["store_id"]:
                 raise not_eligible("Đơn đặt hàng này thuộc quán khác với hóa đơn.")
             if inv.get("total_vnd") != escrow["amount_vnd"]:
@@ -3595,6 +3685,33 @@ def create_merchant_app(
         with database.connect(role="merchant", tenant_id=principal.tenant_id) as conn:
             conversation = _own_conversation(conn, principal, conversation_id)
             messages = _conversation_messages(conn, principal.tenant_id, conversation_id)
+            for message in messages:
+                calls = conn.execute(
+                    """SELECT tc.tool_call_id, tc.tool_id, tc.input, tc.output
+                    FROM core.tool_calls tc JOIN core.jobs j ON j.job_id = tc.job_id AND j.tenant_id = tc.tenant_id
+                    WHERE tc.tenant_id = %s AND tc.job_id = %s AND tc.attempt = j.attempt""",
+                    (principal.tenant_id, message['job_id']),
+                ).fetchall() if message['citations'] else []
+                by_id = {call['tool_call_id']: call for call in calls}
+
+                def visible(kind: str, key: str) -> bool:
+                    if kind in {'stats', 'payments', 'cashflow'}:
+                        return principal.role != 'store_manager'
+                    if kind == 'vendor':
+                        return principal.role != 'store_manager' and conn.execute(
+                            "SELECT 1 FROM core.vendors WHERE tenant_id = %s AND vendor_id = %s",
+                            (principal.tenant_id, key),
+                        ).fetchone() is not None
+                    if kind == 'purchase_order':
+                        return purchase_order_visible(conn, principal.tenant_id, key,
+                            list(principal.store_ids) if principal.role == 'store_manager' else None)
+                    row = conn.execute(
+                        "SELECT store_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s",
+                        (principal.tenant_id, key),
+                    ).fetchone()
+                    return row is not None and (principal.role != 'store_manager' or row['store_id'] in principal.store_ids)
+
+                message['citations'] = [dict(c, source=citation_source(by_id.get(c['tool_call_id']), visible)) for c in message['citations']]
         return _serialize_conversation(conversation) | {"messages": [_serialize_message(m) for m in messages]}
 
     @app.post("/m/conversations/{conversation_id}/messages", status_code=202)

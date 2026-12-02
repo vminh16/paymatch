@@ -563,6 +563,9 @@ class VendorVerificationOrigin(BaseModel):
     ref_id: str | None
 
 
+type InvoiceId = Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
 class CreateVendorAccountChangeRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -613,9 +616,6 @@ class ExclusionCode(StrEnum):
     INVALID_STATE = 'INVALID_STATE'
     VERIFICATION_REQUIRED = 'VERIFICATION_REQUIRED'
     GATE_DENIED = 'GATE_DENIED'
-
-
-type InvoiceId = Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
 class ApprovalBatchPreviewRequest(BaseModel):
@@ -1420,6 +1420,33 @@ class Status7(StrEnum):
     failed = 'failed'
 
 
+class Kind5(StrEnum):
+    invoice = 'invoice'
+    purchase_order = 'purchase_order'
+    vendor = 'vendor'
+    stats = 'stats'
+    payments = 'payments'
+    cashflow = 'cashflow'
+
+
+class CitationOpen(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: Kind5
+    id: str | None = None
+
+
+class CitationSource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    label: str
+    open: Annotated[CitationOpen | None, Field(title='CitationOpen')] = None
+
+
 class MessageCitation(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1427,6 +1454,13 @@ class MessageCitation(BaseModel):
     )
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
     values: list[str]
+    source: Annotated[
+        CitationSource | None,
+        Field(
+            description='Construit par Core depuis le tool_call stocké, projection merchant uniquement.',
+            title='CitationSource',
+        ),
+    ] = None
 
 
 class MessageTable(BaseModel):
@@ -1440,7 +1474,7 @@ class MessageTable(BaseModel):
     tool_call_id: Annotated[str, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
-class Kind5(StrEnum):
+class Kind6(StrEnum):
     open_invoice = 'open_invoice'
     open_approval_queue = 'open_approval_queue'
     open_blocked_list = 'open_blocked_list'
@@ -1458,7 +1492,7 @@ class ProposedAction(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    kind: Kind5
+    kind: Kind6
     target_ids: list[TargetId]
     label: Annotated[str, Field(min_length=1)]
 
@@ -1971,7 +2005,7 @@ class QuestionHistoryUserMessage(BaseModel):
     text_trusted: str
 
 
-class Kind6(StrEnum):
+class Kind7(StrEnum):
     daily_summary = 'daily_summary'
     spending_by_vendor = 'spending_by_vendor'
     spending_by_store = 'spending_by_store'
@@ -1984,7 +2018,7 @@ class ReportSessionContext(BaseModel):
         populate_by_name=True,
     )
     report_id: Annotated[str, Field(pattern='^rpt_[0-9A-HJKMNP-TV-Z]{26}$')]
-    kind: Kind6
+    kind: Kind7
     from_: Annotated[LocalDate, Field(alias='from')]
     to: LocalDate
     user: SessionUserContext
@@ -2022,6 +2056,7 @@ class JobHeartbeatResponse(BaseModel):
 
 class Type(StrEnum):
     supervisor_step = 'supervisor.step'
+    supervisor_tool_called = 'supervisor.tool_called'
     bot_started = 'bot.started'
     bot_tool_called = 'bot.tool_called'
     bot_finished = 'bot.finished'
@@ -2834,7 +2869,7 @@ class OfficialFraudListInput(BaseModel):
     )
 
 
-class Kind7(StrEnum):
+class Kind8(StrEnum):
     account_hash = 'account_hash'
     phone = 'phone'
     tax_id = 'tax_id'
@@ -2845,7 +2880,7 @@ class OfficialFraudListMatch(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    kind: Kind7
+    kind: Kind8
     listed: bool
     list_ref: str | None
 
@@ -4109,6 +4144,23 @@ class VendorVerification(BaseModel):
     decided_by: DecidedBy | None
     decided_at: Timestamp | None
     decision_note: str | None
+
+
+class CreateVendorRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    invoice_id: InvoiceId
+    phone_on_file: Annotated[
+        str,
+        Field(
+            description='Số liên hệ do chủ chuỗi lấy từ hợp đồng, không lấy từ hóa đơn hay tin nhắn.',
+            min_length=1,
+            pattern='.*\\S.*',
+        ),
+    ]
+    email: str | None = None
 
 
 class ApproveVendorVerificationResponse(BaseModel):

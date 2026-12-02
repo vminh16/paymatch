@@ -4,9 +4,17 @@ import type { Evidence } from '../api/model'
 
 // Seller quotations stay untrusted and render as text with Vietnamese display labels.
 export function EvidenceList({ items }: { items: Evidence[] }) {
+  const seen = new Set<string>()
+  const unique = items.filter(e => {
+    if (!e.quote) return true
+    const key = JSON.stringify([e.kind, e.text])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   return (
     <ul className="space-y-2.5">
-      {items.map((e, i) => (
+      {unique.map((e, i) => (
         <li key={i} className="text-[13px] leading-relaxed">
           <span className="block text-xs text-muted">{displayText(e.where)}</span>
           {e.quote ? (

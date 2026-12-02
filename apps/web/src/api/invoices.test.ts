@@ -37,3 +37,24 @@ it('surfaces the duplicate invoice problem detail', async () => {
   await expect(result).rejects.toBeInstanceOf(ApiError)
   await expect(result).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_INVOICE', message: detail })
 })
+
+it('resolves arbitrary line refs and preserves document pointers without guessing a field', async () => {
+  const { toInvoiceView } = await import('./invoices')
+  const { INVOICES } = await import('../test/api-fixtures')
+  const inv = structuredClone(INVOICES.inv_cups_0412.invoice)
+  inv.lines[0].line_id = 'arbitrary-line'
+  inv.lines[0].position = 7
+  const finding = { ...INVOICES.inv_cups_0412.findings[0], evidence: [
+    { kind: 'invoice_line' as const, ref_id: 'arbitrary-line', tool_call_id: 't' },
+    { kind: 'invoice_document' as const, ref_id: inv.document.document_id, tool_call_id: 't' },
+    { kind: 'invoice_line' as const, ref_id: 'missing', tool_call_id: 't' },
+  ] }
+  const view = toInvoiceView(inv, [finding])
+  expect(view.findings[0].evidence).toEqual(expect.arrayContaining([
+    expect.objectContaining({ anchor: { line: 7 } }),
+    expect.objectContaining({ anchor: { document: true } }),
+  ]))
+  expect(view.findings[0].evidence.filter(e => e.anchor?.line)).toHaveLength(1)
+  expect(view.parsed.total_vnd).toBe(inv.total_vnd)
+  expect(view.parsed.lines[0].name).toBe(inv.lines[0].name.text)
+})

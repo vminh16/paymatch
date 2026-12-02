@@ -24,8 +24,8 @@ it('A2 excludes the demo completion clock from elapsed time', async () => {
   await t.emit('bot.finished', '2026-11-29T10:00:02Z', { bot_id: 'tax' })
   await t.emit('job.completed', '2026-11-26T09:00:00Z')
   t.finish()
-  expect(await screen.findByRole('button', { name: /Đã hỏi 1 bot/ })).toHaveTextContent('2 giây')
-  expect(screen.getByRole('button', { name: /Đã hỏi 1 bot/ })).not.toHaveTextContent('-')
+  expect(await screen.findByRole('button', { name: /Đã làm gì/ })).toHaveTextContent('2 giây')
+  expect(screen.getByRole('button', { name: /Đã làm gì/ })).not.toHaveTextContent('-')
 })
 
 it('A10 never rotates back to reading after composition begins', async () => {
@@ -52,7 +52,7 @@ it('shows a question bot as finished without requiring severity', async () => {
   await t.emit('bot.finished', '2026-11-29T10:00:01Z', { bot_id: 'tax' })
   await t.emit('job.completed', '2026-11-26T09:00:00Z')
   t.finish()
-  fireEvent.click(await screen.findByRole('button', { name: /Đã hỏi 1 bot/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Đã làm gì/ }))
   expect(screen.getAllByLabelText('xong').length).toBeGreaterThan(0)
 })
 
@@ -61,14 +61,14 @@ it('omits a duration when comparable progress timestamps run backwards', async (
   await t.emit('bot.started', '2026-11-29T10:00:02Z', { bot_id: 'tax' })
   await t.emit('bot.finished', '2026-11-29T10:00:00Z', { bot_id: 'tax' })
   t.finish()
-  expect(await screen.findByRole('button', { name: /Đã hỏi 1 bot/ })).toHaveTextContent(/^Đã hỏi 1 bot$/)
+  expect(await screen.findByRole('button', { name: /Đã làm gì/ })).toHaveTextContent(/^Đã làm gì · \d+ bước$/)
 })
 
 it('does not mark a bot done when replay only confirms it started', async () => {
   const t = setup()
   await t.emit('bot.started', '2026-11-29T10:00:00Z', { bot_id: 'tax' })
   t.finish()
-  fireEvent.click(await screen.findByRole('button', { name: /Đã hỏi 1 bot/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Đã làm gì/ }))
   expect(screen.queryByLabelText('xong')).toBeNull()
   expect(screen.getByText(/Chưa có xác nhận hoàn tất/)).toBeInTheDocument()
 })
@@ -78,4 +78,17 @@ it('hides internal tokens in streamed drafts before the final answer arrives', a
   await t.emit('answer.delta', '2026-11-30T10:00:00Z', { text_delta: '<TTKhac>inv_01M88D3C06B97Y4G0S9W8BVKNG pending_approval ask_unknown-bot UNKNOWN_FUTURE_CODE</TTKhac>' })
   await screen.findByText('Bản nháp chưa kiểm nguồn')
   expect(document.body.textContent).not.toMatch(/TTKhac|inv_secret|pending_approval|ask_unknown-bot/)
+})
+
+it('T15 keeps supervisor-only work visible, with every real tool call in order', async () => {
+  const t = setup()
+  await t.emit('supervisor.step', '2026-11-29T10:00:00Z')
+  await t.emit('supervisor.tool_called', '2026-11-29T10:00:01Z', { tool_id: 'spending_summary' })
+  await t.emit('supervisor.tool_called', '2026-11-29T10:00:02Z', { tool_id: 'payment_history' })
+  expect(screen.getByText(/Kế toán trưởng.*tổng chi/)).toBeInTheDocument()
+  expect(screen.getByText(/Kế toán trưởng.*lịch sử thanh toán/)).toBeInTheDocument()
+  await t.emit('job.completed', '2026-11-26T09:00:00Z')
+  t.finish()
+  fireEvent.click(await screen.findByRole('button', { name: /Đã làm gì · 3 bước/ }))
+  expect(screen.getAllByLabelText('xong')).toHaveLength(3)
 })

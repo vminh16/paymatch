@@ -71,3 +71,9 @@ it('preserves dotted VND amounts even with numeric businessNames and never rende
   // Even if a stray U+E000 placeholder arrives, displayText never produces literal 'undefined'
   expect(displayText('\uE0000\uE001')).not.toContain('undefined')
 })
+
+it('labels a new invoice as unanalysed in status cells while preserving ordinary business prose', () => {
+  expect(enumLabel('new')).toBe('Chưa phân tích')
+  expect(enumLabel('paid')).toBe('Đã chi')
+  expect(displayText('Sữa new zealand, new goods')).toBe('Sữa new zealand, new goods')
+})

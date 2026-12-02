@@ -17,6 +17,7 @@ from . import (
 
 class Type(StrEnum):
     supervisor_step = 'supervisor.step'
+    supervisor_tool_called = 'supervisor.tool_called'
     bot_started = 'bot.started'
     bot_tool_called = 'bot.tool_called'
     bot_finished = 'bot.finished'

@@ -1475,6 +1475,8 @@ def create_internal_app(
                     sse_payload: dict[str, Any] = {"job_id": job_id, "at": at_str}
                     if ev_type == "supervisor.step" and ev.step is not None:
                         sse_payload["step"] = ev.step
+                    elif ev_type == "supervisor.tool_called" and ev.tool_id:
+                        sse_payload["tool_id"] = ev.tool_id
                     elif ev_type == "bot.started" and ev.bot_id:
                         sse_payload["bot_id"] = ev.bot_id
                     elif ev_type == "bot.tool_called" and ev.bot_id and ev.tool_id:

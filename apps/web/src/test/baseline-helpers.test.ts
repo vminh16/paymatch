@@ -48,7 +48,7 @@ for (const { analysisStatus, running, finished, fails } of [
       return { status: () => status, ok: () => status < 400, json: async () => ({ conversation_id: 'conversation' }) }
     })
     const page = {
-      request: { post }, evaluate: vi.fn(async () => 'jwt'),
+      request: { post }, reload: vi.fn(async () => { events.push('reload') }), evaluate: vi.fn(async () => `h.${Buffer.from(JSON.stringify({ sub: 'owner' })).toString('base64url')}.s`),
       evaluateHandle: vi.fn(async () => { events.push('observe'); return activity }),
       getByRole: vi.fn(() => locator), locator: vi.fn(() => locator), mouse: { move: vi.fn() },
       screenshot: vi.fn(async () => { events.push('screenshot') }),

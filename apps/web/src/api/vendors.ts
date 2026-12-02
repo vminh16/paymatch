@@ -13,7 +13,8 @@ export type VendorAccount = {
   account_number_masked: string | null
 }
 
-export type VendorDetail = { name: string; phone_on_file_masked: string; accounts: VendorAccount[] }
+export type VendorContract = { status: 'draft' | 'active' | 'ended'; valid_from: string; valid_to: string | null; items: { sku: string; name: string; pack_spec: string; unit_price: string }[] }
+export type VendorDetail = { contracts?: VendorContract[]; name: string; phone_on_file_masked: string; accounts: VendorAccount[] }
 export type VendorVerification = {
   verification_id: string
   target_status: 'verified' | 'escrow_only'
@@ -65,4 +66,9 @@ export const previewVendorVerification = (id: string, evidence_note?: string) =>
 export const approveVendorVerification = (id: string, auth_proof: string, evidence_note?: string) =>
   http<{ verification: VendorVerification; account: VendorAccount }>(`${verificationPath(id)}:approve`, {
     body: evidence_note === undefined ? { auth_proof } : { auth_proof, evidence_note }, headers: actionHeaders(),
+  })
+
+export const registerInvoiceVendor = (invoice_id: string, phone_on_file: string, email?: string, idempotencyKey: string = crypto.randomUUID()) =>
+  http<{ vendor_id: string }>('/m/vendors', {
+    body: { invoice_id, phone_on_file, ...(email ? { email } : {}) }, headers: { 'Idempotency-Key': idempotencyKey },
   })

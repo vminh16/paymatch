@@ -123,6 +123,9 @@ def test_code_cites_every_value_the_model_wrote_and_streams_uncited_ones_as_plac
     assert outcome is not None and outcome.status == "completed"
     answer = _answer_body(server, fix.job_id)
     assert answer["text"] == text.replace("2026-11-01", "01/11/2026").replace("2026-11-30", "30/11/2026")
+    tools = [e for e in server.progress_events if e.type.value == "supervisor.tool_called"]
+    assert [e.tool_id for e in tools] == ["spending_summary"]
+    assert all(e.bot_id is None and e.text_delta is None for e in tools)
     tcl = _sup_tcl(fix.job_id, "spending_summary")
     assert answer["citations"] == [
         {"tool_call_id": tcl, "values": ["01/11/2026", "30/11/2026", "125.400.000", "4", "26.500.000"]}

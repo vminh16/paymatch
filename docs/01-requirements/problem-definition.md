@@ -79,6 +79,8 @@ Quy tắc an toàn của duyệt hàng loạt:
 | `OFFICIAL_FRAUD_LIST` (SIMO), `DUPLICATE_INVOICE` | Không gỡ được | Chỉ Từ chối |
 | `OVER_LIMIT` | Không phải đỏ: 🟡, duyệt từng hóa đơn | — |
 
+T19 (01/12/2026): Người bán chưa có danh bạ được chủ chuỗi thêm bằng tên/MST đã phân tích từ hóa đơn và số liên hệ trong hợp đồng; không đăng ký tài khoản nhận tiền ở bước này. Luồng escrow hướng dẫn chọn/tạo PO theo giá hợp đồng đang hiệu lực rồi dùng F12 để ghi nhận TK công ty chỉ nhận cọc. Chưa có hợp đồng thì phải bổ sung hồ sơ hợp đồng trước, không dùng giá hóa đơn thay hợp đồng; vẫn cho từ chối. Mỗi cách xử lý có câu giải thích nghiệp vụ tiếng Việt. Hóa đơn bị chặn chưa có cách gỡ trong bảng không được duyệt đè: cho điều tra lại hoặc từ chối, giữ Gate kiểm lại.
+
 ## 6c. Phạm vi v1 (trước 03/12/2026)
 
 | Làm trong v1 | Để lộ trình (giữ thiết kế trong docs) |
