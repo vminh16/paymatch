@@ -278,6 +278,8 @@ Thành viên lô (batch_id, thời điểm, cặp invoice/job) lưu tại JSON `
 
 Thẻ lô nhóm theo màu. Chỉ ghi đã tự chi khi `paid` và phê duyệt `mandate`; lịch chi chưa đến hạn không phải đã chi. Lý do bằng code. Một hành động chính/dòng mở luồng khung hóa đơn hiện có; chỉ chủ chuỗi được duyệt. Duyệt lô mở preview cũ, preview/Gate kiểm lại phần hợp lệ.
 
+`AnalysisRow.reason_labels` là mảng nhãn tiếng Việt do core dựng từ mã lý do, bỏ `OK`, khử trùng mã, sắp giảm dần theo mức sàn nghiêm trọng (đỏ trước vàng); cùng mức giữ thứ tự nguồn, mã chưa biết dùng nhãn trung tính và mức vàng. Giữ nguyên `reason` để tương thích. Thẻ chat hiện tối đa 3 nhãn dạng gạch đầu dòng, thêm “và N lý do khác” khi còn, rồi câu có sẵn “Mở hóa đơn để xem kết quả kiểm tra.”; thiếu hoặc rỗng nhãn thì hiện `reason` như cũ. Pane chi tiết hiện chỉ liệt kê hóa đơn, không có chuỗi lý do.
+
 T18: `bulk_candidate_invoice_ids` do server chọn bằng bulk_exclusion hiện có (mandate, mã lý do, xác minh, escrow và job hoàn tất); UI chỉ chuyển danh sách này vào preview hiện có để Gate kiểm lại.
 
 ### T19 — đường xử lý hóa đơn đỏ (01/12/2026)

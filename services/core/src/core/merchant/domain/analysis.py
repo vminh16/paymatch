@@ -1,6 +1,7 @@
 """Code-owned analysis proposal and result text; no model decides membership or money."""
 from core.merchant.domain.digest import SOURCE_LABELS
 from core.merchant.domain.reason_labels import owner_reason_label
+from core.risk.domain.aggregation import REASON_CODE_RULES, SEVERITY_RANK
 
 
 def analysis_proposal(invoices: list[dict]) -> dict | None:
@@ -21,6 +22,10 @@ def analysis_proposal(invoices: list[dict]) -> dict | None:
 def analysis_row(invoice: dict, job: dict, role: str) -> dict:
     status = invoice['status']
     auto_paid = status == 'paid' and invoice.get('approval_method') == 'mandate'
+    codes = dict.fromkeys(c for c in invoice.get('reason_codes', []) if c != 'OK')
+    ordered_codes = sorted(codes, key=lambda c: (
+        SEVERITY_RANK[REASON_CODE_RULES[c].floor] if c in REASON_CODE_RULES else SEVERITY_RANK['yellow']
+    ), reverse=True)
     labels = [owner_reason_label(c) for c in invoice.get('reason_codes', []) if c != 'OK']
     if auto_paid:
         reason = 'An toàn theo quy tắc chi đã ký; cổng thanh toán kiểm lại và đã chi thành công.'
@@ -57,4 +62,5 @@ def analysis_row(invoice: dict, job: dict, role: str) -> dict:
                 total_vnd=invoice.get('total_vnd'), source_label=SOURCE_LABELS.get(invoice['source'], 'Nguồn khác'),
                 status=status, severity=invoice.get('severity'), job_status=job['status'],
                 bot_states=list(job.get('bot_states') or []), reason=reason,
+                reason_labels=[owner_reason_label(c) for c in ordered_codes],
                 auto_paid_vnd=invoice.get('total_vnd') if auto_paid else None, primary_action=action)
