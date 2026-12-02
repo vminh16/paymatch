@@ -5,7 +5,7 @@ import type { ApiJob } from './jobs'
 export type AnalysisRow = {
   invoice_id: string; job_id: string; vendor_name: string; total_vnd: number | null
   source_label: string; status: InvoiceStatus; severity: Severity | null
-  job_status: string; bot_states: ApiJob['bot_states']; reason: string
+  job_status: string; bot_states: ApiJob['bot_states']; reason: string; reason_labels?: string[]
   auto_paid_vnd: number | null; primary_action: string
 }
 export type AnalysisBatch = { batch_id: string; created_at: string; total_count: number; completed_count: number; bulk_candidate_invoice_ids: string[]; rows: AnalysisRow[] }

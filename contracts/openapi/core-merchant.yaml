@@ -7399,7 +7399,7 @@ components:
     AnalysisRow:
       type: object
       additionalProperties: false
-      required: [invoice_id, job_id, vendor_name, total_vnd, source_label, status, severity, job_status, bot_states, reason, auto_paid_vnd, primary_action]
+      required: [invoice_id, job_id, vendor_name, total_vnd, source_label, status, severity, job_status, bot_states, reason, reason_labels, auto_paid_vnd, primary_action]
       properties:
         invoice_id: {type: string}
         job_id: {type: string}
@@ -7422,6 +7422,10 @@ components:
               state: {type: string}
               severity: {type: [string, 'null']}
         reason: {type: string}
+        reason_labels:
+          type: array
+          description: Vietnamese reason labels excluding OK, deduplicated by code and ordered by descending severity floor; ties preserve source order. Legacy reason is unchanged.
+          items: {type: string}
         auto_paid_vnd: {type: [integer, 'null']}
         primary_action: {type: string}
     AnalysisBatch:

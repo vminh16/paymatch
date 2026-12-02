@@ -121,3 +121,46 @@ it('a finished batch says which green invoices the auto-pay rule approved and wh
   const card = await screen.findByRole('region', { name: 'Lô phân tích' })
   expect(within(card).getByRole('note')).toHaveTextContent('1 hóa đơn xanh đã được quy tắc tự chi duyệt, tổng 26.500.000đ. Tiền chỉ bị trừ khi đến ngày chi')
 })
+
+it.each([1, 3, 5])('shows up to three ordered labels for %i reasons and keeps invoice navigation', async (count) => {
+  const labels = ['Yêu cầu đổi tài khoản thụ hưởng', 'Doanh nghiệp thuộc danh sách rủi ro cao về thuế', 'Chưa có phiếu nhập kho', 'Thay đổi quy cách đóng gói', 'Rủi ro khấu trừ thuế GTGT'].slice(0, count)
+  const blocked = { ...row, status: 'blocked', severity: 'red', job_status: 'completed', bot_states: [], reason_labels: labels, reason: 'Chuỗi lý do cũ không cần hiện.' }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  qc.setQueryData(['analysis', 'reasons'], { proposal: null, batches: [{ ...batch, completed_count: 1, rows: [blocked] }] })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream())))
+  const open = vi.fn()
+  render(<QueryClientProvider client={qc}><AnalysisFlow conversationId="reasons" onOpenInvoice={open} onAction={vi.fn()} /></QueryClientProvider>)
+  const list = screen.getByRole('list', { name: 'Lý do cần xử lý' })
+  expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(labels.slice(0, 3))
+  expect(screen.queryByText('Chuỗi lý do cũ không cần hiện.')).toBeNull()
+  expect(screen.getByText('Mở hóa đơn để xem kết quả kiểm tra.')).toBeVisible()
+  if (count > 3) expect(screen.getByText('và 2 lý do khác')).toBeVisible()
+  else expect(screen.queryByText(/lý do khác/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Xem lý do' }))
+  expect(open).toHaveBeenCalledWith('inv_a')
+})
+
+it.each([undefined, []])('keeps legacy reason when labels are %j and filters internal tokens', (labels) => {
+  const blocked = { ...row, status: 'blocked', severity: 'red', job_status: 'completed', bot_states: [], reason_labels: labels, reason: 'Cần xem chứng từ TAX_RISK_LIST <tag>pending_approval</tag>.' }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  qc.setQueryData(['analysis', 'legacy'], { proposal: null, batches: [{ ...batch, completed_count: 1, rows: [blocked] }] })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream())))
+  render(<QueryClientProvider client={qc}><AnalysisFlow conversationId="legacy" onOpenInvoice={vi.fn()} onAction={vi.fn()} /></QueryClientProvider>)
+  expect(screen.getByText(/Cần xem chứng từ/)).toBeVisible()
+  expect(screen.queryByRole('list', { name: 'Lý do cần xử lý' })).toBeNull()
+  expect(screen.queryByText(/lý do khác/)).toBeNull()
+  const card = screen.getByRole('region', { name: 'Lô phân tích' })
+  expect(card.textContent).not.toMatch(/TAX_RISK_LIST|<tag>|blocked|pending_approval|inv_a|job_a/)
+})
+
+it('filters codes and tags in structured labels without splitting an existing Vietnamese label', () => {
+  const blocked = { ...row, status: 'blocked', severity: 'red', job_status: 'completed', bot_states: [], reason_labels: ['<tag>TAX_RISK_LIST</tag>', 'Nội dung người bán có dấu hiệu can thiệp kiểm tra; xem chứng từ và cách xử lý an toàn'] }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  qc.setQueryData(['analysis', 'safe-labels'], { proposal: null, batches: [{ ...batch, completed_count: 1, rows: [blocked] }] })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream())))
+  render(<QueryClientProvider client={qc}><AnalysisFlow conversationId="safe-labels" onOpenInvoice={vi.fn()} onAction={vi.fn()} /></QueryClientProvider>)
+  const list = screen.getByRole('list', { name: 'Lý do cần xử lý' })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+  expect(list.textContent).not.toMatch(/TAX_RISK_LIST|<tag>/)
+  expect(within(list).getByText('Nội dung người bán có dấu hiệu can thiệp kiểm tra; xem chứng từ và cách xử lý an toàn')).toBeVisible()
+})

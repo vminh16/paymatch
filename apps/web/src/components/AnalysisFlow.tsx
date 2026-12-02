@@ -163,7 +163,13 @@ function ResultRow({ row, onOpen }: { row: AnalysisRow; onOpen: () => void }) {
     <div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{row.vendor_name}</span><span>{vnd(row.total_vnd)}</span></div>
     <p className="text-xs text-muted">{sourceLabel(row.source_label)} · <span className={row.severity ? colour[row.severity].cls : ''}>{row.severity ? colour[row.severity].label : STATUS_LABEL[row.status]}</span></p>
     {row.job_status === 'running' || row.job_status === 'queued' ? <p className="mt-1 text-xs">{running.length ? running.map((b) => `${BOTS[b.bot_id]?.name ?? 'Trợ lý'} đang làm`).join(' · ') : 'Đang chờ đội trợ lý'}</p> : null}
-    <p className="my-2">{displayText(row.reason)}</p>
+    {row.reason_labels?.length ? <div className="my-2 break-words">
+      <ul aria-label="Lý do cần xử lý" className="list-disc space-y-1 pl-5">
+        {row.reason_labels.slice(0, 3).map((label, index) => <li key={index}>{displayText(label)}</li>)}
+      </ul>
+      {row.reason_labels.length > 3 && <p className="mt-1 text-xs text-muted">và {row.reason_labels.length - 3} lý do khác</p>}
+      <p className="mt-1 text-xs text-muted">Mở hóa đơn để xem kết quả kiểm tra.</p>
+    </div> : <p className="my-2">{displayText(row.reason)}</p>}
     {row.severity === 'green' && row.status === 'pending_approval' && <AutoPayExplanation invoiceId={row.invoice_id} amount={row.total_vnd} />}
     {row.auto_paid_vnd !== null && <p className="mb-2 text-green">Đã tự chi {vnd(row.auto_paid_vnd)}</p>}
     <Button size="sm" variant="outline" onClick={onOpen}>{row.primary_action}</Button>

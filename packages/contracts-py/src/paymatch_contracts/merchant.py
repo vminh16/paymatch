@@ -5124,6 +5124,12 @@ class AnalysisRow(BaseModel):
     job_status: JobStatus
     bot_states: list[BotState]
     reason: str
+    reason_labels: Annotated[
+        list[str],
+        Field(
+            description='Vietnamese reason labels excluding OK, deduplicated by code and ordered by descending severity floor; ties preserve source order. Legacy reason is unchanged.'
+        ),
+    ]
     auto_paid_vnd: int | None
     primary_action: str
 
