@@ -301,3 +301,11 @@ it('shows the question with a sending status from the click until the server ech
   expect(screen.getAllByText('Tuần sau chi gì cho quán 3?')).toHaveLength(1)
   expect(screen.queryByText('Đang gửi câu hỏi…')).toBeNull()
 })
+
+it('does not add a top status bar while an answer is being written', () => {
+  vi.stubGlobal('fetch', vi.fn(fakeFetch))
+  const base = { message_id: 'q', conversation_id: 'con', role: 'user' as const, text: 'Hỏi', citations: [], unverified_values: [], tables: [], proposed_actions: [], job_id: null, created_at: '' }
+  render(<QueryClientProvider client={new QueryClient()}><ChatView conversation={{ conversation_id: 'con', user_id: 'usr', title: null, context: null, status: 'open', created_at: '', updated_at: '', messages: [base, { ...base, message_id: 'a', role: 'assistant', text: '', status: 'pending' }] }} bot="chief-accountant" sending={false} onSend={vi.fn()} onNew={vi.fn()} onAction={vi.fn()} onUpload={vi.fn()} onOpenInvoice={vi.fn()} /></QueryClientProvider>)
+  expect(screen.queryByText('Đang chờ câu trả lời. Bạn có thể làm mới tiến trình.')).toBeNull()
+  expect(screen.getByRole('textbox', { name: 'Nhắn Kế toán trưởng' }).closest('form')!.querySelector('button[type="submit"]')).toBeDisabled()
+})

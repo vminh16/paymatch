@@ -133,7 +133,8 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
       {localNotice && <p role="status" className="px-6 py-2 text-sm">{displayText(localNotice)} · Chỉ hiển thị trên thiết bị này, chưa lưu vào hội thoại.</p>}
       {invoiceView.error && <div className="px-6 py-2"><ActionFeedback message={operationMessage(invoiceView.error, 'read')} /></div>}
       {error && <div className="px-6 py-2"><ActionFeedback message={error} /></div>}
-      {inputBlocked && <div role="status" className="px-6 py-2 text-sm">{displayText(inputBlocked)}</div>}
+      {/* While an answer is being written its own progress block says so; a second bar at the top only looks stuck. */}
+      {inputBlocked && !(pending && !blocked) && <div role="status" className="px-6 py-2 text-sm">{displayText(inputBlocked)}</div>}
       {onRefresh && <Button size="sm" onClick={onRefresh}>Làm mới hội thoại</Button>}
       {messages.length === 0 ? (
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pb-[10vh]">
