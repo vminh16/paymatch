@@ -29,6 +29,18 @@
       "type": "integer",
       "minimum": 1
     },
+    "skills_used": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "./trace-skill-used.schema.json"
+      }
+    },
+    "memory_proposals": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {"$ref": "./memory-proposal-input.schema.json"}
+    },
     "prompt_hash": {
       "type": "string",
       "minLength": 1

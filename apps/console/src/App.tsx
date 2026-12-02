@@ -7,6 +7,8 @@ import { AccessLog, Evidence } from './pages/Evidence'
 import { Home } from './pages/Home'
 import { KillSwitches } from './pages/KillSwitches'
 import { Alerts, Cases, CrossAlerts } from './pages/Risk'
+import { Traces } from './pages/Traces'
+import { ToolGrants } from './pages/ToolGrants'
 import { allowedPage, Shell, type Route } from './Shell'
 import { SignIn } from './SignIn'
 
@@ -90,6 +92,8 @@ function PageView({ route }: { route: Route }) {
     kill: KillSwitches,
     evidence: Evidence,
     access: AccessLog,
+    traces: Traces,
+    'tool-grants': ToolGrants,
   }
   const Page = pages[route.page]
   return <Page id={route.id} />

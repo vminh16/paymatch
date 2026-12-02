@@ -12,6 +12,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from core.control.application.trace import prune_expired_trace_metadata
 from core.ingest.adapters.sim_world_sources import SimWorldInvoiceSourceAdapter
 from core.ingest.application.ingest_invoice import queue_invoice_investigation
 from core.ingest.application.poller import InvoiceSourcePort, poll_sources_once
@@ -2093,6 +2094,9 @@ def run_worker_tick(
     max_invoice_bytes: int = 5 * 1024 * 1024,
     max_xml_elements: int = 10_000,
     default_due_days: int = 7,
+    trace_metadata_retention_days: int = 30,
+    trace_read_audit_retention_days: int = 90,
+    trace_retention_batch_size: int = 500,
 ) -> dict[str, int]:
     """Run one complete tick of core-worker (poller, core.outbox, ledger.outbox, scheduled payments, preview prune)."""
     clk = clock or SystemClock()
@@ -2130,6 +2134,19 @@ def run_worker_tick(
         except psycopg.Error:
             logger.warning("Failed to prune expired approval_previews", exc_info=True)
 
+        # Phase 2 A2: batch-prune expired operational trace metadata & trace read audit
+        try:
+            with conn.transaction():
+                prune_expired_trace_metadata(
+                    conn,
+                    now_wall=SystemClock().now(),
+                    metadata_retention_days=trace_metadata_retention_days,
+                    audit_retention_days=trace_read_audit_retention_days,
+                    batch_size=trace_retention_batch_size,
+                )
+        except psycopg.Error:
+            logger.warning("Failed to prune expired trace metadata", exc_info=True)
+
     return {
         "ingested": ingested_count,
         "core_events": core_events,
@@ -2162,6 +2179,9 @@ def main() -> None:
                 max_invoice_bytes=cfg.max_invoice_bytes,
                 max_xml_elements=cfg.max_xml_elements,
                 default_due_days=cfg.default_due_days,
+                trace_metadata_retention_days=cfg.trace_metadata_retention_days,
+                trace_read_audit_retention_days=cfg.trace_read_audit_retention_days,
+                trace_retention_batch_size=cfg.trace_retention_batch_size,
             )
             if any(stats.values()):
                 logger.info("core-worker tick: %s", stats)

@@ -16,6 +16,7 @@ from paymatch_contracts.internal import (
     JobHeartbeatResponse,
     JobProgressEventItem,
     JobSessionResponse,
+    JobTraceEventItem,
     TaskType,
     ToolDefinition,
 )
@@ -95,6 +96,16 @@ class InternalApiClient(Protocol):
         """POST /internal/jobs/{job_id}/progress."""
         ...
 
+    async def report_trace_events(
+        self,
+        job_id: str,
+        worker_id: str,
+        attempt: int,
+        events: Sequence[JobTraceEventItem],
+    ) -> None:
+        """POST /internal/jobs/{job_id}/trace-events."""
+        ...
+
     async def submit_finding(
         self,
         job_id: str,
@@ -148,6 +159,8 @@ class InternalApiClient(Protocol):
         capability_token: str,
         tool_input: dict[str, Any],
         invoice_id: str | None = None,
+        trace_span_id: str | None = None,
+        trace_parent_span_id: str | None = None,
     ) -> ToolResult:
         """POST /internal/tools/{tool_id}:invoke; `invoice_id` names the question's invoice for core to verify."""
         ...

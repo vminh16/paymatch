@@ -27,6 +27,8 @@ security:
 tags:
   - name: Bots
     description: Danh sách bot
+  - name: BotMemory
+    description: Lưu trữ và quản trị memory dài hạn của bot (Phase 2 E1, bật theo cờ MEMORY_ENABLED)
   - name: System
     description: Probe kiểm tra tiến trình sống và sẵn sàng
   - name: Auth
@@ -70,6 +72,462 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /m/bots/{bot_id}/memories:
+    get:
+      operationId: listBotMemories
+      summary: Danh sách ghi nhớ theo bot (O A; tắt mặc định theo MEMORY_ENABLED)
+      description: |
+        Trả trang `BotMemory` theo bot và tenant hiện tại. Chủ chuỗi (`owner`) và kế toán (`accountant`)
+        được xem; quản lý quán (`store_manager`) nhận `403 ROLE_NOT_ALLOWED`.
+        Khi cờ `MEMORY_ENABLED=false` (mặc định), endpoint không mở và trả `404 NOT_FOUND`.
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái hiệu lực theo đồng hồ máy chủ.
+          schema:
+            $ref: '#/components/schemas/BotMemoryStatus'
+        - name: subject_type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MemorySubjectType'
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Trang ghi nhớ của bot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemoryListResponse'
+              examples:
+                vendor_note:
+                  summary: Ghi chú đã duyệt cho NCC
+                  value:
+                    items:
+                      - memory_id: mem_01M88MEM000000000000000001
+                        bot_id: procurement
+                        subject_type: vendor
+                        subject_id: ven_01M88CGAPGH0KRTMDHYVB4JF3C
+                        subject_name: Công ty TNHH Sữa Dalat
+                        content: NCC sữa thường giao thiếu khoảng 5% vào dịp cuối tuần, cần đối chiếu phiếu nhập kỹ.
+                        provenance: trusted
+                        source_kind: merchant_note
+                        source_finding_id: null
+                        source_proposal_id: null
+                        source_evidence_refs: []
+                        status: active
+                        version: 1
+                        etag: '"mem_01M88MEM000000000000000001:v1"'
+                        supersedes_memory_id: null
+                        superseded_by_memory_id: null
+                        created_by: usr_01M885AXP309SER6BAC46N5FJT
+                        created_by_name: Nguyễn Thị Lan
+                        approved_by: usr_01M885AXP309SER6BAC46N5FJT
+                        approved_by_name: Nguyễn Thị Lan
+                        approved_at: '2026-11-26T09:00:00+07:00'
+                        updated_by: usr_01M885AXP309SER6BAC46N5FJT
+                        updated_by_name: Nguyễn Thị Lan
+                        revoked_by: null
+                        revoked_by_name: null
+                        revoked_at: null
+                        revoke_reason: null
+                        expires_at: '2027-05-25T09:00:00+07:00'
+                        created_at: '2026-11-26T09:00:00+07:00'
+                        updated_at: '2026-11-26T09:00:00+07:00'
+                    next_cursor: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      operationId: createBotMemory
+      summary: Chủ chuỗi tạo ghi nhớ trực tiếp cho bot (O, Idempotency-Key)
+      description: |
+        Chỉ chủ chuỗi (`owner`) tạo trực tiếp ghi chú `active` cho bot và đối tượng `vendor`/`store`
+        thuộc tenant. Xác thực mạnh (`auth_proof`) là điểm mở chờ chủ dự án chốt theo spec Phase 2 §5;
+        E1 giữ phiên merchant hiện hành và role guard phía server.
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBotMemoryRequest'
+            examples:
+              owner_note:
+                summary: Chủ chuỗi tạo ghi chú trực tiếp
+                value:
+                  subject_type: vendor
+                  subject_id: ven_01M88CGAPGH0KRTMDHYVB4JF3C
+                  content: NCC sữa thường giao thiếu khoảng 5% vào dịp cuối tuần.
+                  ttl_days: 180
+      responses:
+        '201':
+          description: Ghi nhớ đã được tạo
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/bots/{bot_id}/memories/{memory_id}:
+    get:
+      operationId: getBotMemory
+      summary: Chi tiết ghi nhớ và lịch sử phiên bản (O A)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/MemoryId'
+      responses:
+        '200':
+          description: Chi tiết ghi nhớ kèm lịch sử revision
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemoryDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateBotMemory
+      summary: Chủ chuỗi sửa ghi nhớ đang hiệu lực, giữ revision (O, Idempotency-Key, If-Match)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBotMemoryRequest'
+            examples:
+              edit_note:
+                summary: Cập nhật nội dung và gia hạn
+                value:
+                  content: NCC sữa thường giao thiếu khoảng 5% vào thứ 7 và chủ nhật.
+                  ttl_days: 180
+                  note: Cập nhật sau đợt kiểm kho tháng 11
+      responses:
+        '200':
+          description: Ghi nhớ đã được cập nhật kèm lịch sử revision
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemoryDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+  /m/bots/{bot_id}/memories/{memory_id}:revoke:
+    post:
+      operationId: revokeBotMemory
+      summary: Chủ chuỗi thu hồi mềm ghi nhớ (O, Idempotency-Key, If-Match)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeBotMemoryRequest'
+            examples:
+              revoke_note:
+                summary: Thu hồi ghi chú đã hết phù hợp
+                value:
+                  reason: Đã thay đổi quy trình giao hàng với nhà cung cấp
+      responses:
+        '200':
+          description: Ghi nhớ đã chuyển sang trạng thái revoked
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+  /m/bots/{bot_id}/memory-proposals:
+    get:
+      operationId: listMemoryProposals
+      summary: Danh sách đề xuất ghi nhớ theo bot (O A)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MemoryProposalStatus'
+        - name: subject_type
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/MemorySubjectType'
+        - name: subject_id
+          in: query
+          required: false
+          schema:
+            type: string
+            pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Trang đề xuất ghi nhớ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryProposalListResponse'
+              examples:
+                pending_proposal:
+                  summary: Đề xuất chờ chủ chuỗi duyệt
+                  value:
+                    items:
+                      - proposal_id: mpr_01M88MPR000000000000000001
+                        bot_id: branch-operations
+                        subject_type: store
+                        subject_id: sto_01M88ST0000000000000000001
+                        subject_name: Quán 3 - Quận 1
+                        content: Quán 3 tháng 6 đông khách do sự kiện khu vực nên điện nước tăng khoảng 20%.
+                        provenance: trusted
+                        source_kind: merchant_proposal
+                        source_finding_id: null
+                        source_job_id: null
+                        source_attempt: null
+                        source_evidence_refs: []
+                        supersedes_memory_id: null
+                        proposed_ttl_days: 90
+                        status: pending
+                        version: 1
+                        etag: '"mpr_01M88MPR000000000000000001:v1"'
+                        proposed_by_type: user
+                        proposed_by_id: usr_01M88KDM92WAXYR1VPJ05VGKVV
+                        proposed_by_name: Trần Minh Quân
+                        reviewed_by: null
+                        reviewed_by_name: null
+                        reviewed_at: null
+                        decision_note: null
+                        approved_memory_id: null
+                        expires_at: '2026-12-26T09:00:00+07:00'
+                        created_at: '2026-11-26T09:00:00+07:00'
+                        updated_at: '2026-11-26T09:00:00+07:00'
+                    next_cursor: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      operationId: createMemoryProposal
+      summary: Tạo đề xuất ghi nhớ chờ duyệt (O A, Idempotency-Key)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemoryProposalRequest'
+            examples:
+              accountant_proposal:
+                summary: Kế toán gửi đề xuất ghi nhớ
+                value:
+                  subject_type: store
+                  subject_id: sto_01M88ST0000000000000000001
+                  content: Quán 3 tháng 6 đông khách do sự kiện khu vực nên điện nước tăng khoảng 20%.
+                  ttl_days: 90
+      responses:
+        '201':
+          description: Đề xuất chờ duyệt đã được tạo
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryProposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /m/bots/{bot_id}/memory-proposals/{proposal_id}:approve:
+    post:
+      operationId: approveMemoryProposal
+      summary: Chủ chuỗi duyệt đề xuất ghi nhớ, tạo nguyên tử đúng một memory (O, Idempotency-Key, If-Match)
+      description: |
+        Chỉ chủ chuỗi (`owner`) được duyệt đề xuất ở trạng thái `pending` và chưa quá hạn.
+        Giao dịch khóa dòng đề xuất, kiểm nguyên tử trạng thái `pending` và tạo đúng một bản ghi
+        `core.bot_memories`. Điểm xác thực mạnh (`auth_proof`) đang chờ chốt trong spec Phase 2 §5.
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/ProposalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveMemoryProposalRequest'
+            examples:
+              approve_proposal:
+                summary: Duyệt đề xuất
+                value:
+                  note: Đã đối chiếu lịch sự kiện với quản lý quán
+      responses:
+        '200':
+          description: Đề xuất đã được duyệt và ghi nhớ mới đã được tạo
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryProposalDecisionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+  /m/bots/{bot_id}/memory-proposals/{proposal_id}:reject:
+    post:
+      operationId: rejectMemoryProposal
+      summary: Chủ chuỗi từ chối đề xuất ghi nhớ (O, Idempotency-Key, If-Match)
+      tags: [BotMemory]
+      parameters:
+        - $ref: '#/components/parameters/BotId'
+        - $ref: '#/components/parameters/ProposalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectMemoryProposalRequest'
+            examples:
+              reject_proposal:
+                summary: Từ chối đề xuất
+                value:
+                  note: Chưa đủ cơ sở để lưu lâu dài
+      responses:
+        '200':
+          description: Đề xuất đã bị từ chối
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryProposalDecisionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
   /m/platform-limits:
     get:
       operationId: getPlatformLimits
@@ -2585,7 +3043,7 @@ paths:
         - `bot.failed`: `{"job_id", "bot_id", "reason_code", "at"}`
         - `answer.delta`: `{"job_id", "text_delta", "at"}` (chỉ dùng cho hỏi đáp `question`; hiển thị như untrusted và thay bằng bản đã kiểm khi `job.completed`)
         - `job.completed`: `{"job_id", "task_type", "invoice_id", "final_severity", "reason_codes", "at"}`
-        - `resync`: `{"reason": "cursor_expired"}` (client tải lại bằng REST `GET /m/jobs/{job_id}`)
+        - `resync`: `{"reason": "cursor_expired"}` khi hết cửa sổ phát lại, hoặc `{"reason": "scope_changed"}` khi quyền hỏi đáp đã thay đổi (client tải lại bằng REST).
 
         Trừ `answer.delta`, SSE chỉ mang id, trạng thái, màu, mã lý do — không mang chữ `untrusted`.
       tags: [Jobs]
@@ -4457,6 +4915,43 @@ components:
         type: array
         items:
           $ref: '../schemas/purchase-order.schema.json#/properties/status'
+    BotId:
+      name: bot_id
+      in: path
+      required: true
+      description: Định danh bot chuyên môn hệ thống hoặc bot của tenant.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+        pattern: '^[a-z0-9][a-zA-Z0-9_-]{0,63}$'
+      example: procurement
+    MemoryId:
+      name: memory_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+      example: mem_01M88MEM000000000000000001
+    ProposalId:
+      name: proposal_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^mpr_[0-9A-HJKMNP-TV-Z]{26}$'
+      example: mpr_01M88MPR000000000000000001
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: ETag phiên bản hiện tại của tài nguyên (`"<id>:v<version>"`). Thiếu hoặc lệch trả `412 PRECONDITION_FAILED`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      example: '"mem_01M88MEM000000000000000001:v1"'
 
   headers:
     X-Request-Id:
@@ -4571,6 +5066,24 @@ components:
                 code: INVALID_STATE
                 detail: Không thể thực hiện hành động ở trạng thái hiện tại của hóa đơn.
                 current_status: paid
+    PreconditionFailed:
+      description: Thiếu hoặc lệch `If-Match` / `ETag` (`412 PRECONDITION_FAILED`)
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '../schemas/problem.schema.json'
+          examples:
+            precondition_failed:
+              summary: Dữ liệu đã thay đổi ở phiên bản mới hơn
+              value:
+                type: https://paymatch.dev/problems/precondition-failed
+                title: Precondition failed
+                status: 412
+                code: PRECONDITION_FAILED
+                detail: Dữ liệu đã thay đổi. Vui lòng tải lại trước khi thực hiện thao tác.
     Locked:
       description: Bị kill switch chặn (`423 KILL_SWITCH_ACTIVE`)
       headers:
@@ -6955,3 +7468,416 @@ components:
         batches:
           type: array
           items: {$ref: '#/components/schemas/AnalysisBatch'}
+    MemorySubjectType:
+      type: string
+      enum: [vendor, store]
+    BotMemoryStatus:
+      type: string
+      enum: [active, expired, superseded, revoked]
+    MemoryProposalStatus:
+      type: string
+      enum: [pending, approved, rejected, expired]
+    BotMemorySourceKind:
+      type: string
+      enum: [merchant_note, merchant_proposal, finding_proposal]
+    MemoryProposalSourceKind:
+      type: string
+      enum: [merchant_proposal, finding_proposal]
+    BotMemoryRevisionAction:
+      type: string
+      enum: [created, edited, superseded, revoked]
+    MemoryEvidenceRef:
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        tool_call_id:
+          type: [string, 'null']
+          pattern: '^tcl_[0-9A-HJKMNP-TV-Z]{26}$'
+        finding_id:
+          type: [string, 'null']
+          pattern: '^fnd_[0-9A-HJKMNP-TV-Z]{26}$'
+        label:
+          type: string
+          minLength: 1
+          maxLength: 200
+        where:
+          type: [string, 'null']
+          maxLength: 200
+    BotMemoryRevision:
+      type: object
+      additionalProperties: false
+      required: [revision_id, memory_id, version, action, content, expires_at, actor_id, actor_name, note, created_at]
+      properties:
+        revision_id:
+          type: string
+          pattern: '^mrv_[0-9A-HJKMNP-TV-Z]{26}$'
+        memory_id:
+          type: string
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        version:
+          type: integer
+          minimum: 1
+        action:
+          $ref: '#/components/schemas/BotMemoryRevisionAction'
+        content:
+          type: string
+        expires_at:
+          $ref: '../schemas/timestamp.schema.json'
+        actor_id:
+          type: string
+          pattern: '^usr_[0-9A-HJKMNP-TV-Z]{26}$'
+        actor_name:
+          type: string
+        note:
+          type: [string, 'null']
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+    BotMemory:
+      type: object
+      additionalProperties: false
+      required:
+        - memory_id
+        - bot_id
+        - subject_type
+        - subject_id
+        - subject_name
+        - content
+        - provenance
+        - source_kind
+        - source_finding_id
+        - source_proposal_id
+        - source_evidence_refs
+        - status
+        - version
+        - etag
+        - supersedes_memory_id
+        - superseded_by_memory_id
+        - created_by
+        - created_by_name
+        - approved_by
+        - approved_by_name
+        - approved_at
+        - updated_by
+        - updated_by_name
+        - revoked_by
+        - revoked_by_name
+        - revoked_at
+        - revoke_reason
+        - expires_at
+        - created_at
+        - updated_at
+      properties:
+        memory_id:
+          type: string
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        bot_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        subject_type:
+          $ref: '#/components/schemas/MemorySubjectType'
+        subject_id:
+          type: string
+          pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        subject_name:
+          type: string
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+        provenance:
+          $ref: '../schemas/provenance.schema.json'
+        source_kind:
+          $ref: '#/components/schemas/BotMemorySourceKind'
+        source_finding_id:
+          type: [string, 'null']
+          pattern: '^fnd_[0-9A-HJKMNP-TV-Z]{26}$'
+        source_proposal_id:
+          type: [string, 'null']
+          pattern: '^mpr_[0-9A-HJKMNP-TV-Z]{26}$'
+        source_evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryEvidenceRef'
+        status:
+          $ref: '#/components/schemas/BotMemoryStatus'
+        version:
+          type: integer
+          minimum: 1
+        etag:
+          type: string
+        supersedes_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        superseded_by_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        created_by:
+          type: string
+        created_by_name:
+          type: string
+        approved_by:
+          type: string
+          pattern: '^usr_[0-9A-HJKMNP-TV-Z]{26}$'
+        approved_by_name:
+          type: string
+        approved_at:
+          $ref: '../schemas/timestamp.schema.json'
+        updated_by:
+          type: string
+          pattern: '^usr_[0-9A-HJKMNP-TV-Z]{26}$'
+        updated_by_name:
+          type: string
+        revoked_by:
+          type: [string, 'null']
+          pattern: '^usr_[0-9A-HJKMNP-TV-Z]{26}$'
+        revoked_by_name:
+          type: [string, 'null']
+        revoked_at:
+          anyOf:
+            - {$ref: '../schemas/timestamp.schema.json'}
+            - {type: 'null'}
+        revoke_reason:
+          type: [string, 'null']
+        expires_at:
+          $ref: '../schemas/timestamp.schema.json'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        updated_at:
+          $ref: '../schemas/timestamp.schema.json'
+    BotMemoryDetail:
+      allOf:
+        - $ref: '#/components/schemas/BotMemory'
+        - type: object
+          required: [revisions]
+          properties:
+            revisions:
+              type: array
+              items:
+                $ref: '#/components/schemas/BotMemoryRevision'
+    BotMemoryListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BotMemory'
+        next_cursor:
+          type: [string, 'null']
+    CreateBotMemoryRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_type, subject_id, content]
+      properties:
+        subject_type:
+          $ref: '#/components/schemas/MemorySubjectType'
+        subject_id:
+          type: string
+          pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+        ttl_days:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 365
+        supersedes_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+    UpdateBotMemoryRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+        ttl_days:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 365
+        note:
+          type: [string, 'null']
+          maxLength: 300
+    RevokeBotMemoryRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: [string, 'null']
+          maxLength: 300
+    MemoryProposal:
+      type: object
+      additionalProperties: false
+      required:
+        - proposal_id
+        - bot_id
+        - subject_type
+        - subject_id
+        - subject_name
+        - content
+        - provenance
+        - source_kind
+        - source_finding_id
+        - source_job_id
+        - source_attempt
+        - source_evidence_refs
+        - supersedes_memory_id
+        - proposed_ttl_days
+        - status
+        - version
+        - etag
+        - proposed_by_type
+        - proposed_by_id
+        - proposed_by_name
+        - reviewed_by
+        - reviewed_by_name
+        - reviewed_at
+        - decision_note
+        - approved_memory_id
+        - expires_at
+        - created_at
+        - updated_at
+      properties:
+        proposal_id:
+          type: string
+          pattern: '^mpr_[0-9A-HJKMNP-TV-Z]{26}$'
+        bot_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        subject_type:
+          $ref: '#/components/schemas/MemorySubjectType'
+        subject_id:
+          type: string
+          pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        subject_name:
+          type: string
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+        provenance:
+          $ref: '../schemas/provenance.schema.json'
+        source_kind:
+          $ref: '#/components/schemas/MemoryProposalSourceKind'
+        source_finding_id:
+          type: [string, 'null']
+          pattern: '^fnd_[0-9A-HJKMNP-TV-Z]{26}$'
+        source_job_id:
+          type: [string, 'null']
+          pattern: '^job_[0-9A-HJKMNP-TV-Z]{26}$'
+        source_attempt:
+          type: [integer, 'null']
+          minimum: 1
+        source_evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryEvidenceRef'
+        supersedes_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        proposed_ttl_days:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 365
+        status:
+          $ref: '#/components/schemas/MemoryProposalStatus'
+        version:
+          type: integer
+          minimum: 1
+        etag:
+          type: string
+        proposed_by_type:
+          type: string
+          enum: [user, bot]
+        proposed_by_id:
+          type: string
+        proposed_by_name:
+          type: string
+        reviewed_by:
+          type: [string, 'null']
+          pattern: '^usr_[0-9A-HJKMNP-TV-Z]{26}$'
+        reviewed_by_name:
+          type: [string, 'null']
+        reviewed_at:
+          anyOf:
+            - {$ref: '../schemas/timestamp.schema.json'}
+            - {type: 'null'}
+        decision_note:
+          type: [string, 'null']
+        approved_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+        expires_at:
+          $ref: '../schemas/timestamp.schema.json'
+        created_at:
+          $ref: '../schemas/timestamp.schema.json'
+        updated_at:
+          $ref: '../schemas/timestamp.schema.json'
+    MemoryProposalListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryProposal'
+        next_cursor:
+          type: [string, 'null']
+    CreateMemoryProposalRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_type, subject_id, content]
+      properties:
+        subject_type:
+          $ref: '#/components/schemas/MemorySubjectType'
+        subject_id:
+          type: string
+          pattern: '^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$'
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+        ttl_days:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 365
+        supersedes_memory_id:
+          type: [string, 'null']
+          pattern: '^mem_[0-9A-HJKMNP-TV-Z]{26}$'
+    ApproveMemoryProposalRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ttl_days:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 365
+        note:
+          type: [string, 'null']
+          maxLength: 300
+    RejectMemoryProposalRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        note:
+          type: [string, 'null']
+          maxLength: 300
+    MemoryProposalDecisionResponse:
+      type: object
+      additionalProperties: false
+      required: [proposal, memory]
+      properties:
+        proposal:
+          $ref: '#/components/schemas/MemoryProposal'
+        memory:
+          anyOf:
+            - {$ref: '#/components/schemas/BotMemory'}
+            - {type: 'null'}

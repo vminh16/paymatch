@@ -305,6 +305,26 @@ class QuestionHistoryUserMessage(BaseModel):
     text_trusted: str
 
 
+class QuestionTurnRefKind(StrEnum):
+    invoice = 'invoice'
+    purchase_order = 'purchase_order'
+
+
+class QuestionTurnRef(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    kind: QuestionTurnRefKind
+    id: Annotated[str, Field(pattern='^(inv|po)_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+class Resolution(StrEnum):
+    as_is = 'as_is'
+    resolved = 'resolved'
+    needs_clarification = 'needs_clarification'
+
+
 class Kind(StrEnum):
     daily_summary = 'daily_summary'
     spending_by_vendor = 'spending_by_vendor'
@@ -322,6 +342,24 @@ class ReportSessionContext(BaseModel):
     from_: Annotated[LocalDate, Field(alias='from')]
     to: LocalDate
     user: SessionUserContext
+
+
+class Purpose(StrEnum):
+    bot = 'bot'
+    brief = 'brief'
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    purpose: Purpose
+    primary_model: Annotated[str, Field(min_length=1)]
+    fallback_model: Annotated[str, Field(min_length=1)]
+    max_tokens: Annotated[int, Field(ge=1)]
+    timeout_s: Annotated[int, Field(ge=1)]
+    etag: Annotated[str, Field(min_length=1)]
 
 
 class JobHeartbeatRequest(BaseModel):
@@ -1706,6 +1744,32 @@ class InvoiceExplainInput(BaseModel):
     invoice_id: Annotated[str, Field(pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$')]
 
 
+class BotMemoryInput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+
+
+class SubjectType(StrEnum):
+    vendor = 'vendor'
+    store = 'store'
+
+
+class BotMemoryReference(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    memory_id: Annotated[str, Field(pattern='^mem_[0-9A-HJKMNP-TV-Z]{26}$')]
+    bot_id: Annotated[str, Field(max_length=64, min_length=1)]
+    subject_type: SubjectType
+    subject_id: Annotated[str, Field(pattern='^(ven|sto)_[0-9A-HJKMNP-TV-Z]{26}$')]
+    content: Annotated[str, Field(max_length=500, min_length=1)]
+    provenance: Literal['untrusted']
+    expires_at: Timestamp
+
+
 class QuestionReasonLabel(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2360,6 +2424,77 @@ class FindingForSupervisor(BaseModel):
     evidence: list[EvidenceRef]
 
 
+class TraceErrorCode(StrEnum):
+    TOOL_NOT_GRANTED = 'TOOL_NOT_GRANTED'
+    TOOL_NOT_GRANTED_LOCAL = 'TOOL_NOT_GRANTED_LOCAL'
+    SKILL_NOT_GRANTED = 'SKILL_NOT_GRANTED'
+    UNKNOWN_TOOL = 'UNKNOWN_TOOL'
+    KILL_SWITCH_ACTIVE = 'KILL_SWITCH_ACTIVE'
+    LEASE_LOST = 'LEASE_LOST'
+    INVALID_INPUT = 'INVALID_INPUT'
+    NOT_FOUND = 'NOT_FOUND'
+    BOT_TIMEOUT = 'BOT_TIMEOUT'
+    BOT_INVALID_OUTPUT = 'BOT_INVALID_OUTPUT'
+    BOT_NOT_RUN = 'BOT_NOT_RUN'
+    BOT_DISABLED = 'BOT_DISABLED'
+    UPSTREAM_TIMEOUT = 'UPSTREAM_TIMEOUT'
+    UPSTREAM_UNAVAILABLE = 'UPSTREAM_UNAVAILABLE'
+    UNTRUSTED_DATA_BLOCKED = 'UNTRUSTED_DATA_BLOCKED'
+    LLM_ERROR = 'LLM_ERROR'
+    RUNTIME_ERROR = 'RUNTIME_ERROR'
+    TOOL_ERROR = 'TOOL_ERROR'
+    UNSUPPORTED_TASK_TYPE = 'UNSUPPORTED_TASK_TYPE'
+
+
+class TraceEventPhase(StrEnum):
+    start = 'start'
+    end = 'end'
+    point = 'point'
+
+
+class TraceSpanKind(StrEnum):
+    supervisor = 'supervisor'
+    bot = 'bot'
+    tool = 'tool'
+    rewrite = 'rewrite'
+    load_skill = 'load_skill'
+
+
+class TraceSpanName(StrEnum):
+    supervisor_run = 'supervisor.run'
+    supervisor_step = 'supervisor.step'
+    bot_run = 'bot.run'
+    tool_invoke = 'tool.invoke'
+    tool_local_denied = 'tool.local_denied'
+    skill_load = 'skill.load'
+    query_rewrite = 'query.rewrite'
+
+
+class TraceEventSource(StrEnum):
+    runtime = 'runtime'
+    runtime_local = 'runtime_local'
+
+
+class TraceSpanStatus(StrEnum):
+    running = 'running'
+    ok = 'ok'
+    error = 'error'
+    denied = 'denied'
+    timeout = 'timeout'
+    invalid_output = 'invalid_output'
+    incomplete = 'incomplete'
+
+
+class TraceSkillUsed(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    skill_id: Annotated[str, Field(max_length=80, min_length=1)]
+    version: Annotated[int, Field(ge=1)]
+    content_sha256: Annotated[str | None, Field(pattern='^[0-9a-f]{64}$')] = None
+
+
 class InvoiceSummary(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2426,6 +2561,8 @@ class BotSessionGrant(BaseModel):
     description: str
     manifest: BotManifest
     skills: list[BotSkillContent]
+    role_md: str | None = None
+    prompt_skills: Annotated[list[BotSkillContent] | None, Field(max_length=32)] = None
     prefetch: list[PrefetchItem]
     capability_token: Annotated[str, Field(min_length=1)]
     token_exp: Timestamp
@@ -2439,6 +2576,10 @@ class QuestionHistoryAssistantMessage(BaseModel):
     role: Literal['assistant']
     message_id: Annotated[str, Field(pattern='^cmg_[0-9A-HJKMNP-TV-Z]{26}$')]
     citations: list[AnswerCitationInput]
+    turn_refs: Annotated[
+        list[QuestionTurnRef] | None,
+        Field(description='Chứng từ theo thứ tự xuất hiện trong nguồn của lượt này.'),
+    ] = None
 
 
 type QuestionHistoryMessage = Annotated[
@@ -2463,17 +2604,37 @@ class QuestionSessionContext(BaseModel):
     invoice_id: Annotated[
         str | None,
         Field(
-            description='`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.',
+            description='Hóa đơn gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.',
             pattern='^inv_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
     purchase_order_id: Annotated[
         str | None,
         Field(
-            description='Đơn nhập hàng của hội thoại; bỏ trường khi người hỏi không còn thấy đơn.',
+            description='Đơn nhập hàng gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.',
             pattern='^po_[0-9A-HJKMNP-TV-Z]{26}$',
         ),
     ] = None
+    resolution: Annotated[
+        Resolution | None,
+        Field(description='Kết quả phân giải do Core xác định trước khi gọi model.'),
+    ] = None
+
+
+class ProfessionalPromptContext(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    revision: Annotated[str, Field(pattern='^sha256:[0-9a-f]{64}$')]
+    safety_frame_md: str
+    business_context_md: str
+    chief_accountant_role_md: str
+    chief_accountant_md: str
+    chief_accountant_question_md: str
+    bot_question_md: str
+    max_skill_loads: Annotated[int, Field(ge=1, le=32)]
+    selected_model_config: ModelConfig | None = None
 
 
 class BotAnswerFactInput(BaseModel):
@@ -2785,6 +2946,14 @@ class InvoiceSearchOutput(BaseModel):
     by_status: list[InvoiceSearchStatusTotal]
 
 
+class BotMemoryOutput(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    memories: list[BotMemoryReference]
+
+
 class InvoiceExplainOutput(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2792,6 +2961,49 @@ class InvoiceExplainOutput(BaseModel):
     )
     invoice: InvoiceSummary
     findings: list[QuestionFinding]
+
+
+class JobTraceEventItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    event_id: Annotated[str, Field(max_length=80, min_length=1)]
+    span_id: Annotated[str, Field(max_length=80, min_length=1)]
+    parent_span_id: Annotated[str | None, Field(max_length=80)] = None
+    phase: TraceEventPhase
+    kind: TraceSpanKind
+    name: TraceSpanName
+    source: TraceEventSource
+    bot_id: Annotated[str | None, Field(max_length=64)] = None
+    bot_version: Annotated[int | None, Field(ge=1)] = None
+    tool_id: Annotated[str | None, Field(max_length=64)] = None
+    tool_call_id: Annotated[
+        str | None, Field(pattern='^tcl_[0-9A-HJKMNP-TV-Z]{26}$')
+    ] = None
+    correlation_id: Annotated[str | None, Field(max_length=80)] = None
+    model: Annotated[str | None, Field(max_length=128)] = None
+    prompt_hash: Annotated[
+        str | None, Field(pattern='^(sha256:[0-9a-f]{64}|system)$')
+    ] = None
+    skills_used: Annotated[
+        list[TraceSkillUsed] | None, Field(max_length=32, validate_default=True)
+    ] = []
+    status: TraceSpanStatus
+    error_code: TraceErrorCode | None = None
+    provenance: Provenance | None = None
+    at: Timestamp
+    duration_ms: Annotated[int | None, Field(ge=0)] = None
+
+
+class JobTraceEventsRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+        populate_by_name=True,
+    )
+    worker_id: Annotated[str, Field(max_length=128, min_length=1)]
+    attempt: Annotated[int, Field(ge=1)]
+    events: Annotated[list[JobTraceEventItem], Field(max_length=100, min_length=1)]
 
 
 class SupervisorSessionGrant(BaseModel):
@@ -2809,6 +3021,13 @@ class JobSessionResponse(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
+    professional_prompt: ProfessionalPromptContext | None = None
+    memory_proposals_enabled: Annotated[
+        bool | None,
+        Field(
+            description='Cho phép bot điều tra gửi đề xuất ghi nhớ có căn cứ để chờ duyệt.'
+        ),
+    ] = None
     budget: SessionBudget
     supervisor: SupervisorSessionGrant
     bots: list[BotSessionGrant]

@@ -1,4 +1,4 @@
-import type { BotId, InvoiceStatus, Severity } from './types'
+import type { BotId, BotMemoryReference, InvoiceStatus, Severity } from './types'
 
 // Invoice, finding and document shapes the real screens share (docs/05-api/schemas.md).
 
@@ -38,7 +38,7 @@ export type Evidence = {
   anchor?: { line?: number; field?: DocField; document?: true }
 }
 // 'system' = checks core runs itself (ingest, cross alerts), not a bot.
-export type Finding = { finding_id?: string; bot_id: BotId | 'system'; severity: Severity; reason_codes: string[]; evidence: Evidence[]; proposed_pay_on?: string; proposed_channel?: Channel }
+export type Finding = { finding_id?: string; bot_id: BotId | 'system'; severity: Severity; reason_codes: string[]; evidence: Evidence[]; proposed_pay_on?: string; proposed_channel?: Channel; memory_references?: BotMemoryReference[] }
 
 export type JobEvent = { event: 'supervisor.step' | 'supervisor.tool_called' | 'bot.started' | 'bot.tool_called' | 'bot.finished' | 'bot.failed' | 'job.completed'; bot_id?: BotId; tool_id?: string; severity?: Severity; at: string; at_ms: number }
 

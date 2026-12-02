@@ -1,3 +1,4 @@
+import { getMe } from '../api/auth'
 import { BusinessHelp, BusinessTour } from './BusinessHelp'
 import { uploadSourceLabel } from '../lib/upload-metadata'
 import { listStores, listInvoices, toSummary } from '../api/invoices'
@@ -55,6 +56,9 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
   const [pinned, setPinned] = useState<Section | null>(null)
   const closeTimer = useRef<number | undefined>(undefined)
   const shown = hovered ?? pinned
+  const session = readSession()
+  const me = useQuery({ queryKey: ['me'], queryFn: () => getMe(session!), enabled: !!session, retry: false })
+  const canViewMemory = (session?.user.role === 'owner' || session?.user.role === 'accountant') && Array.isArray(me.data?.permissions) && me.data.permissions.includes('bot_memories:read')
   const badge: Partial<Record<Section, number>> = { queue: useInvoiceSummaries().filter(inQueue).length, notifications: useNotifications().filter((n) => n.read_at === null).length }
 
   const hover = (id: Section) => {
@@ -139,7 +143,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
             <div className="flex-1 overflow-y-auto px-2 pb-3">
               {(shown === 'chat' || shown === 'bots') && conversationsLoading && <p role="status" className="p-3 text-sm">Đang tải hội thoại…</p>}
               {(shown === 'chat' || shown === 'bots') && !!conversationsError && <OperationError error={conversationsError} retry={onRefresh ?? (() => {})} />}
-              {(shown === 'chat' || shown === 'bots') && <ChatPanel emptyConfirmed={!conversationsLoading && !conversationsError} conversations={conversations} activeId={activeId} activeBot={activeBot} onOpen={open} />}
+              {(shown === 'chat' || shown === 'bots') && <ChatPanel emptyConfirmed={!conversationsLoading && !conversationsError} conversations={conversations} activeId={activeId} activeBot={activeBot} onOpen={open} onOpenMemory={canViewMemory ? (botId) => showPane({ kind: 'bot_memory', botId }) : undefined} />}
               {shown === 'queue' && <QueuePanel onOpen={open} onPane={showPane} />}
               {shown === 'cashflow' && <CashflowPanel onPane={showPane} onOpen={open} />}
               {shown === 'purchasing' && <PurchasingPanel onPane={showPane} />}
@@ -193,7 +197,7 @@ function Row({ invoiceId, onClick, active, leading, title, meta, sub, children, 
 
 const Label = ({ children }: { children: ReactNode }) => <h3 className="px-2.5 pt-4 pb-1 text-xs font-medium text-muted">{children}</h3>
 
-function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed }: { emptyConfirmed: boolean; conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (t: ChatTarget) => void }) {
+function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed, onOpenMemory }: { emptyConfirmed: boolean; conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (t: ChatTarget) => void; onOpenMemory?: (botId: string) => void }) {
   const [query, setQuery] = useState('')
   const clock = useBusinessClock().data
   const now = clock ? new Date(clock.now) : undefined
@@ -225,7 +229,7 @@ function ChatPanel({ conversations, activeId, activeBot, onOpen, emptyConfirmed 
               title={name}
               meta={latest && shortTime(latest.updated_at, now)}
               sub={latest?.title || role}
-            /></ul><p className="px-3 pb-1 text-xs text-muted">Để làm gì <BusinessHelp concept="bot" description={role} /></p></li>
+            /></ul><p className="flex items-center gap-2 px-3 pb-1 text-xs text-muted"><span>Để làm gì <BusinessHelp concept="bot" description={role} /></span>{onOpenMemory && id !== CHIEF && <button type="button" onClick={() => onOpenMemory(id)} aria-label={`Quản lý ghi nhớ của ${name}`} className="ml-auto font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink">Ghi nhớ</button>}</p></li>
           )
         })}
       </ul>

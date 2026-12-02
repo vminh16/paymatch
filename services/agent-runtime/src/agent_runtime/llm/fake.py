@@ -27,11 +27,11 @@ def infer_agent_id(messages: Sequence[LLMMessage]) -> str:
     """Identify which agent ('chief-accountant' or '<bot_id>') owns the system prompt."""
     for msg in messages:
         if msg.role == "system":
-            if _SUPERVISOR_MARKER in msg.content:
-                return "chief-accountant"
             match = _BOT_ROLE_RE.search(msg.content)
             if match:
                 return match.group(1)
+            if _SUPERVISOR_MARKER in msg.content:
+                return "chief-accountant"
     return "default"
 
 

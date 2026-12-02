@@ -26,10 +26,11 @@ AGENT = {"X-Service-Key": AGENT_KEY}
 
 
 @pytest.fixture
-def chat(seeded_db, merchant_db, fixed_clock):
+def chat(seeded_db, merchant_db, fixed_clock, request):
     identity = FakeIdentityProvider()
     merchant = TestClient(create_merchant_app(
-        CoreSettings(database_url=merchant_db.dsn), db=merchant_db, sim_world=StubSim(),
+        CoreSettings(database_url=merchant_db.dsn, question_context_enabled=getattr(request, "param", False)),
+        db=merchant_db, sim_world=StubSim(),
         gate_client=StubGate(db=seeded_db), jwks_verifier=StaticJwksVerifier(identity.jwks()), clock=fixed_clock,
     ))
     internal, _ = _make_client(seeded_db, fixed_clock)
@@ -105,6 +106,61 @@ def _detail(chat, role, conversation_id):
     response = chat["m"].get(f"/m/conversations/{conversation_id}", headers=chat["h"][role])
     assert response.status_code == 200, response.text
     return merchant_models.ConversationDetail.model_validate(response.json())
+
+
+def _invoke(chat, session, tool_id, inputs):
+    token = session["supervisor"]["capability_token"]
+    return chat["i"].post(
+        f"/internal/tools/{tool_id}:invoke",
+        json={"input": inputs}, headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("chat", [True], indirect=True)
+def test_follow_up_reloads_and_rechecks_scope_and_tool_evidence(chat):
+    role = "store_manager"
+    conversation = _open(chat, role)
+    first = _ask(chat, role, conversation, "Tra hóa đơn của quán tôi")
+    _claim(chat)
+    session = _session(chat, first["job_id"])
+    assert session["context"]["resolution"] == "as_is"
+    result = _invoke(chat, session, "invoice_search", {})
+    assert result.status_code == 200 and result.json()["error"] is None, result.text
+    search = result.json()
+    assert [item["invoice_id"] for item in search["data"]["items"]] == [chat["own_invoice"]]
+    assert _complete(chat, first["job_id"], {
+        "text": "Đã tìm thấy hóa đơn.",
+        "citations": [{"tool_call_id": search["evidence_ref"], "values": [chat["own_invoice"]]}],
+        "proposed_actions": [],
+    }).status_code == 200
+    assert _detail(chat, role, conversation).messages[-1].citations
+    next_turn = _ask(chat, role, conversation, "Vậy hóa đơn đó còn thiếu gì?")
+    _claim(chat)
+    session = _session(chat, next_turn["job_id"])
+    context = internal_models.QuestionSessionContext.model_validate(session["context"])
+    assert context.resolution == "resolved" and context.invoice_id == chat["own_invoice"]
+    assert context.messages[-2].turn_refs[0].id == chat["own_invoice"]
+    result = _invoke(chat, session, "invoice_explain", {"invoice_id": chat["own_invoice"]})
+    assert result.status_code == 200 and result.json()["error"] is None, result.text
+    assert result.json()["evidence_ref"] != search["evidence_ref"]
+    assert _invoke(chat, session, "invoice_explain", {"invoice_id": chat["other_invoice"]}).json()["error"]["code"] == "NOT_FOUND"
+
+    with chat["db"].connect() as conn:
+        conn.execute("UPDATE core.users SET store_ids = %s WHERE user_id = %s", ([OTHER_STORE], MANAGER_A))
+    stale = _invoke(chat, session, "invoice_explain", {"invoice_id": chat["own_invoice"]})
+    assert stale.status_code == 403
+    assert _session(chat, next_turn["job_id"])["context"]["resolution"] == "needs_clarification"
+    completed = _complete(chat, next_turn["job_id"], {
+        "text": "Không được phát dữ liệu này.",
+        "citations": [{"tool_call_id": result.json()["evidence_ref"], "values": [chat["own_invoice"]]}],
+        "proposed_actions": [],
+    })
+    assert completed.status_code == 200, completed.text
+    messages = _detail(chat, role, conversation).messages
+    assert not messages[1].citations and not messages[-1].citations
+    assert "Không được phát" not in messages[-1].text
+    assert chat["m"].get(f"/m/jobs/{next_turn['job_id']}/events", headers=chat["h"][role]).status_code == 404
 
 
 @pytest.mark.db

@@ -27,3 +27,5 @@ class RuntimeConfig:
     tool_invoke_max_retries_5xx: int = TOOL_INVOKE_MAX_RETRIES_5XX
     default_brief_model: str = "unconfigured-brief-model"
     poll_interval_s: float = 1.0
+    trace_events_enabled: bool = False
+    trace_events_timeout_s: float = 1.0

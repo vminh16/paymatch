@@ -430,6 +430,7 @@ def serialize_finding(row: dict[str, Any], *, approval_method: str | None = None
         "bot_version": row["bot_version"],
         "skill_version": row["skill_version"],
         "prompt_hash": row["prompt_hash"],
+        **({"skills_used": row["skills_used"]} if row.get("skills_used") else {}),
         "severity": row["severity"],
         "severity_reported": row["severity_reported"],
         "reason_codes": list(row["reason_codes"]),

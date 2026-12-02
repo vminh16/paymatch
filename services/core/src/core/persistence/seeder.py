@@ -58,6 +58,10 @@ def truncate_all(conn: psycopg.Connection) -> None:
             core.bot_answers,
             core.findings,
             core.tool_calls,
+            core.job_trace_event_receipts,
+            core.job_trace_spans,
+            core.job_tool_events,
+            core.job_attempts,
             core.jobs,
             core.utility_readings,
             core.utility_accounts,
@@ -89,6 +93,7 @@ def truncate_all(conn: psycopg.Connection) -> None:
             control.staff_roles,
             control.staff_users,
             control.tools,
+            risk.trace_access_log,
             risk.evidence_document_grants,
             risk.access_log,
             risk.cross_alert_metadata,
@@ -538,7 +543,7 @@ def load_core_seed(
                     """
                     INSERT INTO control.tool_grants (grant_id, tenant_id, tool_id, enabled)
                     VALUES (%s, %s, %s, TRUE)
-                    ON CONFLICT (tenant_id, tool_id) DO UPDATE SET enabled = TRUE
+                    ON CONFLICT (tenant_id, tool_id) DO NOTHING
                     """,
                     (new_id("grt"), tid, tool_id),
                 )

@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal as PyDecimal, InvalidOperation
 from typing import Any, get_args, get_origin
 
-from paymatch_contracts import internal as internal_models
+from paymatch_contracts import MemoryProposalInput, internal as internal_models
 from paymatch_contracts.internal import (
     BriefSubmission,
     EvidenceRef,
@@ -39,7 +39,7 @@ from .models import BotFindingOutput, RecordedToolCall, SupervisorBriefOutput
 # Supervisor must NEVER hold tools returning untrusted seller/vendor free text
 # (docs/03-agents/agent-runtime.md §4 #3, docs/05-api/internal-api.md §1).
 SUPERVISOR_FORBIDDEN_TOOLS: frozenset[str] = frozenset(
-    {"inbox", "chat_messages", "invoices"}
+    {"inbox", "chat_messages", "invoices", "bot_memory"}
 )
 
 # Safe supervisor error code allowlist (contract Problem.code ∪ ToolResultError.code ∪ runtime constants)
@@ -136,7 +136,7 @@ RED_CODE_BACKING_TOOLS: dict[ReasonCode, frozenset[str]] = {
 _MST_INACTIVE_STATUS_CODES: frozenset[str] = frozenset({"01", "03", "05", "06", "07"})
 
 _DELIMITER_TAG_RE = re.compile(
-    r"</?(?:tool_result|untrusted_data|system_instruction|system|assistant)\b[^>]*>",
+    r"</?(?:tool_result|untrusted_data|system_instruction|system|assistant|skill|memory)\b[^>]*>",
     flags=re.IGNORECASE,
 )
 
@@ -360,7 +360,7 @@ def parse_json_object(raw_text: str) -> dict[str, Any]:
     return loaded
 
 
-def bot_output_json_schema(bot_id: str) -> dict[str, Any]:
+def bot_output_json_schema(bot_id: str, *, memory_proposals_enabled: bool = False) -> dict[str, Any]:
     """Strict JSON schema of `BotFindingOutput` for one bot, sent as the LLM response_format.
 
     Narrows `reason_codes` to the codes this bot owns (+ CUSTOM for tool errors) so the model cannot
@@ -388,13 +388,27 @@ def bot_output_json_schema(bot_id: str) -> dict[str, Any]:
         "proposed_channel": {"type": ["string", "null"], "enum": [*(c.value for c in internal_models.Channel1), None]},
         "proposed_pay_on": {"type": ["string", "null"], "pattern": r"^\d{4}-\d{2}-\d{2}$"},
     }
-    return {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+    schema = {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
+    if memory_proposals_enabled:
+        proposal_schema = MemoryProposalInput.model_json_schema()
+        schema["$defs"] = proposal_schema.pop("$defs", {})
+        props["memory_proposals"] = {"type": "array", "maxItems": 3, "items": proposal_schema}
+        schema["required"].append("memory_proposals")
+    return schema
 
 
-def parse_bot_finding_output(raw_text: str) -> BotFindingOutput:
+def parse_bot_finding_output(raw_text: str, *, memory_proposals_enabled: bool = False) -> BotFindingOutput:
     """Strictly parse and validate specialist bot JSON output."""
     obj = parse_json_object(raw_text)
-    return BotFindingOutput.model_validate(obj)
+    candidates = obj.pop("memory_proposals", None)
+    finding = BotFindingOutput.model_validate(obj)
+    if memory_proposals_enabled and isinstance(candidates, list):
+        for candidate in candidates[:3]:
+            try:
+                finding.memory_proposals.append(MemoryProposalInput.model_validate(candidate))
+            except ValidationError:
+                continue
+    return finding
 
 
 def parse_supervisor_brief_output(raw_text: str) -> SupervisorBriefOutput:
@@ -454,6 +468,7 @@ def enforce_error_yellow_floor(
         provenance=output.provenance,
         proposed_channel=output.proposed_channel,
         proposed_pay_on=output.proposed_pay_on,
+        memory_proposals=output.memory_proposals,
     )
 
 
@@ -811,6 +826,7 @@ def build_finding_submission(
             else None
         ),
         proposed_pay_on=guarded.proposed_pay_on,
+        memory_proposals=guarded.memory_proposals or None,
     )
 
 

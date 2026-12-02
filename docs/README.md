@@ -11,6 +11,7 @@ Phòng kế toán ảo gồm nhiều AI agent chuyên môn hóa theo nghề, h�
 | [02-architecture/data-model.md](02-architecture/data-model.md) | Schema DB, bảng chính, những gì không lưu trong Postgres |
 | [02-architecture/payment-gate.md](02-architecture/payment-gate.md) | Ba lớp luật, mandate, approval gắn intent, payment intent hai pha, API |
 | [02-architecture/repo-and-testing.md](02-architecture/repo-and-testing.md) | Cấu trúc repo, phân công, chiến lược test, test bất biến, scale |
+| [02-architecture/phase2-agent-runtime-console.md](02-architecture/phase2-agent-runtime-console.md) | Đề xuất Phase 2 về chuyên môn agent, ngữ cảnh chat, memory và Console |
 | [03-agents/agent-roster.md](03-agents/agent-roster.md) | Kế toán trưởng điều phối + 6 agent chuyên môn: vai, checklist, tool, giới hạn quyền |
 | [03-agents/agent-runtime.md](03-agents/agent-runtime.md) | Agent điều phối ReAct theo loại việc, rào chắn code, Finding, mã lý do, LangGraph |
 | [03-agents/tools.md](03-agents/tools.md) | Tool nằm ở đâu, đường gọi, nguyên tắc, danh mục tool v1 |

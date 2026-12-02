@@ -1,7 +1,7 @@
 """Question tools through the real HTTP app, with only DB and external ports replaced."""
 
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +13,7 @@ from core.shared.clock import FixedClock
 from core.shared.config import CoreSettings
 from core.shared.ids import new_id
 from core.shared.jwt_tokens import Ed25519KeyManager
+from core.tools.domain.registry import V1_TOOL_SPECS
 
 pytestmark = pytest.mark.anyio
 
@@ -26,10 +27,13 @@ class ToolDatabase:
             task_type="question",
             attempt=1,
             worker_id="worker",
+            lease_expires_at=datetime.now(timezone.utc) + timedelta(seconds=120),
             subject={"user": {"role": "owner", "store_ids": []}},
         )
         self.invoices = []
         self.calls = []
+        self.tool_grants = dict.fromkeys(V1_TOOL_SPECS, 1)
+        self.pinned_tool_grants = None
         self.query = lambda sql, params: []
 
     def connect(self, **kwargs):
@@ -46,6 +50,21 @@ class ToolDatabase:
             rows = [self.job]
         elif "FROM control.policies" in sql and "kill_switch" in sql:
             pass
+        elif sql.startswith("SELECT tool_id, version FROM control.tool_grants"):
+            rows = [{"tool_id": tool, "version": version} for tool, version in self.tool_grants.items()]
+        elif sql.startswith("SELECT tool_grant_versions FROM core.job_attempts"):
+            rows = [{"tool_grant_versions": self.pinned_tool_grants}]
+        elif sql.startswith("UPDATE core.job_attempts SET tool_grant_versions"):
+            if self.pinned_tool_grants is None:
+                self.pinned_tool_grants = params[0].obj
+        elif sql.startswith("SELECT g.tool_id FROM control.tool_grants"):
+            rows = [{"tool_id": tool} for tool, version in self.tool_grants.items() if version == 1]
+        elif sql.startswith("SELECT control.lock_tool_grant_version"):
+            rows = [{"version": self.tool_grants.get(params[1])}]
+        elif sql.startswith("SELECT d.enabled AND NOT d.archived"):
+            rows = [{"enabled": True}]
+        elif sql.startswith("SELECT core.record_gateway_tool_event"):
+            rows = [{"recorded": True}]
         elif sql.startswith("INSERT INTO core.tool_calls"):
             self.calls.append(
                 dict(
@@ -53,6 +72,7 @@ class ToolDatabase:
                     tool_id=params[5],
                     output=params[7].obj,
                     provenance=params[8],
+                    error=params[9].obj if params[9] else None,
                 )
             )
         elif sql.startswith("SELECT tool_call_id, tool_id, output"):
@@ -697,21 +717,17 @@ async def test_question_completion_stores_vietnamese_display_without_losing_cita
     db.job["subject"].update(message_id=new_id("cmg"), conversation_id=new_id("cnv"))
     tcl = new_id("tcl")
     stored = []
+    db.calls.append({
+        "tool_call_id": tcl,
+        "tool_id": "invoice_search",
+        "provenance": "trusted",
+        "error": None,
+        "output": {"total_vnd": 7333333, "symbol": "1C26TTN", "number": "00001425", "status": "blocked"},
+    })
 
     def query(sql, params):
         if "lookup_job_tenant" in sql:
             return [{"tenant_id": db.tenant}]
-        if sql.startswith("SELECT tool_call_id, output"):
-            return [
-                dict(
-                    tool_call_id=tcl,
-                    output={
-                        "total_vnd": 7333333,
-                        "symbol": "1C26TTN",
-                        "number": "00001425",
-                    },
-                )
-            ]
         if "SELECT v.bot_id, v.manifest" in sql:
             return [dict(bot_id="procurement", manifest={"name": "Kiểm soát mua hàng"})]
         if sql.startswith("UPDATE core.conversation_messages"):
@@ -1083,11 +1099,10 @@ async def test_only_visible_order_sessions_gain_trusted_document_tools(tool_http
     db, _, _, client, _, _ = tool_http
     store, po = new_id('sto'), new_id('po')
     tools = {'purchase_orders', 'goods_receipts', 'payables_ledger', 'invoices', 'invoice_search'}
+    db.tool_grants = dict.fromkeys(tools, 1)
     def query(sql, params):
         if 'lookup_job_tenant' in sql:
             return [{'tenant_id': db.tenant}]
-        if sql.startswith('SELECT tool_id FROM control.tool_grants'):
-            return [{'tool_id': t} for t in tools]
         if sql.startswith('SELECT store_id FROM core.purchase_orders'):
             return [{'store_id': store}]
         return []

@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from core.merchant.application.order_context import purchase_order_visible
+from core.merchant.application.agent_memory import memory_references
 from core.merchant.application.digest_queries import compute_daily_digest
 from core.merchant.application.serializers import (
     build_full_invoice,
@@ -60,6 +61,8 @@ class ToolContext:
     bot_id: str
     invoice_id: str | None
     store_ids: list[str] | None
+    purchase_order_id: str | None = None
+    enforce_invoice_focus: bool = False
 
 
 def _get_invoice(conn: psycopg.Connection, tenant_id: str, invoice_id: str | None) -> dict[str, Any] | None:
@@ -198,6 +201,7 @@ def invoke_tool(
     requested_invoice_id: str | None = None,
     gate_eval_budget_seconds: float = 3.5,
     gate_eval_max_concurrency: int = 8,
+    memory_limit: int = 5,
 ) -> dict[str, Any]:
     """Validate input, execute read-only tool handler, record tool_calls row, and return ToolResult."""
     spec = V1_TOOL_SPECS.get(tool_id)
@@ -240,6 +244,7 @@ def invoke_tool(
             utility_outlier_ratio=utility_outlier_ratio,
             gate_eval_budget_seconds=gate_eval_budget_seconds,
             gate_eval_max_concurrency=gate_eval_max_concurrency,
+            memory_limit=memory_limit,
         )
     except UpstreamToolError as exc:
         # B1: preserve confirmed partial hits (e.g. SIMO listed=True before a later indicator errored)
@@ -292,11 +297,29 @@ def _dispatch_tool(
     utility_outlier_ratio: Decimal = Decimal("1.5"),
     gate_eval_budget_seconds: float = 3.5,
     gate_eval_max_concurrency: int = 8,
+    memory_limit: int = 5,
 ) -> dict[str, Any]:
     tid = ctx.tenant_id
     inv = _get_invoice(conn, tid, ctx.invoice_id)
+    if tool_id == "bot_memory":
+        subject = inv
+        if ctx.purchase_order_id:
+            subject = conn.execute(
+                "SELECT vendor_id, store_id FROM core.purchase_orders WHERE tenant_id = %s AND purchase_order_id = %s",
+                (tid, ctx.purchase_order_id),
+            ).fetchone()
+        if not subject or (ctx.store_ids is not None and subject["store_id"] not in ctx.store_ids):
+            return {"memories": []}
+        return {"memories": memory_references(
+            conn, tenant_id=tid, bot_ids=[ctx.bot_id], vendor_id=subject["vendor_id"], store_id=subject["store_id"],
+            allowed_stores=ctx.store_ids, now=clock.now(), limit=memory_limit,
+        )}
     is_investigation = ctx.invoice_id is not None
     po_id = inp.get("purchase_order_id")
+    if ctx.purchase_order_id and tool_id in {"purchase_orders", "goods_receipts", "payables_ledger", "invoices"}:
+        if po_id and po_id != ctx.purchase_order_id:
+            raise UpstreamToolError("NOT_FOUND", "Purchase order not found.")
+        po_id = ctx.purchase_order_id
     if is_investigation and tool_id in {"invoices", "payables_ledger"}:
         po_id = None
     if not is_investigation and po_id and tool_id in {"purchase_orders", "goods_receipts", "payables_ledger", "invoices"}:
@@ -1313,6 +1336,8 @@ def _dispatch_tool(
         return search_invoices(conn, tenant_id=tid, store_ids=ctx.store_ids, inp=inp)
 
     if tool_id == "invoice_explain":
+        if ctx.enforce_invoice_focus and inp["invoice_id"] != ctx.invoice_id:
+            raise UpstreamToolError("NOT_FOUND", "Invoice not found.")
         target = _get_invoice(conn, tid, inp["invoice_id"])
         if target is None or (ctx.store_ids is not None and target.get("store_id") not in ctx.store_ids):
             raise UpstreamToolError("NOT_FOUND", "Invoice not found.")

@@ -1,19 +1,19 @@
-import { Bell, ClipboardList, FileSearch, FolderOpen, Home, LogOut, Menu, Network, Power, Search, ShieldAlert, type LucideIcon } from 'lucide-react'
+import { Activity, Bell, ClipboardList, FileSearch, FolderOpen, Home, KeyRound, LogOut, Menu, Network, Power, Search, ShieldAlert, type LucideIcon } from 'lucide-react'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useConsoleData } from './api/store'
 import { hasRole, type StaffRole, type StaffSession } from './api/types'
 import { cn } from './lib/cn'
 import { alertTitle, persona } from './lib/labels'
 
-export type Page = 'home' | 'alerts' | 'cases' | 'cross' | 'kill' | 'evidence' | 'access'
+export type Page = 'home' | 'alerts' | 'cases' | 'cross' | 'kill' | 'evidence' | 'access' | 'traces' | 'tool-grants'
 export type Route = { page: Page; id?: string }
 
-// C1-C3 scope (30/11 decision): Platform (§6) and Incidents (§7) remain hidden until backed.
 type NavItem = { page: Page; label: string; icon: LucideIcon; roles: StaffRole[]; hint: string }
 const ALL: StaffRole[] = ['risk_analyst', 'risk_lead', 'support_agent', 'platform_admin']
 const RISK: StaffRole[] = ['risk_analyst', 'risk_lead']
 const EVIDENCE: StaffRole[] = ['support_agent', 'risk_lead']
 const ACCESS_LOG: StaffRole[] = ['risk_lead', 'platform_admin']
+const TRACES: StaffRole[] = ['platform_admin', 'risk_lead']
 export const NAV: { group: string | null; items: NavItem[] }[] = [
   { group: null, items: [{ page: 'home', label: 'Việc của tôi', icon: Home, roles: ALL, hint: 'Mọi việc đang chờ bạn, gấp nhất lên đầu' }] },
   {
@@ -30,6 +30,13 @@ export const NAV: { group: string | null; items: NavItem[] }[] = [
     items: [
       { page: 'evidence', label: 'Tra bằng chứng', icon: FileSearch, roles: EVIDENCE, hint: 'Tra chuỗi chứng từ theo mã ticket khiếu nại (che thông tin cá nhân, tự ghi nhật ký)' },
       { page: 'access', label: 'Nhật ký truy cập', icon: ClipboardList, roles: ACCESS_LOG, hint: 'Theo dõi mọi lượt tra bằng chứng CSKH theo mã ticket và người thực hiện' },
+    ],
+  },
+  {
+    group: 'Vận hành agent',
+    items: [
+      { page: 'traces', label: 'Truy vết agent', icon: Activity, roles: TRACES, hint: 'Xem chỉ đọc từng lượt chạy, bot, phiên bản và lượt gọi/từ chối công cụ theo job' },
+      { page: 'tool-grants', label: 'Quyền công cụ', icon: KeyRound, roles: TRACES, hint: 'Xem quyền công cụ và lịch sử thay đổi theo chuỗi' },
     ],
   },
 ]
@@ -147,7 +154,14 @@ function GlobalSearch() {
     ...(ok('alerts') && alerts.data ? alerts.data.map((x) => ({ label: alertTitle(x), hint: 'Cảnh báo', to: { page: 'alerts' as Page, id: x.alert_id } })) : []),
     ...(ok('cases') && cases.data ? cases.data.map((x) => ({ label: x.summary, hint: 'Hồ sơ', to: { page: 'cases' as Page, id: x.case_id } })) : []),
   ]
-  const hits = q.trim() ? all.filter((x) => x.label.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 7) : []
+  const trimmed = q.trim()
+  const directJobHit: { label: string; hint: string; to: Route }[] =
+    ok('traces') && /^job_[0-9A-HJKMNP-TV-Z]{26}$/.test(trimmed)
+      ? [{ label: `Mở truy vết job ${trimmed.slice(0, 14)}…`, hint: 'Truy vết', to: { page: 'traces', id: trimmed } }]
+      : []
+  const hits = trimmed
+    ? [...directJobHit, ...all.filter((x) => x.label.toLowerCase().includes(trimmed.toLowerCase()))].slice(0, 7)
+    : []
   const pick = (to: Route) => { go(to); setQ(''); setOpen(false); box.current?.blur() }
   return (
     <div className="relative ml-4 hidden max-w-[560px] flex-1 md:block">

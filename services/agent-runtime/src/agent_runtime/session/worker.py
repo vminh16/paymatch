@@ -20,11 +20,12 @@ from paymatch_contracts.schemas.model_config_schema import ModelConfig, Purpose
 
 from agent_runtime.domain.budgets import RuntimeConfig
 from agent_runtime.domain.models import JobRunOutcome
-from agent_runtime.llm.port import LLM, LLMError
+from agent_runtime.llm.port import ConfigurableLLM, LLM, LLMError
 from agent_runtime.plugins.loader import RuntimePrompts, load_runtime_prompts
 from agent_runtime.session.heartbeat import HeartbeatManager
 from agent_runtime.session.port import InternalApiClient, InternalApiError, LeaseLostError
 from agent_runtime.session.token_store import TokenStore
+from agent_runtime.session.tracing import TraceEmitter
 from agent_runtime.supervisor.graph import QuestionRunResult, SupervisorRunner
 
 logger = logging.getLogger(__name__)
@@ -144,17 +145,35 @@ class AgentWorker:
             except (InternalApiError, httpx.HTTPError) as exc:
                 logger.warning("Progress event delivery failed for job %s: %s", claimed.job_id, exc)
 
+        trace = (
+            TraceEmitter(
+                api=self._api,
+                job_id=claimed.job_id,
+                worker_id=self._config.worker_id,
+                attempt=claimed.attempt,
+                timeout_s=self._config.trace_events_timeout_s,
+            )
+            if self._config.trace_events_enabled
+            else None
+        )
+
+        pinned_model = session.professional_prompt and session.professional_prompt.selected_model_config
+        llm = self._llm
+        if pinned_model and isinstance(llm, ConfigurableLLM):
+            llm = llm.with_model_config(pinned_model)
+
         supervisor = SupervisorRunner(
             api=self._api,
-            llm=self._llm,
+            llm=llm,
             safety_frame=self._prompts.safety_frame,
             chief_accountant_prompt=self._prompts.chief_accountant,
-            brief_model_name=self._brief_model_name(),
+            brief_model_name=pinned_model.primary_model if pinned_model else self._brief_model_name(),
             question_prompt=self._prompts.chief_accountant_question,
             bot_question_prompt=self._prompts.bot_question,
             bot_max_steps=self._config.bot_max_steps,
             bot_timeout_s=self._config.bot_timeout_s,
             on_progress=_send_progress,
+            trace=trace,
         )
 
         run = supervisor.run_question if claimed.task_type == TaskType.question else supervisor.run_investigation

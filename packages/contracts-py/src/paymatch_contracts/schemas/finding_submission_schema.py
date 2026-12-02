@@ -10,9 +10,11 @@ from . import (
     channel_schema,
     evidence_ref_schema,
     local_date_schema,
+    memory_proposal_input_schema,
     provenance_schema,
     reason_code_schema,
     severity_schema,
+    trace_skill_used_schema,
 )
 
 
@@ -24,6 +26,13 @@ class FindingSubmission(BaseModel):
     bot_id: Annotated[str, Field(min_length=1)]
     bot_version: Annotated[int, Field(ge=1)]
     skill_version: Annotated[int, Field(ge=1)]
+    skills_used: Annotated[
+        list[trace_skill_used_schema.TraceSkillUsed] | None, Field(max_length=32)
+    ] = None
+    memory_proposals: Annotated[
+        list[memory_proposal_input_schema.MemoryProposalInput] | None,
+        Field(max_length=3),
+    ] = None
     prompt_hash: Annotated[str, Field(min_length=1)]
     severity_reported: severity_schema.Severity
     reason_codes: Annotated[list[reason_code_schema.ReasonCode], Field(min_length=1)]

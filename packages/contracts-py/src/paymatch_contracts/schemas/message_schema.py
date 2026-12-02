@@ -8,7 +8,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import proposed_action_schema, timestamp_schema
+from . import bot_memory_reference_schema, proposed_action_schema, timestamp_schema
 
 
 class Role(StrEnum):
@@ -87,6 +87,9 @@ class Message(BaseModel):
     conversation_id: Annotated[str, Field(pattern='^cnv_[0-9A-HJKMNP-TV-Z]{26}$')]
     role: Role
     text: str
+    memory_references: list[bot_memory_reference_schema.BotMemoryReference] | None = (
+        None
+    )
     status: Annotated[
         Status | None, Field(description='Chỉ tin assistant; tin user luôn null.')
     ]

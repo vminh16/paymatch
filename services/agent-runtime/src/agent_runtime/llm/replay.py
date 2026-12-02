@@ -6,11 +6,14 @@ import hashlib
 import json
 import pathlib
 from collections.abc import Sequence
+from copy import copy
 from typing import Any, Literal
+
+from paymatch_contracts.schemas.model_config_schema import ModelConfig
 
 from agent_runtime.domain.models import LLMMessage, LLMResponse, LLMToolSchema
 
-from .port import LLM, CassetteMissError, LLMError
+from .port import LLM, CassetteMissError, ConfigurableLLM, LLMError
 
 
 def canonical_llm_input(
@@ -86,6 +89,13 @@ class ReplayLLM:
     def record_to_file(cls, cassette_path: pathlib.Path | str, upstream: LLM) -> ReplayLLM:
         """Create a ReplayLLM in record mode writing to cassette_path."""
         return cls(mode="record", cassette_path=cassette_path, upstream=upstream)
+
+    def with_model_config(self, config: ModelConfig) -> ReplayLLM:
+        if not isinstance(self._upstream, ConfigurableLLM):
+            return self
+        session_adapter = copy(self)
+        session_adapter._upstream = self._upstream.with_model_config(config)
+        return session_adapter
 
     def _load_file(self, path: pathlib.Path) -> None:
         raw = json.loads(path.read_text(encoding="utf-8"))

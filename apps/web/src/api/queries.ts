@@ -88,6 +88,10 @@ export function useJobProgress(jobId: string | undefined, conversationId?: strin
         qc.invalidateQueries({ queryKey: ['conversation', conversationId] })
         qc.invalidateQueries({ queryKey: ['conversations'] })
       }
+      if (event === 'resync' && (data as { reason?: string } | null)?.reason === 'scope_changed') {
+        ctl.abort()
+        return
+      }
       if (event === 'answer.delta' && conversationId) {
         const text = (data as { text_delta?: string } | null)?.text_delta
         if (typeof text === 'string') setProgress((prev) => ({ jobId, events: prev?.jobId === jobId ? prev.events : [], draft: (prev?.jobId === jobId ? prev.draft : '') + text }))

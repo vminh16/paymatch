@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing_extensions import TypeAliasType
 
 type Tool = Annotated[str, Field(pattern='^[a-z][a-z0-9_]*$')]
 
 
 type StoreId = Annotated[str, Field(pattern='^sto_[0-9A-HJKMNP-TV-Z]{26}$')]
+
+
+ToolGrantVersionsAdditionalProperty = TypeAliasType(
+    "ToolGrantVersionsAdditionalProperty", Annotated[int, Field(ge=1)]
+)
 
 
 class SupervisorCapabilityTokenConstraints(BaseModel):
@@ -53,6 +59,16 @@ class SupervisorCapabilityTokenConstraints(BaseModel):
         list[StoreId] | None,
         Field(
             description='Giới hạn danh sách quán cho hội thoại/báo cáo của store_manager.'
+        ),
+    ] = None
+    tool_grant_versions: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]*$')],
+            ToolGrantVersionsAdditionalProperty,
+        ]
+        | None,
+        Field(
+            description='Phiên bản quyền tenant của từng công cụ đã cấp trong tools. Token trước migration chỉ mang quyền phiên bản 1.'
         ),
     ] = None
     iat: Annotated[
@@ -114,6 +130,16 @@ class BotCapabilityTokenConstraints(BaseModel):
         list[StoreId] | None,
         Field(
             description='Giới hạn danh sách quán cho hội thoại/báo cáo của store_manager.'
+        ),
+    ] = None
+    tool_grant_versions: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]*$')],
+            ToolGrantVersionsAdditionalProperty,
+        ]
+        | None,
+        Field(
+            description='Phiên bản quyền tenant của từng công cụ đã cấp trong tools. Token trước migration chỉ mang quyền phiên bản 1.'
         ),
     ] = None
     iat: Annotated[

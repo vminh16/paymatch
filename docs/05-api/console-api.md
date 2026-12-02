@@ -1,6 +1,6 @@
 # Console API (`/console/*`, cổng 8002)
 
-Trạng thái: **v0.4 (30/11/2026)**, cập nhật theo quyết định mở rộng phạm vi v1 sang C1–C3 (T14). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C3: §1 Phiên, §2 Cảnh báo & case / chặn cứng, §3 Cảnh báo chéo, §4 Kill switch, §5 Tra bằng chứng CSKH & nhật ký truy cập). Các phần Nền tảng (§6) và Sự cố agent (§7) vẫn ở **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
+Trạng thái: **v0.5 (02/12/2026)**, cập nhật A2 Phase 2: bổ sung truy vết vận hành agent chỉ đọc (`GET /console/jobs`, `GET /console/jobs/{job_id}/trace`, vai `platform_admin` / `risk_lead`, metadata allowlist, `tenant_ref` dùng HMAC khóa `TENANT_REF_HMAC_SECRET`, đường đọc hẹp cho login role `console_api` có kiểm staff role trong DB, nhật ký đọc vận hành `risk.trace_access_log` có retention theo config). File OpenAPI: `contracts/openapi/core-console.yaml` (phạm vi C1–C3 + A2 truy vết chỉ đọc). Các phần quản trị grant/bot/model khác ở §6 và Sự cố agent (§7) vẫn ở **lộ trình**. Chỉ mở trong mạng nội bộ MoMo.
 
 Mọi endpoint cần `Authorization: Bearer <staff_jwt>`. Vai nhân viên (`staff_roles`): **RA** = `risk_analyst`, **RL** = `risk_lead`, **CS** = `support_agent`, **PA** = `platform_admin`. Console **không có endpoint nào đọc danh sách hóa đơn của tenant**; chỉ tra bằng chứng theo ticket (§5).
 
@@ -70,15 +70,19 @@ Mọi endpoint ở đây bắt buộc header `X-Ticket-Id` theo định dạng `
 |---|---|---|---|
 | GET | `/console/tenants` | PA RL | trang `{tenant_id, name, created_at, mandate_mode}` |
 | GET | `/console/tools` | PA | `[ToolDefinition]` + `granted_tenant_count` |
-| GET | `/console/tool-grants` | PA | lọc `tenant_id`, `tool_id` |
-| POST | `/console/tool-grants` | PA | `{tenant_id, tool_id}` → `201` |
-| POST | `/console/tool-grants/{grant_id}:revoke` | PA | `{reason}` → grant `revoked` (không xóa cứng). Bot tenant đang dùng tool → bot `disabled` |
+| GET | `/console/tool-grants` | PA | Trang quyền `active` hoặc `revoked` có `version` và `required_bot_ids`, lọc `tenant_id`, `tool_id` |
+| POST | `/console/tool-grants` | PA | `{tenant_id, tool_id}` → `201`. Cấp lại cập nhật đúng grant và tạo phiên bản hiệu lực mới. |
+| POST | `/console/tool-grants/{grant_id}:revoke` | PA | `{reason, confirm_required_prefetch?}` → grant `revoked`. Công cụ bắt buộc của bot hệ thống yêu cầu xác nhận. Bot tenant dùng công cụ bị chuyển sang `disabled` trong cùng giao dịch. |
+| GET | `/console/audit-log` | PA RL | Trang sự kiện thay đổi quyền công cụ và trạng thái bot liên quan, lọc `tenant_id`, `tool_id`. |
 | GET | `/console/bots` | PA | bot hệ thống + thống kê bot tenant theo template |
 | GET | `/console/bots/{bot_id}/metrics` | PA | `{window_days, jobs, findings_by_severity, timeout_rate, invalid_output_rate, false_alarm_rate \| null}` |
 | GET | `/console/model-configs` | PA | `[{purpose: bot \| brief, primary_model, fallback_model, max_tokens, timeout_s}]` |
 | PATCH | `/console/model-configs/{purpose}` | PA | merge patch, `If-Match` bắt buộc |
 | GET | `/console/policies` | mọi vai | `PlatformLimits` + kill switch đang bật |
-| GET | `/console/jobs/{job_id}/trace` | PA RL | `{trace_id, spans: [{name, bot_id, tool_id, started_at, duration_ms, status}], tool_calls: [{tool_call_id, tool_id, provenance}]}` (không có nội dung dữ liệu) |
+| GET | `/console/jobs` *(A2 — đã triển khai)* | PA RL | phân trang (`cursor`, `limit`), lọc `from`, `to`, `task_type`, `status`, `bot_id`, `tenant_ref` (HMAC `tref_<16 hex>`). Chỉ trả metadata allowlist vận hành (không `tenant_id`, không ID hóa đơn/hội thoại, không payload/PII) |
+| GET | `/console/jobs/{job_id}/trace` *(A2 — đã triển khai)* | PA RL | `{job_id, trace_id, task_type, status, tenant_ref, current_attempt, has_missing_logs, legacy_data, spans, tool_calls, attempts[]}` (phân trang timeline theo attempt qua `?attempt=&timeline_limit=&timeline_offset=`). Mỗi attempt có `spans`, `tool_calls` (join metadata từ `core.tool_calls`, không payload), `denied_tool_calls` (tách riêng từ chối core gateway và `runtime_local`), `bots` (`bot_version`, `prompt_hash`, `skills_used`, `model`), `has_missing_logs` và `missing_reasons`. Tool ngoài registry dùng mã cố định `__unknown_tool__` |
+
+Ranh giới DB cho truy vết A2: quyền `EXECUTE` trên `risk.list_console_jobs` và `risk.get_console_job_trace` (`SECURITY DEFINER`, owner `migrator`, `search_path = pg_catalog, core, risk, control, pg_temp`) chỉ cấp cho login role `console_api` (không cấp cho `staff`); hàm tự kiểm `staff_id` tồn tại trong `control.staff_users` kèm vai `platform_admin` hoặc `risk_lead` và chỉ trả trường allowlist. Mỗi lượt gọi ghi 1 dòng vào nhật ký đọc vận hành `risk.trace_access_log` (tách khỏi `risk.access_log` dành riêng cho bằng chứng có ticket CSKH); metadata trace và audit đọc có retention theo config (`TRACE_METADATA_RETENTION_DAYS`, `TRACE_READ_AUDIT_RETENTION_DAYS`) và dọn theo lô.
 
 Sửa trần nền tảng (`PlatformLimits`) không có trong v1: giá trị nạp từ seed.
 

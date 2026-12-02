@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -17,16 +18,26 @@ import psycopg
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse
 from paymatch_contracts import ReasonCode
+from paymatch_contracts.console import CreateConsoleToolGrant, RevokeConsoleToolGrant
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
+from core.control.domain.trace import (
+    is_valid_job_id,
+    is_valid_tenant_ref,
+    project_console_job_summary,
+    project_console_job_trace,
+)
 from core.persistence.db import Database
 from core.risk.application.cross_alerts import publish_cross_alert
+from core.tools.domain.registry import V1_TOOL_SPECS
 from core.shared.clock import Clock, SimWorldClock, SystemClock
 from core.shared.config import CoreSettings
 from core.shared.errors import ProblemError, install_error_handlers
 from core.shared.ids import new_id
 from core.shared.jwt_tokens import Ed25519KeyManager, HttpJwksVerifier, JwksVerifier
+
+logger = logging.getLogger(__name__)
 
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -37,6 +48,10 @@ RISK_ROLES: frozenset[str] = frozenset({"risk_analyst", "risk_lead"})
 CHECKER_ROLES: frozenset[str] = frozenset({"risk_lead"})
 EVIDENCE_ROLES: frozenset[str] = frozenset({"support_agent", "risk_lead"})
 ACCESS_LOG_ROLES: frozenset[str] = frozenset({"risk_lead", "platform_admin"})
+TRACE_ROLES: frozenset[str] = frozenset({"platform_admin", "risk_lead"})
+TOOL_ADMIN_ROLES: frozenset[str] = frozenset({"platform_admin"})
+VALID_TASK_TYPES: frozenset[str] = frozenset({"investigate_invoice", "question", "report"})
+VALID_JOB_STATUSES: frozenset[str] = frozenset({"queued", "running", "completed", "failed"})
 SIMO_SUPPORTED_KINDS: frozenset[str] = frozenset({"account_hash", "phone", "tax_id"})
 TICKET_ID_RE = re.compile(r"^CS-\d{8}-\d{4}$")
 VALID_KS_SCOPES: frozenset[str] = frozenset(
@@ -682,7 +697,8 @@ def create_console_app(
     gate_client: ConsoleGatePort = gate_evidence_client or HttpConsoleGateClient(
         cfg.gate_url, cfg.gate_core_service_key
     )
-    tenant_ref_salt = os.getenv("TENANT_REF_HMAC_SECRET", "dev-tenant-ref-hmac-secret")
+    tenant_ref_salt = os.getenv("TENANT_REF_HMAC_SECRET", cfg.tenant_ref_hmac_secret)
+    known_tool_ids = frozenset(V1_TOOL_SPECS.keys())
 
     app = FastAPI(title="PayMatch Console API", version="0.1.0")
     install_error_handlers(app)
@@ -722,6 +738,150 @@ def create_console_app(
                 "Insufficient staff role",
                 f"Tài khoản hiện tại không có quyền {action_label}.",
             )
+
+    def _read_tool_rows(sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        with database.connect() as conn:
+            try:
+                rows = conn.execute(sql, params).fetchall()
+            except psycopg.errors.InsufficientPrivilege as exc:
+                raise ProblemError(403, "FORBIDDEN", "Staff role required", "Quyền nhân viên đã thay đổi.") from exc
+        return [
+            {**row, "created_at": _iso(row["created_at"])} if "created_at" in row else row for row in rows
+        ]
+
+    def _tool_page(rows: list[dict[str, Any]], limit: int, offset: int) -> dict[str, Any]:
+        return {"items": rows[:limit], "next_cursor": str(offset + limit) if len(rows) > limit else None}
+
+    @app.get("/console/tenants")
+    def list_tool_tenants(
+        authorization: str | None = Header(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, pattern=r"^[0-9]{1,9}$"),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, TRACE_ROLES, "xem danh mục chuỗi cửa hàng")
+        offset = int(cursor or "0")
+        rows = _read_tool_rows(
+            "SELECT * FROM control.console_tool_tenants(%s, %s, %s)", (principal.staff_id, limit + 1, offset)
+        )
+        return _tool_page(rows, limit, offset)
+
+    @app.get("/console/tools")
+    def list_console_tools(authorization: str | None = Header(default=None)) -> list[dict[str, Any]]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, TOOL_ADMIN_ROLES, "xem danh mục công cụ")
+        return _read_tool_rows("SELECT * FROM control.console_tool_catalog(%s)", (principal.staff_id,))
+
+    @app.get("/console/tool-grants")
+    def list_console_tool_grants(
+        authorization: str | None = Header(default=None),
+        tenant_id: str | None = Query(default=None, min_length=1, max_length=64),
+        tool_id: str | None = Query(default=None, min_length=1, max_length=64),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, pattern=r"^[0-9]{1,9}$"),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, TOOL_ADMIN_ROLES, "xem quyền công cụ")
+        offset = int(cursor or "0")
+        rows = _read_tool_rows(
+            "SELECT * FROM control.console_tool_grants(%s, %s, %s, %s, %s)",
+            (principal.staff_id, tenant_id, tool_id, limit + 1, offset),
+        )
+        return _tool_page(rows, limit, offset)
+
+    @app.get("/console/audit-log")
+    def list_console_tool_grant_audit(
+        authorization: str | None = Header(default=None),
+        tenant_id: str | None = Query(default=None, min_length=1, max_length=64),
+        tool_id: str | None = Query(default=None, min_length=1, max_length=64),
+        limit: int = Query(default=50, ge=1, le=200),
+        cursor: str | None = Query(default=None, pattern=r"^[0-9]{1,9}$"),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        _require_roles(principal, TRACE_ROLES, "xem nhật ký quyền công cụ")
+        offset = int(cursor or "0")
+        rows = _read_tool_rows(
+            "SELECT * FROM control.console_tool_grant_history(%s, %s, %s, %s, %s)",
+            (principal.staff_id, tenant_id, tool_id, limit + 1, offset),
+        )
+        return _tool_page(rows, limit, offset)
+
+    def _change_tool_grant(
+        authorization: str | None,
+        idempotency_key: str | None,
+        path: str,
+        body: CreateConsoleToolGrant | RevokeConsoleToolGrant,
+        grant_id: str | None = None,
+    ) -> JSONResponse:
+        principal = _authenticate(authorization)
+        _require_roles(principal, TOOL_ADMIN_ROLES, "thay đổi quyền công cụ")
+        now = wall_clock.now()
+        enable = isinstance(body, CreateConsoleToolGrant)
+        status = 201 if enable else 200
+        with database.connect(role="staff") as conn:
+            with conn.transaction():
+                cached = _claim_idempotency(
+                    conn, staff_id=principal.staff_id, method="POST", path=path,
+                    key=idempotency_key, request_hash=_hash_payload(body.model_dump()), now=now,
+                )
+                if cached is not None:
+                    return JSONResponse(status_code=cached[0], content=cached[1])
+                conn.execute("SET LOCAL ROLE console_api")
+                if enable:
+                    args = (principal.staff_id, True, new_id("grt"), body.tenant_id, body.tool_id, None, False)
+                else:
+                    args = (principal.staff_id, False, grant_id, None, None, body.reason.strip(), body.confirm_required_prefetch or False)
+                try:
+                    response = conn.execute(
+                        "SELECT control.console_set_tool_grant(%s, %s, %s, %s, %s, %s, %s) AS result", args,
+                    ).fetchone()["result"]
+                except psycopg.errors.InsufficientPrivilege as exc:
+                    raise ProblemError(403, "FORBIDDEN", "Staff role required", "Quyền nhân viên đã thay đổi.") from exc
+                code = response.get("error")
+                if code == "NOT_FOUND":
+                    raise ProblemError(404, code, "Tool grant target not found", "Không tìm thấy công cụ, chuỗi hoặc quyền.")
+                if code == "VALIDATION_FAILED":
+                    raise ProblemError(400, code, "Reason required", "Nhập lý do thu hồi quyền công cụ.")
+                if code == "INVALID_STATE":
+                    raise ProblemError(
+                        409, code, "Required prefetch confirmation",
+                        "Thu hồi công cụ này có thể chuyển hóa đơn sang kiểm tra thủ công. Hãy xác nhận.",
+                        errors=[{"field": "confirm_required_prefetch", "code": "required",
+                                 "detail": ", ".join(response["required_bot_ids"])}],
+                    )
+                conn.execute("SET LOCAL ROLE staff")
+                for bot in response.pop("disabled_bots"):
+                    conn.execute(
+                        """
+                        INSERT INTO core.outbox (event_id, type, occurred_at, tenant_id, data)
+                        VALUES (%s, 'bot.status_changed', %s, %s, %s)
+                        """,
+                        (new_id("evt"), now, response["tenant_id"], Jsonb({**bot, "from": "active", "to": "disabled"})),
+                    )
+                _finalize_idempotency(
+                    conn, staff_id=principal.staff_id, method="POST", path=path,
+                    key=idempotency_key or "", status_code=status, response_body=response,
+                )
+        return JSONResponse(status_code=status, content=response)
+
+    @app.post("/console/tool-grants", status_code=201)
+    def create_console_tool_grant(
+        body: CreateConsoleToolGrant,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        return _change_tool_grant(authorization, idempotency_key, request.url.path, body)
+
+    @app.post("/console/tool-grants/{grant_id}:revoke")
+    def revoke_console_tool_grant(
+        grant_id: str,
+        body: RevokeConsoleToolGrant,
+        request: Request,
+        authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> JSONResponse:
+        return _change_tool_grant(authorization, idempotency_key, request.url.path, body, grant_id)
 
     @app.get("/console/healthz")
     def healthz() -> dict[str, str]:
@@ -3406,6 +3566,329 @@ def create_console_app(
             else None
         )
         return {"items": items, "next_cursor": next_cursor}
+
+    # ------------------------------------------------------------------
+    # §6 Read-only Agent Operational Traces (Phase 2 A2 — PA & RL only)
+    # ------------------------------------------------------------------
+
+    def _record_trace_access_log(
+        *,
+        staff_id: str,
+        action: str,
+        target_job_id: str | None,
+        outcome: str,
+        filter_summary: dict[str, Any],
+        now_wall: datetime,
+    ) -> None:
+        try:
+            with database.connect(role="staff") as conn:
+                with conn.transaction():
+                    conn.execute(
+                        """
+                        INSERT INTO risk.trace_access_log (
+                            log_id, staff_id, action, target_job_id, outcome, filter_summary, accessed_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            new_id("tal"), staff_id, action, target_job_id, outcome,
+                            Jsonb(filter_summary), now_wall,
+                        ),
+                    )
+        except psycopg.Error:
+            logger.warning("Trace audit could not be recorded for %s", action)
+
+    @app.get("/console/jobs")
+    def list_console_jobs(
+        from_ts: str | None = Query(default=None, alias="from"),
+        to_ts: str | None = Query(default=None, alias="to"),
+        task_type: str | None = Query(default=None),
+        status: str | None = Query(default=None),
+        bot_id: str | None = Query(default=None),
+        tenant_ref: str | None = Query(default=None),
+        cursor: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        now_wall = wall_clock.now()
+        filter_summary: dict[str, Any] = {}
+        outcome = "error"
+
+        try:
+            if not (set(principal.roles) & TRACE_ROLES):
+                outcome = "refused"
+                raise ProblemError(
+                    403,
+                    "FORBIDDEN",
+                    "Insufficient staff role",
+                    "Tài khoản hiện tại không có quyền xem danh sách truy vết agent.",
+                )
+
+            from_dt: datetime | None = None
+            to_dt: datetime | None = None
+            if from_ts:
+                try:
+                    from_dt = datetime.fromisoformat(from_ts)
+                except ValueError as exc:
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid from timestamp",
+                        "Mốc thời gian bắt đầu không hợp lệ.",
+                        errors=[{"field": "from", "code": "invalid"}],
+                    ) from exc
+                filter_summary["from"] = _iso(from_dt)
+            if to_ts:
+                try:
+                    to_dt = datetime.fromisoformat(to_ts)
+                except ValueError as exc:
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid to timestamp",
+                        "Mốc thời gian kết thúc không hợp lệ.",
+                        errors=[{"field": "to", "code": "invalid"}],
+                    ) from exc
+                filter_summary["to"] = _iso(to_dt)
+
+            clean_task_type = task_type.strip() if task_type else None
+            if clean_task_type is not None:
+                if clean_task_type not in VALID_TASK_TYPES:
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid task_type",
+                        "Loại tác vụ không hợp lệ.",
+                        errors=[{"field": "task_type", "code": "invalid"}],
+                    )
+                filter_summary["task_type"] = clean_task_type
+
+            clean_status = status.strip() if status else None
+            if clean_status is not None:
+                if clean_status not in VALID_JOB_STATUSES:
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid status",
+                        "Trạng thái job không hợp lệ.",
+                        errors=[{"field": "status", "code": "invalid"}],
+                    )
+                filter_summary["status"] = clean_status
+
+            clean_bot_id = bot_id.strip() if bot_id else None
+            if clean_bot_id is not None:
+                if len(clean_bot_id) > 64:
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid bot_id",
+                        "Mã bot lọc không hợp lệ.",
+                        errors=[{"field": "bot_id", "code": "invalid"}],
+                    )
+                filter_summary["bot_id_ref"] = _ref_fingerprint("bot_id", clean_bot_id, tenant_ref_salt)
+
+            clean_tenant_ref = tenant_ref.strip() if tenant_ref else None
+            if clean_tenant_ref is not None:
+                if not is_valid_tenant_ref(clean_tenant_ref):
+                    outcome = "refused"
+                    raise ProblemError(
+                        400,
+                        "VALIDATION_FAILED",
+                        "Invalid tenant_ref",
+                        "Mã chuỗi cửa hàng ẩn danh phải có dạng tref_<16 ký tự hex>.",
+                        errors=[{"field": "tenant_ref", "code": "invalid_format"}],
+                    )
+                filter_summary["tenant_ref"] = clean_tenant_ref
+
+            cur_ts: datetime | None = None
+            cur_id: str | None = None
+            if cursor:
+                try:
+                    cur_ts, cur_id = _decode_cursor(cursor)
+                except ProblemError:
+                    outcome = "refused"
+                    raise
+
+            # Connect as login role `console_api` (NO `SET LOCAL ROLE staff`) so only the narrow
+            # SECURITY DEFINER function is executable, and DB verifies PA/RL staff role.
+            with database.connect() as conn:
+                with conn.transaction():
+                    try:
+                        row = conn.execute(
+                            """
+                            SELECT risk.list_console_jobs(
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                            ) AS result
+                            """,
+                            (
+                                principal.staff_id,
+                                tenant_ref_salt,
+                                clean_task_type,
+                                clean_status,
+                                clean_bot_id,
+                                clean_tenant_ref,
+                                from_dt,
+                                to_dt,
+                                cur_ts,
+                                cur_id,
+                                limit,
+                            ),
+                        ).fetchone()
+                    except psycopg.Error as exc:
+                        if "STAFF_FORBIDDEN" in str(exc):
+                            outcome = "refused"
+                            raise ProblemError(
+                                403,
+                                "FORBIDDEN",
+                                "Insufficient staff role",
+                                "Tài khoản hiện tại không có quyền xem danh sách truy vết agent.",
+                            ) from exc
+                        raise
+
+                    raw_items = list(((row or {}).get("result") or {}).get("items") or [])
+                    page_rows = raw_items[:limit]
+                    items = [project_console_job_summary(r, iso_fn=_iso) for r in page_rows]
+                    next_cursor = None
+                    if len(raw_items) > limit:
+                        last = page_rows[-1]
+                        last_created = last["created_at"]
+                        last_dt = (
+                            datetime.fromisoformat(last_created)
+                            if isinstance(last_created, str) else last_created
+                        )
+                        next_cursor = _encode_cursor(last_dt, str(last["job_id"]))
+                    conn.execute("SET LOCAL ROLE staff")
+                    conn.execute(
+                        """
+                        INSERT INTO risk.trace_access_log (
+                            log_id, staff_id, action, target_job_id, outcome, filter_summary, accessed_at
+                        )
+                        VALUES (%s, %s, 'list_jobs', NULL, 'ok', %s, %s)
+                        """,
+                        (new_id("tal"), principal.staff_id, Jsonb(filter_summary), now_wall),
+                    )
+            return {"items": items, "next_cursor": next_cursor}
+        except Exception as exc:
+            _record_trace_access_log(
+                staff_id=principal.staff_id,
+                action="list_jobs",
+                target_job_id=None,
+                outcome=outcome,
+                filter_summary=filter_summary,
+                now_wall=now_wall,
+            )
+            if isinstance(exc, psycopg.Error):
+                raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Trace unavailable", "Chưa tải được danh sách truy vết.") from exc
+            raise
+
+    @app.get("/console/jobs/{job_id}/trace")
+    def get_console_job_trace(
+        job_id: str,
+        attempt: int | None = Query(default=None, ge=1),
+        timeline_limit: int = Query(default=100, ge=1, le=200),
+        timeline_offset: int = Query(default=0, ge=0),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        principal = _authenticate(authorization)
+        now_wall = wall_clock.now()
+        safe_job_id = job_id if is_valid_job_id(job_id) else "invalid_ref"
+        filter_summary: dict[str, Any] = {
+            "timeline_limit": timeline_limit,
+            "timeline_offset": timeline_offset,
+        }
+        if attempt is not None:
+            filter_summary["attempt"] = attempt
+        outcome = "error"
+
+        try:
+            if not (set(principal.roles) & TRACE_ROLES):
+                outcome = "refused"
+                raise ProblemError(
+                    403,
+                    "FORBIDDEN",
+                    "Insufficient staff role",
+                    "Tài khoản hiện tại không có quyền xem truy vết job của agent.",
+                )
+
+            if safe_job_id == "invalid_ref":
+                outcome = "refused"
+                raise ProblemError(
+                    400,
+                    "VALIDATION_FAILED",
+                    "Invalid job_id",
+                    "Mã job không đúng định dạng (job_<26 ký tự>).",
+                    errors=[{"field": "job_id", "code": "invalid_format"}],
+                )
+
+            with database.connect() as conn:
+                with conn.transaction():
+                    try:
+                        row = conn.execute(
+                            """
+                            SELECT risk.get_console_job_trace(
+                                %s, %s, %s, %s, %s, %s
+                            ) AS result
+                            """,
+                            (
+                                principal.staff_id,
+                                job_id,
+                                tenant_ref_salt,
+                                attempt,
+                                timeline_limit,
+                                timeline_offset,
+                            ),
+                        ).fetchone()
+                    except psycopg.Error as exc:
+                        if "STAFF_FORBIDDEN" in str(exc):
+                            outcome = "refused"
+                            raise ProblemError(
+                                403,
+                                "FORBIDDEN",
+                                "Insufficient staff role",
+                                "Tài khoản hiện tại không có quyền xem truy vết job của agent.",
+                            ) from exc
+                        raise
+
+                    data = (row or {}).get("result") or {"found": False}
+                    if not data.get("found"):
+                        outcome = "not_found"
+                        raise ProblemError(
+                            404,
+                            "NOT_FOUND",
+                            "Job not found",
+                            "Không tìm thấy job tương ứng.",
+                        )
+
+                    result = project_console_job_trace(data, known_tool_ids=known_tool_ids, iso_fn=_iso)
+                    conn.execute("SET LOCAL ROLE staff")
+                    conn.execute(
+                        """
+                        INSERT INTO risk.trace_access_log (
+                            log_id, staff_id, action, target_job_id, outcome, filter_summary, accessed_at
+                        )
+                        VALUES (%s, %s, 'get_job_trace', %s, 'ok', %s, %s)
+                        """,
+                        (new_id("tal"), principal.staff_id, job_id, Jsonb(filter_summary), now_wall),
+                    )
+            return result
+        except Exception as exc:
+            _record_trace_access_log(
+                staff_id=principal.staff_id,
+                action="get_job_trace",
+                target_job_id=safe_job_id,
+                outcome=outcome,
+                filter_summary=filter_summary,
+                now_wall=now_wall,
+            )
+            if isinstance(exc, psycopg.Error):
+                raise ProblemError(503, "UPSTREAM_UNAVAILABLE", "Trace unavailable", "Chưa tải được truy vết của job.") from exc
+            raise
 
     return app
 

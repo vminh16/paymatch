@@ -1,4 +1,4 @@
-"""Pure domain registry of all 30 v1 read-only tool definitions matching contracts/openapi/core-internal.yaml."""
+"""Read-only tool definitions matching contracts/openapi/core-internal.yaml."""
 
 from __future__ import annotations
 
@@ -31,6 +31,13 @@ class ToolSpec:
 
 
 V1_TOOL_SPECS: dict[str, ToolSpec] = {
+    "bot_memory": ToolSpec(
+        tool_id="bot_memory",
+        description="Đọc ghi nhớ đã duyệt của bot cho chứng từ đang hỏi. Chỉ dùng làm tham khảo, không làm bằng chứng.",
+        default_provenance="untrusted",
+        input_model=internal_models.BotMemoryInput,
+        output_model=internal_models.BotMemoryOutput,
+    ),
     "invoices": ToolSpec(
         tool_id="invoices",
         description="Đọc hóa đơn chuẩn hóa (số trusted, chữ người bán trong untrusted).",

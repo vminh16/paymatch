@@ -405,6 +405,80 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/LeaseOrStateConflict'
+  /internal/jobs/{job_id}/trace-events:
+    post:
+      operationId: reportJobTraceEvents
+      summary: Gửi lô metadata truy vết vận hành từ agent-runtime (không phát lên SSE merchant)
+      description: Xác thực bằng `X-Service-Key` + `(worker_id, attempt)` khớp lease hiện tại (`409 LEASE_LOST`
+        nếu sai). Giới hạn tối đa 100 sự kiện mỗi lô, idempotent theo `(job_id, attempt, event_id)`,
+        chỉ nhận metadata nằm trong allowlist (không payload, không prompt text, không stack trace, không PII).
+      tags:
+      - Jobs
+      security:
+      - ServiceKeyAuth: []
+      parameters:
+      - $ref: '#/components/parameters/JobId'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobTraceEventsRequest'
+            examples:
+              bot_and_local_denial:
+                summary: Bắt đầu/kết thúc bot và ghi nhận từ chối cục bộ tại runtime
+                value:
+                  worker_id: agent-worker-01
+                  attempt: 1
+                  events:
+                  - event_id: tev_01M882G20CAMSQWE8SVGP02R01
+                    span_id: spn_bot_procurement_1
+                    parent_span_id: spn_sup_root
+                    phase: start
+                    kind: bot
+                    name: bot.run
+                    source: runtime
+                    bot_id: procurement
+                    bot_version: 1
+                    model: gpt-6-luna
+                    prompt_hash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                    skills_used:
+                    - skill_id: procurement_checklist
+                      version: 1
+                    status: running
+                    at: '2026-11-26T08:25:04+07:00'
+                  - event_id: tev_01M882G20CAMSQWE8SVGP02R02
+                    span_id: spn_local_deny_1
+                    parent_span_id: spn_bot_procurement_1
+                    phase: point
+                    kind: tool
+                    name: tool.local_denied
+                    source: runtime_local
+                    bot_id: procurement
+                    bot_version: 1
+                    tool_id: inbox
+                    correlation_id: call_local_1
+                    status: denied
+                    error_code: TOOL_NOT_GRANTED_LOCAL
+                    at: '2026-11-26T08:25:06+07:00'
+                    duration_ms: 0
+      responses:
+        '204':
+          description: Đã ghi nhận metadata truy vết vận hành
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/LeaseOrStateConflict'
   /internal/jobs/{job_id}/findings:
     post:
       operationId: submitFinding
@@ -824,6 +898,8 @@ paths:
       parameters:
       - $ref: '#/components/parameters/ToolId'
       - $ref: '#/components/parameters/Traceparent'
+      - $ref: '#/components/parameters/TraceSpanId'
+      - $ref: '#/components/parameters/TraceParentSpanId'
       requestBody:
         required: true
         content:
@@ -985,6 +1061,24 @@ components:
       schema:
         type: string
       example: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+    TraceSpanId:
+      name: X-Trace-Span-Id
+      in: header
+      required: false
+      description: Mã tương quan span/lần gọi tool do agent-runtime sinh để nối cây cha–con trong Console trace.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.:-]{1,80}$'
+      example: spn_tool_price_check_1
+    TraceParentSpanId:
+      name: X-Trace-Parent-Span-Id
+      in: header
+      required: false
+      description: Mã span cha (bot hoặc supervisor) do agent-runtime gửi kèm lời gọi tool.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_.:-]{1,80}$'
+      example: spn_bot_procurement_1
   headers:
     X-Request-Id:
       description: Mã định danh request để đối chiếu log và truy vết.
@@ -1477,6 +1571,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BotSkillContent'
+        role_md:
+          type: string
+        prompt_skills:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/BotSkillContent'
         prefetch:
           type: array
           items:
@@ -1548,9 +1649,24 @@ components:
           const: user
         text_trusted:
           type: string
+    QuestionTurnRefKind:
+      title: QuestionTurnRefKind
+      type: string
+      enum: [invoice, purchase_order]
+    QuestionTurnRef:
+      title: QuestionTurnRef
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        kind:
+          $ref: '#/components/schemas/QuestionTurnRefKind'
+        id:
+          type: string
+          pattern: '^(inv|po)_[0-9A-HJKMNP-TV-Z]{26}$'
     QuestionHistoryAssistantMessage:
       title: QuestionHistoryAssistantMessage
-      description: Tin nhắn assistant trong lịch sử hội thoại gửi cho điều phối chỉ mang `{message_id, citations}` có cấu trúc, không bao giờ mang chữ tự do.
+      description: Tin nhắn assistant trong lịch sử hội thoại gửi cho điều phối mang id, citations và turn_refs đã kiểm nếu có.
       type: object
       additionalProperties: false
       required:
@@ -1568,6 +1684,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AnswerCitationInput'
+        turn_refs:
+          type: array
+          description: Chứng từ theo thứ tự xuất hiện trong nguồn của lượt này.
+          items:
+            $ref: '#/components/schemas/QuestionTurnRef'
     QuestionHistoryMessage:
       title: QuestionHistoryMessage
       oneOf:
@@ -1599,11 +1720,15 @@ components:
         invoice_id:
           type: string
           pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
-          description: '`context.invoice_id` của hội thoại; core bỏ trường khi người hỏi không còn thấy hóa đơn.'
+          description: 'Hóa đơn gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.'
         purchase_order_id:
           type: string
           pattern: ^po_[0-9A-HJKMNP-TV-Z]{26}$
-          description: 'Đơn nhập hàng của hội thoại; bỏ trường khi người hỏi không còn thấy đơn.'
+          description: 'Đơn nhập hàng gắn với hội thoại hoặc tham chiếu đã phân giải và kiểm quyền.'
+        resolution:
+          type: string
+          enum: [as_is, resolved, needs_clarification]
+          description: Kết quả phân giải do Core xác định trước khi gọi model.
     ReportSessionContext:
       title: ReportSessionContext
       type: object
@@ -1631,6 +1756,41 @@ components:
           $ref: ../schemas/local-date.schema.json
         user:
           $ref: '#/components/schemas/SessionUserContext'
+    ProfessionalPromptContext:
+      title: ProfessionalPromptContext
+      type: object
+      additionalProperties: false
+      required:
+      - revision
+      - safety_frame_md
+      - business_context_md
+      - chief_accountant_role_md
+      - chief_accountant_md
+      - chief_accountant_question_md
+      - bot_question_md
+      - max_skill_loads
+      properties:
+        revision:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+        safety_frame_md:
+          type: string
+        business_context_md:
+          type: string
+        chief_accountant_role_md:
+          type: string
+        chief_accountant_md:
+          type: string
+        chief_accountant_question_md:
+          type: string
+        bot_question_md:
+          type: string
+        max_skill_loads:
+          type: integer
+          minimum: 1
+          maximum: 32
+        selected_model_config:
+          $ref: ../schemas/model-config.schema.json
     JobSessionResponse:
       title: JobSessionResponse
       type: object
@@ -1643,6 +1803,11 @@ components:
       - skipped
       - context
       properties:
+        professional_prompt:
+          $ref: '#/components/schemas/ProfessionalPromptContext'
+        memory_proposals_enabled:
+          type: boolean
+          description: Cho phép bot điều tra gửi đề xuất ghi nhớ có căn cứ để chờ duyệt.
         budget:
           $ref: '#/components/schemas/SessionBudget'
         supervisor:
@@ -3447,6 +3612,22 @@ components:
         invoice_id:
           type: string
           pattern: ^inv_[0-9A-HJKMNP-TV-Z]{26}$
+    BotMemoryInput:
+      title: BotMemoryInput
+      description: Core suy đối tượng từ chứng từ thuộc scope câu hỏi. Input để trống.
+      type: object
+      additionalProperties: false
+      properties: {}
+    BotMemoryOutput:
+      title: BotMemoryOutput
+      type: object
+      additionalProperties: false
+      required: [memories]
+      properties:
+        memories:
+          type: array
+          items:
+            $ref: ../schemas/bot-memory-reference.schema.json
     InvoiceExplainOutput:
       title: InvoiceExplainOutput
       description: Giải thích màu, mã lý do, Finding (không có `reason`), trạng thái và
@@ -4575,3 +4756,196 @@ components:
           type: array
           items:
             $ref: ../schemas/evidence-ref.schema.json
+    TraceErrorCode:
+      title: TraceErrorCode
+      type: string
+      enum:
+      - TOOL_NOT_GRANTED
+      - TOOL_NOT_GRANTED_LOCAL
+      - SKILL_NOT_GRANTED
+      - UNKNOWN_TOOL
+      - KILL_SWITCH_ACTIVE
+      - LEASE_LOST
+      - INVALID_INPUT
+      - NOT_FOUND
+      - BOT_TIMEOUT
+      - BOT_INVALID_OUTPUT
+      - BOT_NOT_RUN
+      - BOT_DISABLED
+      - UPSTREAM_TIMEOUT
+      - UPSTREAM_UNAVAILABLE
+      - UNTRUSTED_DATA_BLOCKED
+      - LLM_ERROR
+      - RUNTIME_ERROR
+      - TOOL_ERROR
+      - UNSUPPORTED_TASK_TYPE
+    TraceEventPhase:
+      title: TraceEventPhase
+      type: string
+      enum:
+      - start
+      - end
+      - point
+    TraceSpanKind:
+      title: TraceSpanKind
+      type: string
+      enum:
+      - supervisor
+      - bot
+      - tool
+      - rewrite
+      - load_skill
+    TraceSpanName:
+      title: TraceSpanName
+      type: string
+      enum:
+      - supervisor.run
+      - supervisor.step
+      - bot.run
+      - tool.invoke
+      - tool.local_denied
+      - skill.load
+      - query.rewrite
+    TraceEventSource:
+      title: TraceEventSource
+      type: string
+      enum:
+      - runtime
+      - runtime_local
+    TraceSpanStatus:
+      title: TraceSpanStatus
+      type: string
+      enum:
+      - running
+      - ok
+      - error
+      - denied
+      - timeout
+      - invalid_output
+      - incomplete
+    JobTraceEventItem:
+      title: JobTraceEventItem
+      type: object
+      additionalProperties: false
+      required:
+      - event_id
+      - span_id
+      - phase
+      - kind
+      - name
+      - source
+      - status
+      - at
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        span_id:
+          type: string
+          minLength: 1
+          maxLength: 80
+        parent_span_id:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+          default: null
+        phase:
+          $ref: '#/components/schemas/TraceEventPhase'
+        kind:
+          $ref: '#/components/schemas/TraceSpanKind'
+        name:
+          $ref: '#/components/schemas/TraceSpanName'
+        source:
+          $ref: '#/components/schemas/TraceEventSource'
+        bot_id:
+          type:
+          - string
+          - 'null'
+          maxLength: 64
+          default: null
+        bot_version:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          default: null
+        tool_id:
+          type:
+          - string
+          - 'null'
+          maxLength: 64
+          default: null
+        tool_call_id:
+          type:
+          - string
+          - 'null'
+          pattern: '^tcl_[0-9A-HJKMNP-TV-Z]{26}$'
+          default: null
+        correlation_id:
+          type:
+          - string
+          - 'null'
+          maxLength: 80
+          default: null
+        model:
+          type:
+          - string
+          - 'null'
+          maxLength: 128
+          default: null
+        prompt_hash:
+          type:
+          - string
+          - 'null'
+          pattern: '^(sha256:[0-9a-f]{64}|system)$'
+          default: null
+        skills_used:
+          type: array
+          maxItems: 32
+          items:
+            $ref: ../schemas/trace-skill-used.schema.json
+          default: []
+        status:
+          $ref: '#/components/schemas/TraceSpanStatus'
+        error_code:
+          anyOf:
+          - $ref: '#/components/schemas/TraceErrorCode'
+          - type: 'null'
+          default: null
+        provenance:
+          anyOf:
+          - $ref: ../schemas/provenance.schema.json
+          - type: 'null'
+          default: null
+        at:
+          $ref: ../schemas/timestamp.schema.json
+        duration_ms:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          default: null
+    JobTraceEventsRequest:
+      title: JobTraceEventsRequest
+      type: object
+      additionalProperties: false
+      required:
+      - worker_id
+      - attempt
+      - events
+      properties:
+        worker_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        attempt:
+          type: integer
+          minimum: 1
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/JobTraceEventItem'

@@ -37,6 +37,10 @@
     "text": {
       "type": "string"
     },
+    "memory_references": {
+      "type": "array",
+      "items": {"$ref": "./bot-memory-reference.schema.json"}
+    },
     "status": {
       "description": "Chỉ tin assistant; tin user luôn null.",
       "anyOf": [

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Literal, Protocol, runtime_checkable
 
+from paymatch_contracts.schemas.model_config_schema import ModelConfig
+
 from agent_runtime.domain.models import LLMMessage, LLMResponse, LLMToolSchema
 
 LLMMode = Literal["live", "record", "replay"]
@@ -39,4 +41,10 @@ class LLM(Protocol):
         schema: dict[str, Any] | None = None,
     ) -> LLMResponse:
         """Complete a conversation, optionally with callable tool schemas or JSON output schema."""
+        ...
+
+
+@runtime_checkable
+class ConfigurableLLM(Protocol):
+    def with_model_config(self, config: ModelConfig) -> LLM:
         ...

@@ -27,6 +27,8 @@ from paymatch_contracts.internal import (
     JobProgressEventItem,
     JobProgressRequest,
     JobSessionResponse,
+    JobTraceEventItem,
+    JobTraceEventsRequest,
     Kind1,
     OpenJobSessionRequest,
     Provenance,
@@ -198,6 +200,8 @@ class FakeInternalApiServer:
         # Recorded audit state for assertions
         self.requests: list[tuple[str, str, dict[str, str]]] = []
         self.progress_events: list[JobProgressEventItem] = []
+        self.trace_events: list[tuple[str, int, JobTraceEventItem]] = []
+        self._trace_event_ids: set[tuple[str, int, str]] = set()
         self.heartbeats: list[JobHeartbeatRequest] = []
         self.submitted_findings: dict[str, list[FindingSubmission]] = {}
         self.submitted_bot_answers: dict[str, list[BotAnswerSubmission]] = {}
@@ -206,10 +210,12 @@ class FakeInternalApiServer:
         self.failed_jobs: dict[str, list[FailJobRequest]] = {}
         self.tool_invocations: list[tuple[str, str, dict[str, Any], str]] = []
         self.tool_invoice_ids: list[tuple[str, str, str | None]] = []
+        self.tool_trace_headers: list[tuple[str, str, str | None, str | None]] = []
 
         # Fault injection knobs
         self.revoke_lease_after_heartbeats: int | None = None
         self.fail_tool_on_409_lease_lost: bool = False
+        self.fail_trace_events_503: bool = False
         self.fail_claim_503_remaining: int = 0
         self.fail_open_session_503_remaining: int = 0
         self.fail_heartbeat_503_remaining: int = 0
@@ -302,6 +308,10 @@ class FakeInternalApiServer:
         m_prog = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26})/progress", path)
         if method == "POST" and m_prog:
             return self._handle_progress(request, m_prog.group(1), body)
+
+        m_trace = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26})/trace-events", path)
+        if method == "POST" and m_trace:
+            return self._handle_trace_events(request, m_trace.group(1), body)
 
         m_find = re.fullmatch(r"/internal/jobs/(job_[0-9A-HJKMNP-TV-Z]{26})/findings", path)
         if method == "POST" and m_find:
@@ -519,6 +529,25 @@ class FakeInternalApiServer:
         self.progress_events.extend(req.events)
         return httpx.Response(204)
 
+    def _handle_trace_events(
+        self, request: httpx.Request, job_id: str, body: dict[str, Any]
+    ) -> httpx.Response:
+        err = self._check_service_auth(request)
+        if err is not None:
+            return err
+        if self.fail_trace_events_503:
+            return self._problem(503, "UPSTREAM_UNAVAILABLE", "Trace ingest temporarily unavailable")
+        req = JobTraceEventsRequest.model_validate(body)
+        lease_err = self._check_lease(job_id, req.worker_id, req.attempt)
+        if lease_err is not None:
+            return lease_err
+        for ev in req.events:
+            key = (job_id, req.attempt, ev.event_id)
+            if key not in self._trace_event_ids:
+                self._trace_event_ids.add(key)
+                self.trace_events.append((job_id, req.attempt, ev))
+        return httpx.Response(204)
+
     def _handle_list_tools(self, request: httpx.Request) -> httpx.Response:
         rec = self._check_capability_auth(request)
         if isinstance(rec, httpx.Response):
@@ -555,6 +584,14 @@ class FakeInternalApiServer:
         raw_tok = request.headers["authorization"][len("Bearer ") :]
         self.tool_invocations.append((rec.holder, tool_id, body.get("input", {}), raw_tok))
         self.tool_invoice_ids.append((rec.holder, tool_id, body.get("invoice_id")))
+        self.tool_trace_headers.append(
+            (
+                rec.holder,
+                tool_id,
+                request.headers.get("x-trace-span-id"),
+                request.headers.get("x-trace-parent-span-id"),
+            )
+        )
 
         if tool_id not in rec.tools or tool_id in fix.invoke_tool_403_tools:
             return self._problem(

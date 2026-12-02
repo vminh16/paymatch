@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -16,14 +17,46 @@ from fastapi import Depends, FastAPI, Header, Request, Response
 from psycopg.types.json import Jsonb
 
 from core.merchant.application.order_context import purchase_order_visible
+from core.merchant.application.agent_memory import enqueue_finding_proposals, prepare_finding_proposals
+from core.merchant.application.question_context import (
+    context_enabled,
+    invoice_visible,
+    question_focus,
+    require_question_scope,
+    verified_turn_refs,
+    visible_turn_refs,
+)
 from core.merchant.application.bulk_eligibility import compute_bulk_eligible_invoice_ids
 from core.merchant.application.serializers import fmt_ts, public_job_subject
 from core.merchant.domain.question_display import humanize_question_answer, humanize_question_text
+from core.merchant.domain.question_context import CLARIFY_QUESTION
 from core.merchant.domain.conversation_answer import (
     proposed_action_label,
     proposed_action_shape_ok,
     proposed_action_target_kind,
     verify_answer,
+)
+from core.control.application.prompt_release import (
+    allowed_skill_hashes,
+    load_professional_prompt,
+    pin_attempt_prompt,
+    read_attempt_prompt,
+)
+from core.control.application.trace import (
+    TraceMetrics,
+    ingest_runtime_trace_events,
+    lookup_attempt_bot_version,
+    mark_attempt_finished,
+    record_gateway_tool_event_safe,
+    update_attempt_lease_expiry,
+    update_attempt_session_snapshot,
+)
+from core.control.application.tool_grants import (
+    effective_grants,
+    live_token_grants,
+    pin_grants,
+    require_grant_version,
+    tool_not_granted,
 )
 from core.persistence.db import Database
 from core.persistence.default_bots import SUPERVISOR_TRUSTED_TOOLS, UNTRUSTED_TEXT_TOOLS
@@ -82,6 +115,17 @@ def _extract_trace_id(traceparent: str | None) -> str | None:
     return parts[1] if len(parts) >= 2 and len(parts[1]) == 32 else None
 
 
+def _model_config_payload(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "purpose": row["purpose"],
+        "primary_model": row["primary_model"],
+        "fallback_model": row["fallback_model"],
+        "max_tokens": row["max_tokens"],
+        "timeout_s": row["timeout_s"],
+        "etag": f'"mcfg_{row["purpose"]}:v{row["version"]}"',
+    }
+
+
 def _is_kill_switch_active(
     conn: psycopg.Connection,
     *,
@@ -105,6 +149,21 @@ def _is_kill_switch_active(
         if scope == "tool" and tool_id and target == tool_id:
             return True
     return False
+
+
+def _require_enabled_bot(conn: psycopg.Connection, tenant_id: str, bot_id: str, version: int) -> None:
+    row = conn.execute(
+        """
+        SELECT d.enabled AND NOT d.archived AND v.status <> 'disabled' AS enabled
+        FROM control.bot_definitions d JOIN control.bot_versions v
+          ON (d.tenant_id, d.bot_id) = (v.tenant_id, v.bot_id)
+        WHERE (d.tenant_id = %s OR d.tenant_id = '') AND d.bot_id = %s AND v.version = %s
+        ORDER BY (d.tenant_id = %s) DESC LIMIT 1
+        """,
+        (tenant_id, bot_id, version, tenant_id),
+    ).fetchone()
+    if row is None or not row["enabled"]:
+        raise tool_not_granted()
 
 
 # Explicit allowlist of trusted string fields per tool for BotAnswer string facts (I6)
@@ -211,21 +270,10 @@ def _sanitize_question_history(raw_messages: list[dict[str, Any]]) -> list[dict[
                     "role": "assistant",
                     "message_id": m.get("message_id", ""),
                     "citations": list(m.get("citations") or []),
+                    **({"turn_refs": m["turn_refs"]} if m.get("turn_refs") else {}),
                 }
             )
     return sanitized
-
-
-def _question_invoice_visible(
-    conn: psycopg.Connection, *, tenant_id: str, invoice_id: str | None, store_ids: list[str] | None,
-) -> bool:
-    """Same rule as creating the conversation: the invoice is in the tenant and, for S, in an assigned store."""
-    if not invoice_id:
-        return False
-    row = conn.execute(
-        "SELECT store_id FROM core.invoices WHERE tenant_id = %s AND invoice_id = %s", (tenant_id, invoice_id)
-    ).fetchone()
-    return row is not None and (store_ids is None or row["store_id"] in store_ids)
 
 
 def _build_session_payload(
@@ -237,6 +285,10 @@ def _build_session_payload(
     sec_now: datetime | None = None,
     ttl_seconds: int = 120,
     budget_seconds: dict[str, int],
+    grant_versions: dict[str, int],
+    memory_agent_enabled: bool = False,
+    professional_prompt: dict[str, Any] | None = None,
+    pinned_bot_versions: dict[str, int] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[dict[str, str]]]:
     """Compute supervisor & bot capability grants, required_bot_ids, skipped bots, and context."""
     tid = job["tenant_id"]
@@ -244,6 +296,7 @@ def _build_session_payload(
     subject = job["subject"]
     invoice_id = subject.get("invoice_id") if task_type == "investigate_invoice" else None
     invoice_type: str | None = None
+    clarify_question = False
     token_now = sec_now or now
 
     if task_type == "investigate_invoice":
@@ -264,10 +317,25 @@ def _build_session_payload(
         }
         u_ctx = context["user"]
         store_ids_claim = u_ctx.get("store_ids") if u_ctx.get("role") == "store_manager" else None
-        if _question_invoice_visible(conn, tenant_id=tid, invoice_id=subject.get("invoice_id"), store_ids=store_ids_claim):
+        if context_enabled(job):
+            resolution, focus = question_focus(conn, job)
+            context["resolution"] = resolution
+            clarify_question = resolution == "needs_clarification"
+            if clarify_question:
+                context["messages"] = []
+                store_ids_claim = []
+            else:
+                for message in context["messages"]:
+                    if message.get("turn_refs"):
+                        message["turn_refs"] = visible_turn_refs(conn, job, message["turn_refs"])
+                if focus:
+                    key = "invoice_id" if focus["kind"] == "invoice" else "purchase_order_id"
+                    context[key] = focus["id"]
+                    invoice_id = context.get("invoice_id")
+        elif invoice_visible(conn, tid, subject.get("invoice_id"), store_ids_claim):
             invoice_id = subject["invoice_id"]
             context["invoice_id"] = invoice_id
-        if (po_id := subject.get("purchase_order_id")) and purchase_order_visible(conn, tid, po_id, store_ids_claim):
+        elif (po_id := subject.get("purchase_order_id")) and purchase_order_visible(conn, tid, po_id, store_ids_claim):
             context["purchase_order_id"] = po_id
     else:
         context = {
@@ -280,12 +348,12 @@ def _build_session_payload(
         u_ctx = context["user"]
         store_ids_claim = u_ctx.get("store_ids") if u_ctx.get("role") == "store_manager" else None
 
-    # Tenant tool grants
-    grant_rows = conn.execute(
-        "SELECT tool_id FROM control.tool_grants WHERE tenant_id = %s AND enabled = TRUE",
-        (tid,),
-    ).fetchall()
-    granted_tools = {r["tool_id"] for r in grant_rows}
+    granted_tools = set() if clarify_question else grant_versions.keys()
+    memory_tool_allowed = (
+        memory_agent_enabled and context_enabled(job)
+        and bool(context.get("invoice_id") or context.get("purchase_order_id"))
+        and "bot_memory" in granted_tools
+    )
 
     # Supervisor tools: strictly trusted read-only tools — NEVER untrusted text tools (invariant #6)
     sup_tool_ids = [
@@ -305,6 +373,7 @@ def _build_session_payload(
         worker_id=job["worker_id"],
         bot_version=None,
         tools=sup_tool_ids,
+        tool_grant_versions=grant_versions,
         store_ids=store_ids_claim,
         ttl_seconds=ttl_seconds,
         now_ts=now_ts,
@@ -314,15 +383,16 @@ def _build_session_payload(
     # Active bots (system + tenant)
     bot_rows = conn.execute(
         """
-        SELECT d.bot_id, d.scope, d.enabled, d.archived, d.active_version,
+        SELECT d.bot_id, d.scope, d.enabled, d.archived, v.version AS active_version,
                v.manifest, v.prefetch, v.status AS version_status
         FROM control.bot_definitions d
         JOIN control.bot_versions v
-          ON v.bot_id = d.bot_id AND v.tenant_id = d.tenant_id AND v.version = d.active_version
+          ON v.bot_id = d.bot_id AND v.tenant_id = d.tenant_id
+         AND v.version = COALESCE((%s::jsonb ->> d.bot_id)::int, d.active_version)
         WHERE (d.tenant_id = '' OR d.tenant_id = %s) AND d.archived = FALSE
         ORDER BY d.scope DESC, d.bot_id ASC
         """,
-        (tid,),
+        (Jsonb(pinned_bot_versions or {}), tid),
     ).fetchall()
 
     bots_out: list[dict[str, Any]] = []
@@ -332,6 +402,8 @@ def _build_session_payload(
     # A conversation opened with context.bot_id is a private channel: only that bot is callable.
     channel_bot_id = subject.get("bot_id") if task_type == "question" else None
     for brow in bot_rows:
+        if clarify_question:
+            break
         manifest = dict(brow["manifest"])
         bot_id = brow["bot_id"]
         bot_task_types = manifest.get("task_types") or ["investigate_invoice"]
@@ -354,10 +426,15 @@ def _build_session_payload(
         if _is_kill_switch_active(conn, tenant_id=tid, bot_id=bot_id):
             skipped.append({"bot_id": bot_id, "reason": "KILL_SWITCH"})
             continue
+        if pinned_bot_versions is not None and bot_id not in pinned_bot_versions:
+            skipped.append({"bot_id": bot_id, "reason": "DISABLED"})
+            continue
 
-        bot_tools = [
-            t for t in manifest.get("tools", []) if t in granted_tools and t in V1_TOOL_SPECS
-        ]
+        manifest_tools = [t for t in manifest.get("tools", []) if t != "bot_memory"]
+        if memory_tool_allowed and (brow["scope"] == "system" or "bot_memory" in manifest.get("tools", [])):
+            manifest_tools.append("bot_memory")
+            manifest["tools"] = manifest_tools
+        bot_tools = [t for t in manifest_tools if t in granted_tools and t in V1_TOOL_SPECS]
         # Invariant #4: never allow any ask_* or bot-to-bot tool in a specialist bot token
         assert all(not t.startswith("ask_") for t in bot_tools)
 
@@ -395,12 +472,17 @@ def _build_session_payload(
             worker_id=job["worker_id"],
             bot_version=brow["active_version"],
             tools=bot_tools,
+            tool_grant_versions=grant_versions,
             store_ids=store_ids_claim,
             ttl_seconds=ttl_seconds,
             now_ts=now_ts,
         )
         bot_exp_iso = datetime.fromtimestamp(bot_exp, tz=VN_TZ).isoformat(timespec="seconds")
 
+        assets = (
+            (professional_prompt or {}).get("bots", {}).get(bot_id, {})
+            if brow["scope"] == "system" else {}
+        )
         bots_out.append(
             {
                 "bot_id": bot_id,
@@ -408,9 +490,10 @@ def _build_session_payload(
                 "description": manifest.get("description", ""),
                 "manifest": manifest,
                 "skills": skills_out,
-                "prefetch": [p for p in (brow["prefetch"] or []) if p in bot_tools],
+                "prefetch": [p for p in (brow["prefetch"] or []) if p in bot_tools and p != "bot_memory"],
                 "capability_token": bot_token,
                 "token_exp": bot_exp_iso,
+                **assets,
             }
         )
 
@@ -426,6 +509,10 @@ def _build_session_payload(
         "skipped": skipped,
         "context": context,
     }
+    if professional_prompt:
+        payload["professional_prompt"] = professional_prompt["shared"]
+    if task_type == "investigate_invoice" and memory_agent_enabled:
+        payload["memory_proposals_enabled"] = True
     return payload, required_bot_ids, skipped
 
 
@@ -897,14 +984,23 @@ def _complete_question_job(
     now: datetime,
     trace_id: str | None,
     precomputed_bulk_ids: list[str] | None = None,
+    max_turn_refs: int = 10,
 ) -> dict[str, Any]:
     """Store the verified answer, complete the job and announce it, all in the caller's transaction."""
     tid = job["tenant_id"]
     rows = conn.execute(
-        "SELECT tool_call_id, output FROM core.tool_calls WHERE tenant_id = %s AND job_id = %s AND attempt = %s",
+        """SELECT tool_call_id, tool_id, output, provenance, error FROM core.tool_calls
+        WHERE tenant_id = %s AND job_id = %s AND attempt = %s""",
         (tid, job["job_id"], job["attempt"]),
     ).fetchall()
-    verified = verify_answer(answer, {r["tool_call_id"]: r["output"] for r in rows})
+    focus = None
+    if context_enabled(job):
+        resolution, focus = question_focus(conn, job)
+        if resolution == "needs_clarification":
+            answer = {"text": CLARIFY_QUESTION, "citations": [], "proposed_actions": []}
+        elif resolution == "resolved":
+            answer["proposed_actions"] = []
+    verified = verify_answer(answer, {r["tool_call_id"]: r["output"] for r in rows if r["tool_id"] != "bot_memory"})
     actions = _visible_proposed_actions(
         conn,
         tenant_id=tid,
@@ -921,6 +1017,8 @@ def _complete_question_job(
         unverified_values=verified.unverified_values,
         tables=verified.tables,
         proposed_actions=actions,
+        turn_refs=verified_turn_refs(conn, job, rows, verified.citations, focus, max_turn_refs)
+        if context_enabled(job) else [],
         now=now,
     )
     if not stored:
@@ -987,6 +1085,7 @@ def _finish_question_message(
     tables: list[dict[str, Any]],
     proposed_actions: list[dict[str, Any]],
     now: datetime,
+    turn_refs: list[dict[str, str]] | None = None,
 ) -> bool:
     display = humanize_question_answer(dict(text=text, citations=citations, tables=tables,
         proposed_actions=proposed_actions, unverified_values=unverified_values),
@@ -997,12 +1096,12 @@ def _finish_question_message(
     row = conn.execute(
         """
         UPDATE core.conversation_messages
-        SET text = %s, status = %s, citations = %s, unverified_values = %s, tables = %s, proposed_actions = %s
+        SET text = %s, status = %s, citations = %s, unverified_values = %s, tables = %s, proposed_actions = %s, turn_refs = %s
         WHERE tenant_id = %s AND message_id = %s AND job_id = %s AND role = 'assistant' AND status = 'pending'
         RETURNING conversation_id
         """,
         (
-            text, status, Jsonb(citations), Jsonb(unverified_values), Jsonb(tables), Jsonb(proposed_actions),
+            text, status, Jsonb(citations), Jsonb(unverified_values), Jsonb(tables), Jsonb(proposed_actions), Jsonb(turn_refs or []),
             tid, job["subject"]["message_id"], job["job_id"],
         ),
     ).fetchone()
@@ -1147,6 +1246,12 @@ def create_internal_app(
     )
     # I2: wall clock for security (JWT iat/exp) and job leases; business clock for schedules/business dates
     sec_clk = security_clock or SystemClock()
+    trace_metrics = TraceMetrics()
+    known_tool_ids = frozenset(V1_TOOL_SPECS.keys())
+    professional_release = (
+        load_professional_prompt(cfg.professional_prompt_max_skills)
+        if cfg.professional_prompt_enabled else {}
+    )
 
     app = FastAPI(title="PayMatch Core Internal API", version="0.1.0")
     install_error_handlers(app)
@@ -1158,6 +1263,7 @@ def create_internal_app(
     app.state.cap_keys = cap_keys
     app.state.clock = clk
     app.state.security_clock = sec_clk
+    app.state.trace_metrics = trace_metrics
 
     # ---- Auth dependencies (strictly separated, NEVER mixed; I2 rejects empty configured keys) ----
 
@@ -1198,6 +1304,14 @@ def create_internal_app(
     def require_capability_claims(
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        try:
+            return _verify_capability_claims(authorization)
+        except ProblemError as exc:
+            if exc.status == 401:
+                trace_metrics.unverified_token_rejections += 1
+            raise
+
+    def _verify_capability_claims(authorization: str | None) -> dict[str, Any]:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ProblemError(401, "UNAUTHENTICATED", "Missing capability token", "Thiếu Bearer capability token.")
         token = authorization[7:].strip()
@@ -1317,10 +1431,12 @@ def create_internal_app(
     def open_job_session(
         job_id: str,
         body: internal_models.OpenJobSessionRequest,
+        traceparent: str | None = Header(default=None),
         _caller: str = Depends(require_agent_service_key),
     ) -> dict[str, Any]:
         biz_now = clk.now()
         sec_now = sec_clk.now()
+        trace_id = _extract_trace_id(traceparent)
         tid = _resolve_job_tenant(job_id)
         with database.connect(role="merchant", tenant_id=tid) as conn:
             with conn.transaction():
@@ -1331,6 +1447,24 @@ def create_internal_app(
                     worker_id=body.worker_id,
                     attempt=body.attempt,
                 )
+                pinned_prompt, pinned_bot_versions = read_attempt_prompt(conn, job)
+                grant_versions = effective_grants(conn, job, opening=True)
+                release = professional_release if pinned_prompt is None else pinned_prompt
+                model_cfg = release.get("shared", {}).get("selected_model_config")
+                if not release or pinned_prompt is None:
+                    model_row = conn.execute(
+                        """
+                        SELECT purpose, primary_model, fallback_model, max_tokens, timeout_s, version
+                        FROM control.model_configs ORDER BY (purpose = 'bot') DESC LIMIT 1
+                        """
+                    ).fetchone()
+                    if model_row:
+                        model_cfg = _model_config_payload(model_row)
+                        if release:
+                            release = {
+                                **release,
+                                "shared": {**release["shared"], "selected_model_config": model_cfg},
+                            }
                 payload, required_bot_ids, skipped = _build_session_payload(
                     conn,
                     job=job,
@@ -1339,6 +1473,10 @@ def create_internal_app(
                     sec_now=sec_now,
                     ttl_seconds=min(cfg.job_lease_seconds, 120),
                     budget_seconds=cfg.task_budget_seconds,
+                    grant_versions=grant_versions,
+                    memory_agent_enabled=cfg.memory_agent_enabled,
+                    professional_prompt=release,
+                    pinned_bot_versions=pinned_bot_versions,
                 )
                 bot_states = [
                     {"bot_id": b["bot_id"], "state": "pending", "severity": None}
@@ -1355,6 +1493,22 @@ def create_internal_app(
                     """,
                     (required_bot_ids, Jsonb(skipped), Jsonb(bot_states), tid, job_id),
                 )
+                update_attempt_session_snapshot(
+                    conn,
+                    tenant_id=tid,
+                    job_id=job_id,
+                    attempt=body.attempt,
+                    worker_id=body.worker_id,
+                    lease_expires_at=job["lease_expires_at"],
+                    bots=payload["bots"],
+                    skipped=skipped,
+                    required_bot_ids=required_bot_ids,
+                    trace_id=trace_id,
+                    model=model_cfg["primary_model"] if model_cfg else None,
+                )
+                if pinned_prompt is None:
+                    pin_attempt_prompt(conn, job, release)
+                pin_grants(conn, job, grant_versions)
         return payload
 
     @app.post("/internal/jobs/{job_id}/heartbeat")
@@ -1377,6 +1531,14 @@ def create_internal_app(
                     attempt=body.attempt,
                     lease_seconds=cfg.job_lease_seconds,
                 )
+                update_attempt_lease_expiry(
+                    conn,
+                    tenant_id=tid,
+                    job_id=job_id,
+                    attempt=body.attempt,
+                    lease_expires_at=job["lease_expires_at"],
+                )
+                pinned_prompt, pinned_bot_versions = read_attempt_prompt(conn, job)
                 session_payload, _, _ = _build_session_payload(
                     conn,
                     job=job,
@@ -1385,6 +1547,10 @@ def create_internal_app(
                     sec_now=sec_now,
                     ttl_seconds=min(cfg.job_lease_seconds, 120),
                     budget_seconds=cfg.task_budget_seconds,
+                    grant_versions=effective_grants(conn, job),
+                    memory_agent_enabled=cfg.memory_agent_enabled,
+                    professional_prompt=pinned_prompt,
+                    pinned_bot_versions=pinned_bot_versions,
                 )
 
         tokens = [
@@ -1429,6 +1595,7 @@ def create_internal_app(
                 for ev in body.events:
                     ev_type = ev.type.value
                     if ev_type == "answer.delta":
+                        require_question_scope(conn, job)
                         if job["task_type"] != "question":
                             raise ProblemError(
                                 400,
@@ -1456,9 +1623,17 @@ def create_internal_app(
                         )
                         if ev_type == "bot.started":
                             st["state"] = "running"
-                            bc = bots_called.setdefault(
-                                ev.bot_id, {"bot_id": ev.bot_id, "bot_version": 1, "times": 0}
+                            real_bot_ver = lookup_attempt_bot_version(
+                                conn,
+                                tenant_id=tid,
+                                job_id=job_id,
+                                attempt=body.attempt,
+                                bot_id=ev.bot_id,
                             )
+                            bc = bots_called.setdefault(
+                                ev.bot_id, {"bot_id": ev.bot_id, "bot_version": real_bot_ver, "times": 0}
+                            )
+                            bc["bot_version"] = real_bot_ver
                             bc["times"] += 1
                         elif ev_type == "bot.finished":
                             st["state"] = "done"
@@ -1537,6 +1712,45 @@ def create_internal_app(
                 )
         return Response(status_code=204)
 
+    @app.post("/internal/jobs/{job_id}/trace-events", status_code=204)
+    def report_job_trace_events(
+        job_id: str,
+        body: internal_models.JobTraceEventsRequest,
+        traceparent: str | None = Header(default=None),
+        _caller: str = Depends(require_agent_service_key),
+    ) -> Response:
+        if len(body.events) > cfg.trace_max_events_per_batch:
+            raise ProblemError(
+                400,
+                "VALIDATION_FAILED",
+                "Trace event batch too large",
+                f"Mỗi lô trace-events chỉ nhận tối đa {cfg.trace_max_events_per_batch} sự kiện.",
+                errors=[{"field": "events", "code": "max_items"}],
+            )
+        trace_id = _extract_trace_id(traceparent)
+        tid = _resolve_job_tenant(job_id)
+        with database.connect(role="merchant", tenant_id=tid) as conn:
+            with conn.transaction():
+                # Strictly fence every runtime trace write under active DB lease lock
+                lock_active_job_lease(
+                    conn,
+                    job_id=job_id,
+                    tenant_id=tid,
+                    worker_id=body.worker_id,
+                    attempt=body.attempt,
+                )
+                ingest_runtime_trace_events(
+                    conn,
+                    tenant_id=tid,
+                    job_id=job_id,
+                    attempt=body.attempt,
+                    events=body.events,
+                    known_tool_ids=known_tool_ids,
+                    trace_id=trace_id,
+                    metrics=trace_metrics,
+                )
+        return Response(status_code=204)
+
     # ---- Findings & BotAnswers (CapabilityBearerAuth) ----
 
     @app.post("/internal/jobs/{job_id}/findings", status_code=201)
@@ -1577,6 +1791,24 @@ def create_internal_app(
                 if _is_kill_switch_active(conn, tenant_id=tid, bot_id=body.bot_id):
                     raise ProblemError(423, "KILL_SWITCH_ACTIVE", "Kill switch active", "Bot hoặc tenant đang bị chặn.")
 
+                skill_usage = body.skills_used or []
+                if skill_usage:
+                    release, pinned_bot_versions = read_attempt_prompt(conn, job)
+                    allowed = allowed_skill_hashes(release, body.bot_id)
+                    keys = {(skill.skill_id, skill.version) for skill in skill_usage}
+                    if (
+                        (pinned_bot_versions or {}).get(body.bot_id) != body.bot_version
+                        or len(keys) != len(skill_usage)
+                        or any(
+                            skill.content_sha256 is None
+                            or allowed.get((skill.skill_id, skill.version)) != skill.content_sha256
+                            for skill in skill_usage
+                        )
+                    ):
+                        raise ProblemError(
+                            400, "VALIDATION_FAILED", "Invalid skill metadata", "Kỹ năng đã nạp không khớp với phiên."
+                        )
+
                 # Fetch all tool calls made by this bot in this attempt
                 tcs = conn.execute(
                     """
@@ -1605,10 +1837,11 @@ def create_internal_app(
                         "Unknown bot version",
                         f"Không tìm thấy manifest cho bot '{body.bot_id}' phiên bản {body.bot_version}.",
                     )
+                _require_enabled_bot(conn, tid, body.bot_id, body.bot_version)
 
                 # I1 & B3: Do NOT intersect mandatory prefetch with token tools; treat revoked/errored/empty as fail-closed
                 required_prefetch = list(bot_ver["prefetch"] or [])
-                granted_set = set(claims.get("tools") or [])
+                granted_set = live_token_grants(conn, job, claims)
                 submitted_codes = [c.value for c in body.reason_codes]
                 is_prefetch_exempt = (
                     len(submitted_codes) > 0
@@ -1667,7 +1900,7 @@ def create_internal_app(
                             f"evidence[{idx}].ref_id không đúng mẫu ID.",
                         )
                     tc = tc_by_id.get(ev.tool_call_id)
-                    if tc is None:
+                    if tc is None or tc["tool_id"] == "bot_memory":
                         raise ProblemError(
                             400,
                             "VALIDATION_FAILED",
@@ -1698,6 +1931,10 @@ def create_internal_app(
 
                 finding_id = new_id("fnd")
                 evidence_dicts = [e.model_dump(mode="json") for e in body.evidence]
+                memory_proposals = (
+                    prepare_finding_proposals(body.memory_proposals or [], evidence_dicts, tc_by_id, cfg)
+                    if cfg.memory_agent_enabled else []
+                )
 
                 # Supersede earlier finding from the same bot in THIS attempt (keeping history)
                 conn.execute(
@@ -1713,12 +1950,13 @@ def create_internal_app(
                     INSERT INTO core.findings (
                         finding_id, tenant_id, job_id, invoice_id, attempt, bot_id,
                         bot_version, skill_version, prompt_hash, severity, severity_reported,
-                        reason_codes, reason, evidence, provenance, proposed_channel, proposed_pay_on, created_at
+                        reason_codes, reason, evidence, provenance, proposed_channel, proposed_pay_on, created_at,
+                        skills_used, memory_proposals
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s, %s
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s
                     )
                     """,
                     (
@@ -1740,6 +1978,8 @@ def create_internal_app(
                         body.proposed_channel.value if body.proposed_channel else None,
                         body.proposed_pay_on,
                         now,
+                        Jsonb([item.model_dump(mode="json") for item in skill_usage]),
+                        Jsonb(memory_proposals),
                     ),
                 )
 
@@ -1779,6 +2019,10 @@ def create_internal_app(
                 )
                 if job["task_type"] not in {"question", "report"}:
                     raise ProblemError(409, "INVALID_STATE", "Wrong task type", "bot-answers chỉ áp dụng cho question/report.")
+                require_question_scope(conn, job)
+                if _is_kill_switch_active(conn, tenant_id=tid, bot_id=body.bot_id):
+                    raise ProblemError(423, "KILL_SWITCH_ACTIVE", "Kill switch active", "Bot hoặc tenant đang bị chặn.")
+                _require_enabled_bot(conn, tid, body.bot_id, claims.get("bot_version"))
                 tcs = conn.execute(
                     """
                     SELECT tool_call_id, tool_id, output, provenance FROM core.tool_calls
@@ -1791,7 +2035,7 @@ def create_internal_app(
                 verified_facts = []
                 for f in body.facts:
                     tc = tc_by_id.get(f.tool_call_id)
-                    if tc is None:
+                    if tc is None or tc["tool_id"] == "bot_memory":
                         continue
                     if isinstance(f.value, str):
                         # B3/I6: string values are accepted ONLY from explicitly allowlisted trusted fields of the cited tool
@@ -1910,9 +2154,15 @@ def create_internal_app(
                             400, "VALIDATION_FAILED", "Expected brief result", "investigate_invoice cần result.brief."
                         )
                     brief_dict = body.result.brief.model_dump(mode="json")
-                    return _complete_investigation_job(
+                    out = _complete_investigation_job(
                         conn, job=job, brief_submission=brief_dict, now=now, trace_id=trace_id
                     )
+                    if cfg.memory_agent_enabled:
+                        enqueue_finding_proposals(conn, job, now, cfg)
+                    mark_attempt_finished(
+                        conn, tenant_id=tid, job_id=job_id, attempt=body.attempt, status="completed"
+                    )
+                    return out
 
                 # question / report completion
                 if not isinstance(body.result, internal_models.CompleteAnswerResult):
@@ -1920,14 +2170,19 @@ def create_internal_app(
                         400, "VALIDATION_FAILED", "Expected answer result", "question/report cần result.answer."
                     )
                 if job["task_type"] == "question":
-                    return _complete_question_job(
+                    out = _complete_question_job(
                         conn,
                         job=job,
                         answer=body.result.answer.model_dump(mode="json"),
                         now=now,
                         trace_id=trace_id,
                         precomputed_bulk_ids=precomputed_bulk_ids,
+                        max_turn_refs=cfg.question_max_turn_refs,
                     )
+                    mark_attempt_finished(
+                        conn, tenant_id=tid, job_id=job_id, attempt=body.attempt, status="completed"
+                    )
+                    return out
                 ans = body.result.answer
                 tcs = conn.execute(
                     "SELECT tool_call_id, output FROM core.tool_calls WHERE tenant_id = %s AND job_id = %s AND attempt = %s",
@@ -1943,6 +2198,9 @@ def create_internal_app(
                 conn.execute(
                     "UPDATE core.jobs SET status = 'completed', completed_at = %s, updated_at = %s WHERE tenant_id = %s AND job_id = %s",
                     (now, now, tid, job_id),
+                )
+                mark_attempt_finished(
+                    conn, tenant_id=tid, job_id=job_id, attempt=body.attempt, status="completed"
                 )
                 msg_id = job["subject"].get("message_id") or new_id("cmg")
                 # I2: Emit job.completed to core.sse_events & core.outbox for question/report jobs too
@@ -1995,6 +2253,14 @@ def create_internal_app(
                     attempt=body.attempt,
                 )
                 err_payload = {"error_code": body.error_code, "detail": body.detail}
+                mark_attempt_finished(
+                    conn,
+                    tenant_id=tid,
+                    job_id=job_id,
+                    attempt=body.attempt,
+                    status="failed",
+                    error_code=body.error_code,
+                )
                 if job["attempt"] < 2:
                     conn.execute(
                         """
@@ -2052,17 +2318,7 @@ def create_internal_app(
             rows = conn.execute(
                 "SELECT purpose, primary_model, fallback_model, max_tokens, timeout_s, version FROM control.model_configs ORDER BY purpose"
             ).fetchall()
-        return [
-            {
-                "purpose": r["purpose"],
-                "primary_model": r["primary_model"],
-                "fallback_model": r["fallback_model"],
-                "max_tokens": r["max_tokens"],
-                "timeout_s": r["timeout_s"],
-                "etag": f'"mcfg_{r["purpose"]}:v{r["version"]}"',
-            }
-            for r in rows
-        ]
+        return [_model_config_payload(row) for row in rows]
 
     # ---- Tools (CapabilityBearerAuth, B1 tenant RLS + B6 lease fencing) ----
 
@@ -2072,28 +2328,78 @@ def create_internal_app(
     ) -> list[dict[str, Any]]:
         tid = claims["tenant_id"]
         with database.connect(role="merchant", tenant_id=tid) as conn:
-            verify_active_job_lease_readonly(
+            job = verify_active_job_lease_readonly(
                 conn,
                 job_id=claims["job_id"],
                 tenant_id=tid,
                 worker_id=claims["worker_id"],
                 attempt=int(claims["attempt"]),
             )
+            require_question_scope(conn, job)
+            live = live_token_grants(conn, job, claims)
+            if not cfg.memory_agent_enabled:
+                live.pop("bot_memory", None)
+            if claims["sub"] != "supervisor":
+                _require_enabled_bot(conn, tid, claims["sub"], claims.get("bot_version"))
         return [
             V1_TOOL_SPECS[t].to_definition()
             for t in (claims.get("tools") or [])
-            if t in V1_TOOL_SPECS
+            if t in V1_TOOL_SPECS and t in live
         ]
 
     @app.post("/internal/tools/{tool_id}:invoke")
     def invoke_tool_endpoint(
         tool_id: str,
         body: internal_models.ToolInvokeRequest,
+        x_trace_span_id: str | None = Header(default=None, alias="X-Trace-Span-Id"),
+        x_trace_parent_span_id: str | None = Header(default=None, alias="X-Trace-Parent-Span-Id"),
         claims: dict[str, Any] = Depends(require_capability_claims),
     ) -> dict[str, Any]:
+        started_at = sec_clk.now()
+        t0 = time.monotonic()
+
+        tid = claims["tenant_id"]
+        attempt = int(claims["attempt"])
+        worker_id = claims["worker_id"]
+        job_id = claims["job_id"]
+        bot_id = claims["sub"]
+        bot_version = claims.get("bot_version")
+
+        def _record_gw(
+            status: str,
+            error_code: str | None,
+            *,
+            tool_call_id: str | None = None,
+            provenance: str | None = None,
+        ) -> None:
+            ended_at = sec_clk.now()
+            duration_ms = max(0, int((time.monotonic() - t0) * 1000))
+            record_gateway_tool_event_safe(
+                database,
+                tenant_id=tid,
+                job_id=job_id,
+                attempt=attempt,
+                worker_id=worker_id,
+                bot_id=bot_id,
+                bot_version=bot_version,
+                tool_id=tool_id,
+                tool_call_id=tool_call_id,
+                status=status,
+                error_code=error_code,
+                provenance=provenance,
+                parent_span_id=x_trace_parent_span_id,
+                correlation_id=x_trace_span_id,
+                started_at=started_at,
+                ended_at=ended_at,
+                duration_ms=duration_ms,
+                known_tool_ids=known_tool_ids,
+                metrics=trace_metrics,
+            )
+
         # Invariant #1: tool MUST be in capability token's granted tools list -> 403 TOOL_NOT_GRANTED
         granted = claims.get("tools") or []
         if tool_id not in granted:
+            _record_gw("denied", "UNKNOWN_TOOL" if tool_id not in known_tool_ids else "TOOL_NOT_GRANTED")
             raise ProblemError(
                 403,
                 "TOOL_NOT_GRANTED",
@@ -2101,7 +2407,8 @@ def create_internal_app(
                 f"Tool '{tool_id}' không nằm trong capability token hiện tại.",
             )
         # Invariant #6 extra belt-and-suspenders: supervisor can never invoke untrusted tools
-        if claims.get("sub") == "supervisor" and tool_id in UNTRUSTED_TEXT_TOOLS:
+        if bot_id == "supervisor" and tool_id in UNTRUSTED_TEXT_TOOLS:
+            _record_gw("denied", "TOOL_NOT_GRANTED")
             raise ProblemError(
                 403,
                 "TOOL_NOT_GRANTED",
@@ -2109,33 +2416,52 @@ def create_internal_app(
                 f"Điều phối không bao giờ được gọi tool untrusted '{tool_id}'.",
             )
 
-        tid = claims["tenant_id"]
-        attempt = int(claims["attempt"])
-        worker_id = claims["worker_id"]
-        job_id = claims["job_id"]
-        bot_id = claims["sub"]
-
         with database.connect(role="merchant", tenant_id=tid) as conn:
-            verify_active_job_lease_readonly(
-                conn,
-                job_id=job_id,
-                tenant_id=tid,
-                worker_id=worker_id,
-                attempt=attempt,
-            )
+            try:
+                job = verify_active_job_lease_readonly(
+                    conn,
+                    job_id=job_id,
+                    tenant_id=tid,
+                    worker_id=worker_id,
+                    attempt=attempt,
+                )
+                require_question_scope(conn, job)
+            except ProblemError as exc:
+                if exc.code == "LEASE_LOST":
+                    _record_gw("denied", "LEASE_LOST")
+                raise
+
             if _is_kill_switch_active(
                 conn,
                 tenant_id=tid,
                 bot_id=None if bot_id == "supervisor" else bot_id,
                 tool_id=tool_id,
             ):
+                _record_gw("denied", "KILL_SWITCH_ACTIVE")
                 raise ProblemError(
                     423,
                     "KILL_SWITCH_ACTIVE",
                     "Kill switch active",
                     f"Tool '{tool_id}' hoặc bot '{bot_id}' đang bị tạm khóa bởi kill switch.",
                 )
+            version = live_token_grants(conn, job, claims).get(tool_id)
+            try:
+                if version is None:
+                    raise tool_not_granted()
+                if bot_id != "supervisor":
+                    _require_enabled_bot(conn, tid, bot_id, bot_version)
+            except ProblemError:
+                _record_gw("denied", "TOOL_NOT_GRANTED")
+                raise
 
+            focus = None
+            if context_enabled(job):
+                resolution, focus = question_focus(conn, job)
+                if resolution == "needs_clarification":
+                    raise ProblemError(403, "FORBIDDEN", "Question focus unavailable", CLARIFY_QUESTION)
+            if tool_id == "bot_memory" and (not cfg.memory_agent_enabled or not focus):
+                _record_gw("denied", "TOOL_NOT_GRANTED")
+                raise tool_not_granted()
             ctx = ToolContext(
                 tenant_id=tid,
                 job_id=job_id,
@@ -2143,31 +2469,64 @@ def create_internal_app(
                 bot_id=bot_id,
                 invoice_id=claims.get("invoice_id"),
                 store_ids=claims.get("store_ids"),
+                purchase_order_id=focus["id"] if focus and focus["kind"] == "purchase_order" else None,
+                enforce_invoice_focus=job["task_type"] == "question" and claims.get("invoice_id") is not None,
             )
 
             def _fence_lease(write_conn: psycopg.Connection) -> None:
-                lock_active_job_lease(
+                active = lock_active_job_lease(
                     write_conn,
                     job_id=job_id,
                     tenant_id=tid,
                     worker_id=worker_id,
                     attempt=attempt,
                 )
+                require_question_scope(write_conn, active)
+                require_grant_version(write_conn, tid, tool_id, version)
+                if bot_id != "supervisor":
+                    _require_enabled_bot(write_conn, tid, bot_id, bot_version)
+                if _is_kill_switch_active(
+                    write_conn, tenant_id=tid, bot_id=None if bot_id == "supervisor" else bot_id, tool_id=tool_id,
+                ):
+                    raise ProblemError(423, "KILL_SWITCH_ACTIVE", "Kill switch active", "Công cụ đang bị tạm khóa.")
+                if context_enabled(active) and question_focus(write_conn, active) != (resolution, focus):
+                    raise ProblemError(403, "FORBIDDEN", "Question focus changed", CLARIFY_QUESTION)
 
-            return invoke_tool(
-                conn,
-                tool_id=tool_id,
-                raw_input=body.input,
-                ctx=ctx,
-                sim_world=sim_adapter,
-                gate_client=gate_adapter,
-                clock=clk,
-                lease_guard=_fence_lease,
-                utility_outlier_ratio=Decimal(cfg.utility_outlier_ratio),
-                requested_invoice_id=body.invoice_id,
-                gate_eval_budget_seconds=cfg.gate_eval_budget_seconds,
-                gate_eval_max_concurrency=cfg.gate_eval_max_concurrency,
-            )
+            try:
+                res = invoke_tool(
+                    conn,
+                    tool_id=tool_id,
+                    raw_input=body.input,
+                    ctx=ctx,
+                    sim_world=sim_adapter,
+                    gate_client=gate_adapter,
+                    clock=clk,
+                    lease_guard=_fence_lease,
+                    utility_outlier_ratio=Decimal(cfg.utility_outlier_ratio),
+                    requested_invoice_id=None if tool_id == "bot_memory" else body.invoice_id,
+                    memory_limit=cfg.memory_max_references,
+                    gate_eval_budget_seconds=cfg.gate_eval_budget_seconds,
+                    gate_eval_max_concurrency=cfg.gate_eval_max_concurrency,
+                )
+            except ProblemError as exc:
+                if exc.code == "LEASE_LOST":
+                    _record_gw("denied", "LEASE_LOST")
+                elif exc.code in {"TOOL_NOT_GRANTED", "KILL_SWITCH_ACTIVE"}:
+                    _record_gw("denied", exc.code)
+                elif exc.code == "VALIDATION_FAILED":
+                    _record_gw("denied", "INVALID_INPUT")
+                elif exc.status == 404:
+                    _record_gw("denied", "UNKNOWN_TOOL")
+                raise
+
+        err_obj = res.get("error") if isinstance(res, dict) else None
+        _record_gw(
+            "error" if err_obj else "ok",
+            err_obj.get("code") if isinstance(err_obj, dict) else None,
+            tool_call_id=res.get("evidence_ref"),
+            provenance=res.get("provenance"),
+        )
+        return res
 
     # ---- Rails webhook from sim-world (ServiceKeyAuth, B1 narrow SECURITY DEFINER) ----
 

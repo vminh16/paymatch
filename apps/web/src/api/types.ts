@@ -26,6 +26,16 @@ export type ProposedAction = {
 
 export type CitationSource = { label: string; open?: { kind: 'invoice' | 'purchase_order' | 'vendor' | 'stats' | 'payments' | 'cashflow'; id?: string; from?: string; to?: string } }
 
+export type BotMemoryReference = {
+  memory_id: string
+  bot_id: string
+  subject_type: 'vendor' | 'store'
+  subject_id: string
+  content: string
+  provenance: 'untrusted'
+  expires_at: string
+}
+
 export type Message = {
   message_id: string
   conversation_id: string
@@ -36,6 +46,7 @@ export type Message = {
   unverified_values: string[]
   tables: { title: string | null; columns: string[]; rows: (string | number)[][]; tool_call_id: string }[]
   proposed_actions: ProposedAction[]
+  memory_references?: BotMemoryReference[]
   job_id: string | null
   created_at: string
 }

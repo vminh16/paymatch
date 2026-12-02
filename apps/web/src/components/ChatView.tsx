@@ -19,6 +19,7 @@ import { SAMPLE_FILES } from '../demo/samples'
 import { BotAvatar } from './BotAvatar'
 import { DecisionArea } from './Decision'
 import { EvidenceList } from './Evidence'
+import { MemoryReferences } from './MemoryReferences'
 import { ThinkingTimeline } from './ThinkingTimeline'
 import { TodayDigestCard } from './TodayDigest'
 import { Button } from './ui/button'
@@ -313,6 +314,7 @@ function AssistantMessage({ message, bot, onOpenSource, onAction, onRetry, suppr
             {message.tables.map((t, idx) => (
               <DataTable key={`${t.title ?? 'table'}-${idx}`} table={t} humanize={answerText} showHidden={hiddenCount > 0} source={message.citations.find((c) => c.tool_call_id === t.tool_call_id)?.source} onOpenSource={onOpenSource} />
             ))}
+            <MemoryReferences notes={message.memory_references} />
             {actions.length > 0 && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {actions.map((a, i) => (
