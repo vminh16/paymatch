@@ -1,5 +1,5 @@
 // E2E data rules (T12b): the config runs every spec serially (workers=1, fullyParallel=false). global.setup.ts resets the
-// demo once before the run; no spec resets on its own except the 09 test whose subject is the dock's reset. Each spec
+// demo once before the run; no spec resets on its own except the demo dock reset test. Each spec
 // sends its OWN sim-world template (no two specs share one), because sending a template again returns the same invoice,
 // and follows only the invoice ids that send returned.
 import { randomInt, randomUUID } from 'node:crypto'
@@ -47,7 +47,7 @@ export async function openSignIn(page: Page) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).first().click()
 }
 
-export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner') {
+export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner', { keepTour = false } = {}) {
   await openSignIn(page)
   const phone = TYPED_SIGN_IN[who]
   if (phone) {
@@ -57,9 +57,11 @@ export async function signIn(page: Page, who: keyof typeof ACCOUNTS = 'owner') {
   } else await page.getByRole('button', { name: `Sign in as ${ACCOUNTS[who]}` }).click()
   await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Kế toán trưởng', level: 1 })).toBeVisible()
-  // The first-run tour floats over the bottom-right corner; dismiss it as a returning user would.
   const tour = page.getByRole('region', { name: 'Hướng dẫn sử dụng' })
-  if (await tour.isVisible().catch(() => false)) await tour.getByRole('button', { name: 'Để sau' }).click()
+  if (!keepTour && await tour.isVisible().catch(() => false)) {
+    await tour.getByRole('button', { name: 'Để sau' }).click()
+    await expect(tour).toBeHidden()
+  }
 }
 
 // Opens a rail panel on hover (as a mouse user does) and returns its locator.
@@ -162,12 +164,16 @@ export async function stepUp(page: Page, scope = page.locator('body')) {
 
 export const clock = (page: Page) => page.getByRole('button', { name: 'Bảng điều khiển demo', exact: true })
 
-// The signed-in session's JWT, for reading the same merchant API the page reads.
-export async function apiGet<T>(page: Page, path: string): Promise<T> {
-  const jwt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('paymatch.session')!).session_jwt as string)
+// Read the same merchant resources and use the same JWT as the signed-in page.
+export async function apiRead(page: Page, path: string) {
+  const jwt = await jwtOf(page)
   const res = await page.request.get(path, { headers: { Authorization: `Bearer ${jwt}` } })
   expect(res.ok(), `${path} -> ${res.status()}`).toBeTruthy()
-  return res.json()
+  return res
+}
+
+export async function apiGet<T>(page: Page, path: string): Promise<T> {
+  return (await apiRead(page, path)).json()
 }
 
 // The first invoice the spec's own scenario delivered that waits for the owner and allows the action. Follows only the ids
@@ -203,14 +209,17 @@ export async function scenario(page: Page, templateId: string): Promise<ApiInvoi
   expect(sent.ok(), `send ${templateId} -> ${sent.status()}`).toBeTruthy()
   const body = await sent.json() as { message_id?: string | null; bill_id?: string | null; extra_message_ids?: string[] }
   const refs = [body.message_id ?? body.bill_id, ...(body.extra_message_ids ?? [])].filter((r): r is string => !!r)
+  expect(refs.length, `${templateId} delivered a document`).toBeGreaterThan(0)
+  const readMatches = () => Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
   let items: ApiInvoiceSummary[] = []
   await expect.poll(async () => {
-    const pages = await Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
-    return pages.every((p) => p.items.length)
+    const matches = await readMatches()
+    items = matches.flatMap((match) => match.items)
+    return matches.every((match) => match.items.length > 0)
   }, { timeout: 60_000, message: `${templateId} landed` }).toBe(true)
-  await analyseNewInvoices(page)
+  if (items.some((invoice) => invoice.status === 'new')) await analyseNewInvoices(page)
   await expect.poll(async () => {
-    const pages = await Promise.all(refs.map((ref) => apiGet<{ items: ApiInvoiceSummary[] }>(page, `/m/invoices?source_ref=${encodeURIComponent(ref)}&limit=5`)))
+    const pages = await readMatches()
     items = pages.flatMap((p) => p.items)
     return pages.every((p) => p.items.length) && items.every((i) => i.status !== 'new' && i.status !== 'investigating')
   }, { timeout: 600_000, intervals: [2_000, 5_000], message: `${templateId} landed and finished investigating` }).toBe(true)
@@ -244,21 +253,23 @@ export async function signMandateMode(page: Page, mode: 'review_only' | 'ask_fir
 }
 
 // The demo tenant collects documents and waits for the user's command (T18); specs give that command the way the chat does.
-// One command conversation per signed-in user: a conversation belongs to its tenant.
-const commandConversations = new Map<string, string>()
+// Keep the command conversation within a browser page and its current auth session.
+const commandConversations = new WeakMap<Page, { jwt: string; conversationId: string }>()
 export async function analyseNewInvoices(page: Page) {
-  const headers = async () => ({ Authorization: `Bearer ${await jwtOf(page)}`, 'Idempotency-Key': randomUUID() })
-  const user = JSON.parse(Buffer.from((await jwtOf(page)).split('.')[1], 'base64url').toString()).sub as string
-  let commandConversation = commandConversations.get(user)
-  if (!commandConversation) {
-    const created = await page.request.post('/m/conversations', { headers: await headers(), data: { title: 'Phân tích hóa đơn mới', context: null } })
+  const jwt = await jwtOf(page)
+  const headers = () => ({ Authorization: `Bearer ${jwt}`, 'Idempotency-Key': randomUUID() })
+  const start = (conversationId: string) => page.request.post(`/m/conversations/${conversationId}/analysis`, { headers: headers(), data: {} })
+  const cached = commandConversations.get(page)
+  let started = cached?.jwt === jwt ? await start(cached.conversationId) : undefined
+  if (!started || started.status() === 404) {
+    const created = await page.request.post('/m/conversations', { headers: headers(), data: { title: 'Phân tích hóa đơn mới', context: null } })
     expect(created.ok(), `create conversation -> ${created.status()}`).toBeTruthy()
-    commandConversation = (await created.json()).conversation_id as string
-    commandConversations.set(user, commandConversation)
-    const asked = await page.request.post(`/m/conversations/${commandConversation}/messages`, { headers: await headers(), data: { text: 'Hôm nay có gì?' } })
+    const { conversation_id: conversationId } = await created.json() as { conversation_id: string }
+    const asked = await page.request.post(`/m/conversations/${conversationId}/messages`, { headers: headers(), data: { text: 'Hôm nay có gì?' } })
     expect(asked.ok(), `ask -> ${asked.status()}`).toBeTruthy()
+    commandConversations.set(page, { jwt, conversationId })
+    started = await start(conversationId)
   }
-  const started = await page.request.post(`/m/conversations/${commandConversation}/analysis`, { headers: await headers(), data: {} })
   // 409 means nothing is waiting: the tenant analyses on arrival, or the invoice was already analysed.
   expect([202, 409], `start analysis -> ${started.status()}`).toContain(started.status())
 }

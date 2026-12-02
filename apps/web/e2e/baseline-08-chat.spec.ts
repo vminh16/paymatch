@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { CitationSource } from '../src/api/types'
 import { railPanel, rightPane, shot, signIn, watchErrors } from './baseline-helpers'
 
 test.use({ video: 'on' })
@@ -12,7 +13,7 @@ const event = (name: string, data: object) => `event: ${name}\nid: ${name}\ndata
 
 // Read existing lists from the real merchant API; every business POST is intercepted before sign-in.
 // A question and its job are isolated fixtures, so the browser never creates data or calls a model.
-async function chatRoutes(page: Page, { failure = false, slow = false } = {}) {
+async function chatRoutes(page: Page, { failure = false, slow = false, source }: { failure?: boolean; slow?: boolean; source?: CitationSource } = {}) {
   let conversation = { conversation_id: id, user_id: 'usr_fixture', title: 'Câu hỏi từ trình duyệt', status: 'open', context: null as null | Record<string, string>, created_at: at, updated_at: at, messages: [] as object[] }
   let completed = false
   const posts: { path: string; body: Record<string, unknown>; key: string | undefined }[] = []
@@ -50,7 +51,7 @@ async function chatRoutes(page: Page, { failure = false, slow = false } = {}) {
       if (slow && !completed) return route.fulfill({ contentType: 'text/event-stream', body: text })
       conversation.messages = [{ ...question, text: (conversation.messages[0] as typeof question)?.text ?? question.text }, {
         ...pending, status: failure ? 'failed' : 'completed', text: failure ? 'Chưa trả lời được.' : 'PRICE_ABOVE_CONTRACT: 42 [?] <b>nguyên văn</b>',
-        citations: [{ tool_call_id: 'tcl_fixture', values: ['42'] }], unverified_values: ['999'],
+        citations: [{ tool_call_id: 'tcl_fixture', values: ['42'], source }], unverified_values: ['999'],
         tables: [{ title: 'Số liệu đã kiểm', columns: ['Giá trị'], rows: [[42]], tool_call_id: 'tcl_fixture' }],
         proposed_actions: failure ? [] : [{ kind: 'open_approval_queue', target_ids: [], label: 'Mở hàng chờ duyệt' }],
       }]
@@ -61,6 +62,24 @@ async function chatRoutes(page: Page, { failure = false, slow = false } = {}) {
   })
   return { posts }
 }
+
+test('a spending citation opens the statistics pane for the cited period', async ({ page }) => {
+  const from = '2026-10-02'
+  const to = '2026-10-08'
+  await chatRoutes(page, { source: { label: 'Theo thống kê chi tiêu', open: { kind: 'stats', from, to } } })
+  await signIn(page)
+  await page.getByLabel('Nhắn Kế toán trưởng').fill('Đã chi bao nhiêu trong tuần đầu tháng 10?')
+  await page.getByRole('button', { name: 'Gửi', exact: true }).click()
+  const requested = page.waitForResponse((response) => new URL(response.url()).pathname === '/m/statistics')
+  await page.getByRole('link', { name: '42 · Theo thống kê chi tiêu' }).first().click()
+  const response = await requested
+  expect(response.ok()).toBe(true)
+  expect(new URL(response.url()).searchParams.get('from')).toBe(from)
+  expect(new URL(response.url()).searchParams.get('to')).toBe(to)
+  const pane = rightPane(page, 'Thống kê chi tiêu')
+  await expect(pane.getByLabel('Từ ngày')).toHaveValue(from)
+  await expect(pane.getByLabel('Đến ngày')).toHaveValue(to)
+})
 
 for (const role of ['owner', 'accountant', 'manager'] as const) {
   test(`real read paths and verified answer, archive, role gates: ${role}`, async ({ page }) => {

@@ -41,8 +41,12 @@ def citation_source(call: dict[str, Any] | None, visible: Callable[[str, str], b
     else:
         result = {'label': 'Theo sổ công nợ' if tool == 'payables_ledger' else 'Theo dữ liệu đã đối chiếu'}
     try:
-        start, end = (date.fromisoformat(inputs[k]).strftime('%d/%m/%Y') for k in ('from', 'to'))
+        start, end = (date.fromisoformat(inputs[k]) for k in ('from', 'to'))
     except (KeyError, TypeError, ValueError):
         return result
-    result['label'] += f', {start} đến {end}'
+    if start > end:
+        return result
+    result['label'] += f", {start:%d/%m/%Y} đến {end:%d/%m/%Y}"
+    if tool in {'spending_summary', 'payment_history'} and 'open' in result:
+        result['open'].update({'from': start.isoformat(), 'to': end.isoformat()})
     return result

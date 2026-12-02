@@ -38,7 +38,7 @@ export type ApiInvoice = ApiInvoiceSummary & {
   allowed_actions: string[]
 }
 type ApiEvidence = { kind: Evidence['kind']; ref_id: string; tool_call_id: string }
-export type ApiFinding = { bot_id: string; severity: Severity; reason_codes: string[]; reason: Untrusted; evidence: ApiEvidence[]; proposed_channel: Channel | null; proposed_pay_on: string | null }
+export type ApiFinding = { finding_id?: string; bot_id: string; severity: Severity; reason_codes: string[]; reason: Untrusted; evidence: ApiEvidence[]; proposed_channel: Channel | null; proposed_pay_on: string | null }
 export type Store = { store_id: string; name: string; kind: 'outlet' | 'central_kitchen'; address: string }
 export type InvoiceUploadResponse = { invoice_id: string; job_id: string | null; status: InvoiceStatus }
 
@@ -105,7 +105,7 @@ function toFinding(f: ApiFinding, inv: ApiInvoice): Finding {
   // The bot's own explanation leads; the evidence it cites follows.
   const reason: Evidence = { kind: 'tool_call', where: 'Giải thích của bot', text: f.reason.text }
   return {
-    bot_id: f.bot_id as BotId | 'system', severity: f.severity, reason_codes: f.reason_codes,
+    finding_id: f.finding_id, bot_id: f.bot_id as BotId | 'system', severity: f.severity, reason_codes: f.reason_codes,
     evidence: [reason, ...f.evidence.map((e) => evidenceOf(e, inv, f.reason_codes)).filter((e) => e.text || e.anchor)],
     proposed_pay_on: f.proposed_pay_on ?? undefined, proposed_channel: f.proposed_channel ?? undefined,
   }

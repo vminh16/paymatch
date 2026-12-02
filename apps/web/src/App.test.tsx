@@ -283,6 +283,32 @@ it('opens the selected statistics period as an unsent chief accountant question'
   expect(fetch.mock.calls.some(([url, init]) => url === '/m/reports' || url === '/m/conversations' && init?.method === 'POST')).toBe(false)
 })
 
+it('opens a spending citation in the statistics pane for its original period', async () => {
+  const fetch = vi.fn((url: string, init?: RequestInit) => url === '/m/conversations/con_citation' ? reply(200, {
+    conversation_id: 'con_citation', context: null, status: 'open', messages: [{
+      message_id: 'reply_citation', role: 'assistant', text: 'Đã chi 17.300đ.', status: 'completed',
+      created_at: '2026-11-26T08:00:00+07:00', tables: [], proposed_actions: [], unverified_values: [], job_id: 'job_citation',
+      citations: [{ tool_call_id: 'tcl_citation', values: ['17.300đ'], source: {
+        label: 'Theo thống kê chi tiêu', open: { kind: 'stats', from: '2026-10-02', to: '2026-10-08' },
+      } }],
+    }],
+  }) : fakeBackend(url, init))
+  vi.stubGlobal('fetch', fetch)
+  sessionStorage.setItem('paymatch.session', JSON.stringify({ session_jwt: 'jwt', expires_at: '2999-01-01', user: { user_id: 'usr_lan', name: 'Lan', role: 'owner', store_ids: [] } }))
+  sessionStorage.setItem('paymatch.chat.usr_lan', 'con_citation')
+  renderApp()
+
+  const citation = await screen.findByRole('link', { name: '17.300đ · Theo thống kê chi tiêu' })
+  fireEvent.click(citation)
+  const pane = within(await screen.findByRole('complementary', { name: 'Thống kê chi tiêu' }))
+  expect(await pane.findByLabelText('Từ ngày')).toHaveValue('2026-10-02')
+  expect(pane.getByLabelText('Đến ngày')).toHaveValue('2026-10-08')
+  expect(fetch).toHaveBeenCalledWith('/m/statistics?from=2026-10-02&to=2026-10-08', expect.anything())
+  fireEvent.change(pane.getByLabelText('Từ ngày'), { target: { value: '2026-10-05' } })
+  fireEvent.click(citation)
+  expect(await pane.findByLabelText('Từ ngày')).toHaveValue('2026-10-02')
+})
+
  it('keeps an unsent draft reachable after opening a prepared report question', async () => {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => url === '/m/business-clock' ? reply(200,{today:'2026-11-26',now:'2026-11-26T08:00:00Z',money_max_range_days:366}) : url.startsWith('/m/statistics?') ? reply(200,{payments:[],total_vnd:0,gate_total_vnd:0,prior_payables_total_vnd:0,pending:{count:0,total_vnd:0},blocked:{count:0,total_vnd:0},rejected:{count:0,total_vnd:0},by_vendor:[],by_day:[],pending_invoices:[],blocked_invoices:[],rejected_invoices:[]}) : fakeBackend(url, init)))
   renderApp()

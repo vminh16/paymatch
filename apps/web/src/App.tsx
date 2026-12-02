@@ -104,6 +104,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const prefs = usePreferences(user.user_id)
   useTenantEvents()
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [tourContainer, setTourContainer] = useState<HTMLDivElement | null>(null)
   // Before paint, so the user's theme never flashes in after the public pages' colours.
   useLayoutEffect(() => applyPreferences(prefs), [prefs])
   useEffect(() => watchSystemTheme(() => applyPreferences(loadPreferences(user.user_id))), [user.user_id])
@@ -302,67 +303,72 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const backgroundErrors = Object.entries(work).filter(([id, value]) => id !== scope && value.error && !value.pending && !value.dismissed)
 
   return (
-    <div className="flex h-full">
-      <Sidebar
-        conversations={(conversations.data ?? []).filter((c) => c.status === 'open')}
-        conversationsLoading={conversations.isPending}
-        conversationsError={conversations.error}
-        onRefresh={() => conversations.refetch()}
-        activeId={activeId}
-        activeBot={bot}
-        onOpen={open}
-        onPane={setPane}
-        footer={<AccountMenu session={session} onSettings={() => setSettingsOpen(true)} onStats={() => setPane({ kind: 'stats' })} onSignOut={onSignOut} />}
-      />
-      <div className="relative my-2 mr-2 flex min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-canvas">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {otherDrafts.slice(0, 1).map(([id, value]) => <Button key={id} variant="outline" className="mx-3 mt-2 flex h-8 min-w-0 shrink-0 justify-start gap-2 text-xs" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? null) }}><span className="min-w-0 truncate">Quay lại bản nháp: {value.text.slice(0, TITLE_MAX)}</span>{otherDrafts.length > 1 && <span className="shrink-0 text-muted">{otherDrafts.length} bản nháp</span>}</Button>)}
-          {backgroundErrors.slice(0, 1).map(([id, value]) => (
-            <div key={id} role="alert" className="shrink-0 border-b border-line bg-surface p-3 text-sm [overflow-wrap:anywhere]">
-              <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted">{backgroundErrors.length} thông báo</p><Button size="sm" onClick={() => updateWork(id, { dismissed: true })}>Ẩn thông báo</Button></div>
-              <p className="line-clamp-2">{value.error}</p>
-              <Button className="max-w-full" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? (id === value.createdId || conversations.data?.some((c) => c.conversation_id === id) ? id : null)) }}><span className="min-w-0 truncate">{value.text ? 'Quay lại câu hỏi: ' : 'Quay lại hội thoại: '}{(value.text || value.target?.title || 'Hội thoại').slice(0, TITLE_MAX)}{(value.text || value.target?.title || '').length > TITLE_MAX && '…'}</span></Button>
-            </div>
-          ))}
-          {activeId && !current ? (
-            <main aria-busy={!conversation.error} className="flex-1 p-6"><h1 className="font-semibold">Hội thoại</h1>{conversation.error ? <><ActionFeedback message={conversation.error instanceof ApiError && conversation.error.status === 404 ? 'Không tìm thấy cuộc trò chuyện của bạn.' : operationMessage(conversation.error, 'read')} /><Button onClick={() => conversation.refetch()}>Tải lại hội thoại</Button><Button onClick={() => open({ botId: CHIEF, fresh: true })}>Cuộc trò chuyện mới</Button></> : <p role="status">Đang tải hội thoại…</p>}</main>
-          ) : (
-            <ChatView
-              key={scope}
-              conversation={current}
-              bot={bot}
-              invoiceId={activeId ? undefined : draft.invoiceId}
-              purchaseOrderId={activeId ? undefined : draft.purchaseOrderId}
-              draftTitle={activeId ? undefined : draft.title}
-              sending={local.pending}
-              draftText={local.text || (!activeId && !local.updatedAt ? draft.preparedText : undefined)}
-              onDraftChange={(text) => update({ text })}
-              onSend={submit}
-              blocked={blocked}
-              error={sendError ?? (conversation.error ? operationMessage(conversation.error, 'read') : null)}
-              onRefresh={() => { void refresh(); void bots.refetch() }}
-              onArchive={activeId ? () => { void archive() } : undefined}
-              localNotice={notice?.id === activeId ? notice.text : undefined}
-              onNew={(b) => open({ botId: b, fresh: true })}
-              onAction={runAction}
-              onUpload={upload}
-              onOpenInvoice={(id) => setPane({ kind: 'invoice', invoiceId: id })}
-              onOpenSource={(source) => {
-                if (source.kind === 'invoice' && source.id) setPane({ kind: 'invoice', invoiceId: source.id })
-                else if (source.kind === 'purchase_order' && source.id) setPane({ kind: 'purchase_order', purchaseOrderId: source.id })
-                else if (source.kind === 'vendor' && source.id) setPane({ kind: 'vendor', vendorId: source.id })
-                else if (source.kind === 'stats') setPane({ kind: 'stats' })
-                else if (source.kind === 'payments') setPane({ kind: 'history' })
-                else if (source.kind === 'cashflow') setPane({ kind: 'cashflow' })
-              }}
-              onOpenPurchaseOrder={(id) => setPane({ kind: 'purchase_order', purchaseOrderId: id })}
-              onOpenToday={() => setPane({ kind: 'today' })}
-              onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}
-              paneInvoiceId={pane?.kind === 'invoice' ? pane.invoiceId : null}
-            />
-          )}
+    <div className="flex h-full flex-col">
+      <div ref={setTourContainer} className="ml-[60px] shrink-0" />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar
+          conversations={(conversations.data ?? []).filter((c) => c.status === 'open')}
+          conversationsLoading={conversations.isPending}
+          conversationsError={conversations.error}
+          onRefresh={() => conversations.refetch()}
+          activeId={activeId}
+          activeBot={bot}
+          onOpen={open}
+          onPane={setPane}
+          tourContainer={tourContainer}
+          footer={<AccountMenu session={session} onSettings={() => setSettingsOpen(true)} onStats={() => setPane({ kind: 'stats' })} onSignOut={onSignOut} />}
+        />
+        <div className="relative my-2 mr-2 flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-line bg-canvas">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {otherDrafts.slice(0, 1).map(([id, value]) => <Button key={id} variant="outline" className="mx-3 mt-2 flex h-8 min-w-0 shrink-0 justify-start gap-2 text-xs" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? null) }}><span className="min-w-0 truncate">Quay lại bản nháp: {value.text.slice(0, TITLE_MAX)}</span>{otherDrafts.length > 1 && <span className="shrink-0 text-muted">{otherDrafts.length} bản nháp</span>}</Button>)}
+            {backgroundErrors.slice(0, 1).map(([id, value]) => (
+              <div key={id} role="alert" className="shrink-0 border-b border-line bg-surface p-3 text-sm [overflow-wrap:anywhere]">
+                <div className="flex items-center justify-between gap-2"><p className="text-xs text-muted">{backgroundErrors.length} thông báo</p><Button size="sm" onClick={() => updateWork(id, { dismissed: true })}>Ẩn thông báo</Button></div>
+                <p className="line-clamp-2">{value.error}</p>
+                <Button className="max-w-full" onClick={() => { setDraft(value.target ?? { botId: CHIEF }); setDraftKey(id); setActiveId(value.target?.conversationId ?? (id === value.createdId || conversations.data?.some((c) => c.conversation_id === id) ? id : null)) }}><span className="min-w-0 truncate">{value.text ? 'Quay lại câu hỏi: ' : 'Quay lại hội thoại: '}{(value.text || value.target?.title || 'Hội thoại').slice(0, TITLE_MAX)}{(value.text || value.target?.title || '').length > TITLE_MAX && '…'}</span></Button>
+              </div>
+            ))}
+            {activeId && !current ? (
+              <main aria-busy={!conversation.error} className="flex-1 p-6"><h1 className="font-semibold">Hội thoại</h1>{conversation.error ? <><ActionFeedback message={conversation.error instanceof ApiError && conversation.error.status === 404 ? 'Không tìm thấy cuộc trò chuyện của bạn.' : operationMessage(conversation.error, 'read')} /><Button onClick={() => conversation.refetch()}>Tải lại hội thoại</Button><Button onClick={() => open({ botId: CHIEF, fresh: true })}>Cuộc trò chuyện mới</Button></> : <p role="status">Đang tải hội thoại…</p>}</main>
+            ) : (
+              <ChatView
+                key={scope}
+                conversation={current}
+                bot={bot}
+                invoiceId={activeId ? undefined : draft.invoiceId}
+                purchaseOrderId={activeId ? undefined : draft.purchaseOrderId}
+                draftTitle={activeId ? undefined : draft.title}
+                sending={local.pending}
+                draftText={local.text || (!activeId && !local.updatedAt ? draft.preparedText : undefined)}
+                onDraftChange={(text) => update({ text })}
+                onSend={submit}
+                blocked={blocked}
+                error={sendError ?? (conversation.error ? operationMessage(conversation.error, 'read') : null)}
+                onRefresh={() => { void refresh(); void bots.refetch() }}
+                onArchive={activeId ? () => { void archive() } : undefined}
+                localNotice={notice?.id === activeId ? notice.text : undefined}
+                onNew={(b) => open({ botId: b, fresh: true })}
+                onAction={runAction}
+                onUpload={upload}
+                onOpenInvoice={(id) => setPane({ kind: 'invoice', invoiceId: id })}
+                onOpenSource={(source) => {
+                  const period = source.from && source.to ? { from: source.from, to: source.to, openKey: crypto.randomUUID() } : undefined
+                  if (source.kind === 'invoice' && source.id) setPane({ kind: 'invoice', invoiceId: source.id })
+                  else if (source.kind === 'purchase_order' && source.id) setPane({ kind: 'purchase_order', purchaseOrderId: source.id })
+                  else if (source.kind === 'vendor' && source.id) setPane({ kind: 'vendor', vendorId: source.id })
+                  else if (source.kind === 'stats') setPane({ kind: 'stats', period })
+                  else if (source.kind === 'payments') setPane({ kind: 'history', period })
+                  else if (source.kind === 'cashflow') setPane({ kind: 'cashflow' })
+                }}
+                onOpenPurchaseOrder={(id) => setPane({ kind: 'purchase_order', purchaseOrderId: id })}
+                onOpenToday={() => setPane({ kind: 'today' })}
+                onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}
+                paneInvoiceId={pane?.kind === 'invoice' ? pane.invoiceId : null}
+              />
+            )}
+          </div>
+          <AnimatePresence>{pane && <RightPane key="pane" pane={pane} userName={user.name} onClose={() => setPane(null)} onPane={setPane} onChat={open} />}</AnimatePresence>
         </div>
-        <AnimatePresence>{pane && <RightPane key="pane" pane={pane} userName={user.name} onClose={() => setPane(null)} onPane={setPane} onChat={open} />}</AnimatePresence>
       </div>
       {settingsOpen && <SettingsDialog session={session} onClose={() => setSettingsOpen(false)} />}
     </div>

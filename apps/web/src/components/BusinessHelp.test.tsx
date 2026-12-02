@@ -40,6 +40,16 @@ it('visits all real UI targets, supports back and completes', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Đã hiểu' }))
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Hướng dẫn sử dụng' })).toBeNull())
 })
+it('dismisses the guide even when the browser cannot save the preference', async () => {
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable') })
+  try {
+    render(<BusinessTour userId="a" onStep={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Để sau' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Hướng dẫn sử dụng' })).toBeNull())
+  } finally {
+    storage.mockRestore()
+  }
+})
 it('does not point a store manager at an unavailable payment-rules screen', () => {
   const step = vi.fn()
   render(<BusinessTour userId="manager" showPaymentRules={false} onStep={step} />)

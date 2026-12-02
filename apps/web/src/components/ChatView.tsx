@@ -201,8 +201,8 @@ function ContextCard({ invoice, bot }: { invoice: InvoiceSummary; bot: BotId }) 
     <section aria-label="Bối cảnh câu hỏi" className="mb-3 rounded-2xl border border-line bg-surface px-4 py-3">
       <p className="text-xs text-muted">Đang hỏi về</p>
       <p className="text-sm font-medium">{invoice.vendor_name ?? 'Người bán chưa có trong danh bạ'} · {invoice.symbol} · {invoice.number} · <span className="tabular-nums">{vnd(invoice.total_vnd)}</span></p>
-      {findings.map((f) => (
-        <div key={f.bot_id} className="mt-3 border-t border-line pt-3">
+      {findings.map((f, index) => (
+        <div key={f.finding_id ?? `${f.bot_id}:${index}`} className="mt-3 border-t border-line pt-3">
           <p className="flex items-center gap-2 text-[13px]">
             {f.bot_id === 'system' ? <span aria-hidden className="grid size-[22px] place-items-center rounded-full bg-ground text-[9px] font-semibold text-muted">HT</span> : <BotAvatar id={f.bot_id} size={22} animated={false} />}
             <span className="font-medium">{(f.bot_id === 'system' ? 'Kiểm tra tự động' : BOTS[f.bot_id]?.name ?? 'Trợ lý')}</span>

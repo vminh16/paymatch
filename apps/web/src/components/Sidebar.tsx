@@ -48,9 +48,9 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon; bottom?: boolean
 const SEVERITY_DOT: Record<Severity, string> = { red: 'bg-red', yellow: 'bg-[#e0a100]', green: 'bg-green' }
 const ACCOUNT_LABEL = { verified: 'TK đã xác minh', escrow_only: 'Chỉ cọc tạm giữ', retired: 'TK đã ngừng' }
 
-type Props = { conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (target: ChatTarget) => void; onPane: (pane: Pane) => void; footer?: ReactNode; conversationsLoading?: boolean; conversationsError?: unknown; onRefresh?: () => unknown }
+type Props = { conversations: Conversation[]; activeId: string | null; activeBot: BotId; onOpen: (target: ChatTarget) => void; onPane: (pane: Pane) => void; footer?: ReactNode; tourContainer?: HTMLElement | null; conversationsLoading?: boolean; conversationsError?: unknown; onRefresh?: () => unknown }
 
-export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, footer, conversationsLoading, conversationsError, onRefresh }: Props) {
+export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, footer, tourContainer, conversationsLoading, conversationsError, onRefresh }: Props) {
   const [hovered, setHovered] = useState<Section | null>(null)
   const [pinned, setPinned] = useState<Section | null>(null)
   const closeTimer = useRef<number | undefined>(undefined)
@@ -110,7 +110,7 @@ export function Sidebar({ conversations, activeId, activeBot, onOpen, onPane, fo
             {pinned === id && <span aria-hidden className="absolute -left-[7px] h-5 w-[3px] rounded-full bg-ink" />}
           </button>
         ))}
-        {readSession()?.user && <BusinessTour showPaymentRules={readSession()?.user.role !== 'store_manager'} key={readSession()!.user.user_id} userId={readSession()!.user.user_id} onStep={target => {
+        {readSession()?.user && <BusinessTour container={tourContainer} showPaymentRules={readSession()?.user.role !== 'store_manager'} key={readSession()!.user.user_id} userId={readSession()!.user.user_id} onStep={target => {
           const section = target === 'approval' ? 'queue' : target === 'gate' ? 'mandate' : target
           setPinned(section)
           setHovered(null)

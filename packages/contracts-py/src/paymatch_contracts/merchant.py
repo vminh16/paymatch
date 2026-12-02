@@ -1436,6 +1436,8 @@ class CitationOpen(BaseModel):
     )
     kind: Kind5
     id: str | None = None
+    from_: Annotated[date_aliased | None, Field(alias='from')] = None
+    to: date_aliased | None = None
 
 
 class CitationSource(BaseModel):

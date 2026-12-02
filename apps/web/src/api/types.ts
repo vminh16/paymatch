@@ -24,7 +24,7 @@ export type ProposedAction = {
   label: string
 }
 
-export type CitationSource = { label: string; open?: { kind: 'invoice' | 'purchase_order' | 'vendor' | 'stats' | 'payments' | 'cashflow'; id?: string } }
+export type CitationSource = { label: string; open?: { kind: 'invoice' | 'purchase_order' | 'vendor' | 'stats' | 'payments' | 'cashflow'; id?: string; from?: string; to?: string } }
 
 export type Message = {
   message_id: string

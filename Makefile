@@ -1,14 +1,16 @@
 # Lệnh chung của repo. Các target còn trống sẽ được điền khi service có code.
 .PHONY: install up down reset test test-db test-e2e eval contracts mock
 
+COMPOSE := docker compose $(if $(wildcard .env),--env-file .env) -f infra/docker-compose.yml
+
 install:          ## cài toàn bộ workspace
 	uv sync --all-packages
 
 up:               ## chạy hệ thống bằng docker compose
-	docker compose -f infra/docker-compose.yml up -d
+	$(COMPOSE) up -d
 
 down:
-	docker compose -f infra/docker-compose.yml down
+	$(COMPOSE) down
 
 reset:            ## nạp lại dữ liệu sim-world + DB về trạng thái demo
 	uv run python -m core.persistence.migrator

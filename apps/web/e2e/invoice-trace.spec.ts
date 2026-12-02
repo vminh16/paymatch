@@ -1,6 +1,23 @@
 import { expect, test } from '@playwright/test'
 import type { InvoiceTraceData } from '../src/api/invoice-trace'
+import type { ApiInvoiceSummary } from '../src/api/invoices'
 import { apiGet, openInvoice, scenario, signIn } from './baseline-helpers'
+
+test.describe.configure({ timeout: 660_000 })
+
+let invoice: ApiInvoiceSummary
+test.beforeAll(async ({ browser }, info) => {
+  // The manager can read a trace but cannot start a tenant-wide analysis batch.
+  const owner = await browser.newPage({ baseURL: info.project.use.baseURL })
+  try {
+    await signIn(owner, 'owner')
+    const [prepared] = await scenario(owner, 'TAX_PORTAL_CANCELLED')
+    expect(prepared, 'the invoice prepared by the owner').toBeTruthy()
+    invoice = prepared
+  } finally {
+    await owner.close()
+  }
+})
 
 for (const role of ['owner', 'accountant', 'manager'] as const) {
   test(`invoice trace from merchant records with inline evidence: ${role}`, async ({ page }) => {
@@ -8,11 +25,7 @@ for (const role of ['owner', 'accountant', 'manager'] as const) {
     await page.route('**/m/**', route => route.request().method() === 'GET' || new URL(route.request().url()).pathname === '/m/auth/session'
       ? route.continue()
       : route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ detail: 'Kiểm thử chỉ đọc dữ liệu.' }) }))
-    test.setTimeout(660_000)
     await signIn(page, role)
-    // Sending is a sim-world call, not a merchant write; this spec's own template lands in the kitchen every role can see.
-    const [invoice] = await scenario(page, 'TAX_PORTAL_CANCELLED')
-    expect(invoice, 'the invoice this test sent').toBeTruthy()
     const history = await apiGet<InvoiceTraceData>(page, `/m/invoices/${invoice.invoice_id}/trace`)
     let failRead = true
     await page.route(`**/m/invoices/${invoice.invoice_id}/trace`, route => failRead

@@ -18,12 +18,13 @@ import { Section, Stat, type Pane } from './RightPane'
 import { Button } from './ui/button'
 
 type MoneyProps = { onPane: (p: Pane) => void; onChat?: (t: ChatTarget) => void }
+type PeriodProps = MoneyProps & { period?: { from: string; to: string } }
 function BusinessDay({ children }: { children: (clock: BusinessClock) => ReactNode }) {
   const clock = useBusinessClock(canReadMoney())
   return <MoneyRead query={clock}>{clock.data && children(clock.data)}</MoneyRead>
 }
-export function StatsView(props: MoneyProps) { return <BusinessDay>{(clock) => <StatsContent {...props} clock={clock} />}</BusinessDay> }
-export function HistoryView(props: MoneyProps) { return <BusinessDay>{(clock) => <HistoryContent {...props} clock={clock} />}</BusinessDay> }
+export function StatsView(props: PeriodProps) { return <BusinessDay>{(clock) => <StatsContent {...props} clock={clock} />}</BusinessDay> }
+export function HistoryView(props: PeriodProps) { return <BusinessDay>{(clock) => <HistoryContent {...props} clock={clock} />}</BusinessDay> }
 export function SummaryView(props: MoneyProps) { return <BusinessDay>{(clock) => <SummaryContent {...props} clock={clock} />}</BusinessDay> }
 export function ExpensesView() { return <BusinessDay>{(clock) => <ExpensesContent clock={clock} />}</BusinessDay> }
 function rangeError(from: string, to: string, limit: number) {
@@ -65,9 +66,9 @@ function exportPayments(data: History, from: string, to: string) {
 function PeriodInputs({ from, to, setFrom, setTo }: { from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void }) {
   return <div className="grid min-w-0 grid-cols-2 gap-2 p-5"><label className="min-w-0 text-sm">Từ ngày<input className="block w-full min-w-0 rounded-lg border border-line p-2" type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label><label className="min-w-0 text-sm">Đến ngày<input className="block w-full min-w-0 rounded-lg border border-line p-2" type="date" value={to} min={from} onChange={(e) => e.target.value && setTo(e.target.value)} /></label></div>
 }
-function StatsContent({ onPane, onChat, clock }: MoneyProps & { clock: BusinessClock }) {
-  const [from, setFrom] = useState(() => `${clock.today.slice(0, 8)}01`)
-  const [to, setTo] = useState(clock.today)
+function StatsContent({ onPane, onChat, clock, period }: PeriodProps & { clock: BusinessClock }) {
+  const [from, setFrom] = useState(() => period?.from ?? `${clock.today.slice(0, 8)}01`)
+  const [to, setTo] = useState(() => period?.to ?? clock.today)
   const invalid = rangeError(from, to, clock.money_max_range_days)
   const q = useMoney<Statistics>(`/m/statistics?from=${from}&to=${to}`, !invalid)
   if (!canReadMoney()) return null
@@ -87,9 +88,9 @@ function MonthlyExpenseTile({ month }: { month: string }) {
   const q = useMoney<Expenses>(`/m/expense-records?month=${month}`)
   return <MoneyRead query={q}>{q.data && <Stat label="Chi ngoài hóa đơn" value={vnd(q.data.month_total_vnd)} hint={`Bảng kê tháng ${month.slice(5)}/${month.slice(0, 4)} · chỉ ghi sổ, tách khỏi tiền đã chi`} />}</MoneyRead>
 }
-function HistoryContent({ onPane, onChat, clock }: MoneyProps & { clock: BusinessClock }) {
-  const [from, setFrom] = useState(() => `${clock.today.slice(0, 8)}01`)
-  const [to, setTo] = useState(clock.today)
+function HistoryContent({ onPane, onChat, clock, period }: PeriodProps & { clock: BusinessClock }) {
+  const [from, setFrom] = useState(() => period?.from ?? `${clock.today.slice(0, 8)}01`)
+  const [to, setTo] = useState(() => period?.to ?? clock.today)
   const invalid = rangeError(from, to, clock.money_max_range_days)
   const q = useMoney<History>(`/m/payments?from=${from}&to=${to}`, !invalid)
   if (!canReadMoney()) return null

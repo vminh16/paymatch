@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
 from typing import Annotated
 
@@ -37,6 +38,8 @@ class CitationOpen(BaseModel):
     )
     kind: Kind
     id: str | None = None
+    from_: Annotated[date | None, Field(alias='from')] = None
+    to: date | None = None
 
 
 class CitationSource(BaseModel):

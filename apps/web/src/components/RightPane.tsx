@@ -36,6 +36,8 @@ import { TodayDigestPane } from './TodayDigest'
 import { Button } from './ui/button'
 import { useInvoiceSummaries, useInvoiceView } from '../api/queries'
 
+type ReportPeriod = { from: string; to: string; openKey: string }
+
 export type Pane =
   | { kind: 'invoice'; invoiceId: string; reinvestigate?: boolean }
   | { kind: 'vendor'; vendorId: string; accountChange?: boolean }
@@ -43,11 +45,11 @@ export type Pane =
   | { kind: 'bulk'; invoiceIds?: string[] }
   | { kind: 'cashflow' }
   | { kind: 'purchase_order'; purchaseOrderId: string }
-  | { kind: 'history' }
+  | { kind: 'history'; period?: ReportPeriod }
   | { kind: 'summary' }
   | { kind: 'today' }
   | { kind: 'mandate' }
-  | { kind: 'stats' }
+  | { kind: 'stats'; period?: ReportPeriod }
   | { kind: 'expenses' }
 
 const TITLE: Record<Pane['kind'], string> = {
@@ -109,11 +111,11 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
         {pane.kind === 'bulk' && <BulkView key={pane.invoiceIds ? [...new Set(pane.invoiceIds)].sort().join(',') : 'queue'} onPane={onPane} invoiceIds={pane.invoiceIds} />}
         {pane.kind === 'cashflow' && <CashflowView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'purchase_order' && <PurchaseOrderView key={pane.purchaseOrderId} purchaseOrderId={pane.purchaseOrderId} onPane={onPane} onChat={onChat} />}
-        {pane.kind === 'history' && <HistoryView onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'history' && <HistoryView key={pane.period?.openKey ?? 'default'} period={pane.period} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'summary' && <SummaryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'today' && <TodayDigestPane onPane={onPane} onChat={onChat} />}
         {pane.kind === 'mandate' && <MandateView />}
-        {pane.kind === 'stats' && <StatsView onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'stats' && <StatsView key={pane.period?.openKey ?? 'default'} period={pane.period} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'expenses' && <ExpensesView />}
       </div>
     </motion.aside>
@@ -257,8 +259,8 @@ function InvoiceView({ invoiceId, onChat }: { invoiceId: string; onChat: (t: Cha
       {invoice.findings.length > 0 && (
         <Section title={invoice.status === 'investigating' ? 'Kết luận lần trước' : 'Kết luận của từng bot · bấm để hỏi'}>
           <ul className="-mx-2 space-y-1">
-            {invoice.findings.map((f) => (
-              <FindingRow key={f.bot_id} finding={f} onAsk={!canAsk(f.bot_id) ? undefined : () => ask(f.bot_id as BotId, f)} onLocate={setAnchor} />
+            {invoice.findings.map((f, index) => (
+              <FindingRow key={f.finding_id ?? `${f.bot_id}:${index}`} finding={f} onAsk={!canAsk(f.bot_id) ? undefined : () => ask(f.bot_id as BotId, f)} onLocate={setAnchor} />
             ))}
           </ul>
         </Section>

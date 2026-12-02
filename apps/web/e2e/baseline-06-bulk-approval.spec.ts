@@ -42,11 +42,17 @@ test.describe('with auto-pay off', () => {
       } })
     })
     await signIn(page)
-    // The mandate's bulk rule covers a PDF invoice under 2 million (EDGE_NON_XML_PDF_SMALL); under "ask first" the
-    // same-day green invoices wait too, and the yellow one over the daily cap is excluded with its reason.
-    const mine = new Set([...await scenario(page, 'EDGE_NON_XML_PDF_SMALL'), ...await scenario(page, 'EDGE_BULK_OVER_DAILY')].map((i) => i.invoice_id))
+    // Under "ask first" clean invoices wait for approval without consuming the daily auto-pay budget.
+    // Use the separate tax-portal review case to exercise exclusion regardless of that budget.
+    const scenarios = [
+      ...await scenario(page, 'EDGE_NON_XML_PDF_SMALL'),
+      ...await scenario(page, 'EDGE_BULK_OVER_DAILY'),
+      ...await scenario(page, 'EDGE_XML_C_EMPTY_MCCQT'),
+    ]
+    const mine = new Set(scenarios.map((i) => i.invoice_id))
     const queue = await apiGet<ApprovalQueue>(page, '/m/approval-queue')
-    expect(queue.groups.some((g) => g.bulk_approvable_count > 0), 'the live queue has a bulk-approvable invoice').toBe(true)
+    const outcomes = scenarios.map((invoice) => `${invoice.number}: ${invoice.status}/${invoice.severity} (${invoice.reason_codes.join(', ')})`).join('; ')
+    expect(queue.groups.some((g) => g.bulk_approvable_count > 0), `the live queue has a bulk-approvable invoice. ${outcomes}`).toBe(true)
     const sidebar = await railPanel(page, 'Hàng chờ duyệt')
     await sidebar.getByRole('button', { name: 'Mở hàng chờ duyệt' }).click()
     const qpane = rightPane(page, 'Hàng chờ duyệt')
@@ -63,11 +69,13 @@ test.describe('with auto-pay off', () => {
     const count = preview.items.filter((i) => i.eligible).length
     // Judge only the invoices this spec sent; other lines in the live queue are not this test's data.
     const own = preview.items.filter((i) => mine.has(i.invoice_id))
-    expect(own.some((i) => i.eligible), 'one of this spec\'s invoices is eligible').toBe(true)
+    expect(own.some((i) => i.eligible), `one of this spec's invoices is eligible. ${outcomes}`).toBe(true)
     const excluded = own.find((i) => !i.eligible && i.excluded_reason)
-    expect(excluded, 'one of this spec\'s invoices is excluded with its reason').toBeTruthy()
-    const excludedSection = pane.locator('section').filter({ hasText: 'Không đưa vào lô này' })
-    await expect(excludedSection.getByText(EXCLUDED[excluded!.excluded_reason!]).first()).toBeVisible()
+    expect(excluded, `one of this spec's invoices is excluded with its reason. ${outcomes}`).toBeTruthy()
+    const excludedInvoice = scenarios.find((invoice) => invoice.invoice_id === excluded!.invoice_id)!
+    const excludedSection = pane.locator('section').filter({ has: page.getByRole('heading', { name: 'Không đưa vào lô này', exact: true }) })
+    const excludedRow = excludedSection.getByRole('listitem').filter({ hasText: `${excludedInvoice.symbol} / ${excludedInvoice.number}` })
+    await expect(excludedRow.getByText(EXCLUDED[excluded!.excluded_reason!], { exact: true })).toBeVisible()
     await shot(page, '09-bulk-preview')
     await pane.getByRole('button', { name: /Xác thực và duyệt/ }).click()
     await stepUp(page, pane)

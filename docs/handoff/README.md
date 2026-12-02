@@ -179,7 +179,7 @@ LLM_MODE=live $C up -d --no-deps gate internal-api merchant-api agent-worker
 curl -s --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null -w "%{http_code}\n" http://localhost:8001/m/readyz
 ```
 
-- `.env` đang để `LLM_MODE=replay`; chạy thật thì đặt biến như trên. Đổi hẳn `.env` là quyền chủ dự án. Model lấy từ `ModelConfig`; sửa prompt/skill/schema thì cassette replay phải ghi khóa lại.
+- Demo live dùng `LLM_MODE=live`, `LLM_BASE_URL=https://proxy.loanhviet.dev/v1` và khóa API của VM trong `.env`. CLIProxyAPI trên máy local dùng để đăng nhập OAuth, sau đó đồng bộ xác thực lên VM. Model `gpt-6-luna` lấy từ `ModelConfig`; sửa prompt/skill/schema thì cassette replay phải ghi khóa lại.
 - Nghiệm thu hỏi đáp bằng model thật (bắt buộc khi đổi công cụ/agent; test với LLM giả đã bỏ sót nhiều lỗi): `python3 docs/handoff/tools/ask_chat.py`.
 - Soi bộ lọc chữ: `cd apps/web && node ../../docs/handoff/tools/display_text_probe.mjs`.
 - DB: `$C exec -T postgres psql -U paymatch -d paymatch`. `core.conversation_messages` xếp theo `seq` (`created_at` theo đồng hồ demo); `core.tool_calls`; `core.payables`; `ledger.payment_intents`, `ledger.ledger_entries`.
