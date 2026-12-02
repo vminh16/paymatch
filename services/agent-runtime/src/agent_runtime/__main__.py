@@ -7,6 +7,8 @@ import logging
 import os
 import signal
 import socket
+from collections.abc import Mapping
+from dataclasses import replace
 
 from agent_runtime.adapters.internal_api_http import HttpInternalApiClient
 from agent_runtime.domain.budgets import (
@@ -21,6 +23,9 @@ from agent_runtime.llm.openai_compat import OpenAICompatLLM
 from agent_runtime.llm.port import LLM
 from agent_runtime.llm.replay import ReplayLLM
 from agent_runtime.session.worker import AgentWorker
+from paymatch_contracts.internal import TaskType
+
+logger = logging.getLogger(__name__)
 
 
 def build_config_from_env() -> RuntimeConfig:
@@ -64,8 +69,30 @@ async def _run_main() -> None:
         tool_retries_5xx=config.tool_invoke_max_retries_5xx,
     ) as api:
         llm = await _build_llm(llm_mode, api)
-        worker = AgentWorker(api=api, llm=llm, config=config)
-        await worker.run_forever(stop_event=stop_event)
+        workers = build_workers(api=api, llm=llm, config=config, llm_mode=llm_mode, env=os.environ)
+        logger.info("Starting %d agent worker slots", len(workers))
+        await asyncio.gather(*(w.run_forever(stop_event=stop_event) for w in workers))
+
+
+def build_workers(
+    *, api: HttpInternalApiClient, llm: LLM, config: RuntimeConfig, llm_mode: str, env: Mapping[str, str]
+) -> list[AgentWorker]:
+    """Slots that claim jobs concurrently: some take any job, some only questions.
+
+    The question-only slots keep chat answers fast while a batch of invoices is being investigated.
+    Each slot has its own worker_id because job leases are fenced by it. Record mode writes one
+    cassette file, so it runs a single slot. Keep the total below the core's per-tenant job cap.
+    """
+    if llm_mode == "record":
+        return [AgentWorker(api=api, llm=llm, config=config)]
+    general = max(1, int(env.get("AGENT_WORKER_SLOTS", "3")))
+    questions = max(0, int(env.get("AGENT_QUESTION_SLOTS", "1")))
+
+    def slot(index: int, task_types: list[TaskType] | None = None) -> AgentWorker:
+        own = replace(config, worker_id=f"{config.worker_id}-{index}")
+        return AgentWorker(api=api, llm=llm, config=own, task_types=task_types)
+
+    return [slot(i) for i in range(general)] + [slot(general + i, [TaskType.question]) for i in range(questions)]
 
 
 async def _build_llm(mode: str, api: HttpInternalApiClient) -> LLM:

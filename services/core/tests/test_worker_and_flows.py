@@ -1072,6 +1072,53 @@ def test_b3_unresolved_payment_event_defers_then_resolves_via_gate_and_handles_4
 
 
 @pytest.mark.db
+def test_payment_event_for_an_approval_core_no_longer_has_is_deferred_not_fatal(
+    seeded_db: Database, worker_db: Database, fixed_clock: FixedClock
+) -> None:
+    """Gate and core diverged (e.g. after a demo reset): the event is deferred, the tick survives."""
+    _ensure_ledger_outbox(seeded_db)
+    xml_1 = (DEMO_DATA_DIR / "inbox/attachments/1C26TTN_00001425.xml").read_bytes()
+    with seeded_db.connect() as conn:
+        r1 = ingest_invoice(
+            conn,
+            IngestCommand(tenant_id=TENANT_A, raw_bytes=xml_1, filename="gone.xml", content_type="application/xml", source="email"),
+            clock=fixed_clock,
+        )
+        pi_explicit, pi_via_gate = new_id("pi"), new_id("pi")
+        evt_explicit, evt_via_gate = new_id("evt"), new_id("evt")
+        with conn.transaction():
+            conn.execute("UPDATE core.invoices SET status = 'paying' WHERE invoice_id = %s", (r1.invoice_id,))
+            for evt, pi, data in (
+                (evt_explicit, pi_explicit, {"approval_id": "apv_gone_from_core"}),
+                (evt_via_gate, pi_via_gate, {}),
+            ):
+                conn.execute(
+                    "INSERT INTO ledger.outbox (event_id, type, occurred_at, tenant_id, data) VALUES (%s, 'payment.executed', %s, %s, %s)",
+                    (evt, fixed_clock.now(), TENANT_A, Jsonb({"payment_intent_id": pi, "invoice_id": r1.invoice_id, **data})),
+                )
+
+    gate_lookup = RecordingGate()
+    gate_lookup.authorized_by_invoice[r1.invoice_id] = [
+        {"payment_intent_id": pi_via_gate, "invoice_id": r1.invoice_id, "approval_id": "apv_also_gone", "status": "executed"}
+    ]
+    with worker_db.connect() as wconn:
+        processed = process_ledger_outbox_once(wconn, gate_client=gate_lookup, clock=fixed_clock)
+        status = wconn.execute("SELECT status FROM core.invoices WHERE invoice_id = %s", (r1.invoice_id,)).fetchone()["status"]
+        receipts = wconn.execute(
+            "SELECT count(*) AS n FROM core.outbox_receipts WHERE source = 'ledger.outbox' AND event_id IN (%s, %s)",
+            (evt_explicit, evt_via_gate),
+        ).fetchone()["n"]
+        links = wconn.execute(
+            "SELECT count(*) AS n FROM core.payment_intent_links WHERE payment_intent_id IN (%s, %s)", (pi_explicit, pi_via_gate)
+        ).fetchone()["n"]
+        # The connection is still usable: the failed insert was rolled back to its savepoint.
+        assert wconn.execute("SELECT 1 AS ok").fetchone()["ok"] == 1
+    assert processed == 0
+    assert status == "paying"
+    assert receipts == 0 and links == 0
+
+
+@pytest.mark.db
 def test_b4_worker_ledger_migration_both_orders_isolated(
     pg_dsn: str, fixed_clock: FixedClock
 ) -> None:

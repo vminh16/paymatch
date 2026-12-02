@@ -166,6 +166,8 @@ services:
       CORE_INTERNAL_URL: ${CORE_INTERNAL_URL:-http://internal-api:8003/internal}
       AGENT_SERVICE_KEY: ${INTERNAL_AGENT_SERVICE_KEY:-dev-agent-key}
       LLM_MODE: ${LLM_MODE:-replay}
+      AGENT_WORKER_SLOTS: ${AGENT_WORKER_SLOTS:-3}
+      AGENT_QUESTION_SLOTS: ${AGENT_QUESTION_SLOTS:-1}
       LLM_CASSETTE_PATH: ${LLM_CASSETTE_PATH:-/app/services/agent-runtime/tests/cassettes/brd14/BRD_01_COFFEE_26M5.json}
       LLM_PROVIDER: ${LLM_PROVIDER:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}

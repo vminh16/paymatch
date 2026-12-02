@@ -103,9 +103,26 @@ def _upsert_payment_intent_link(
     gate_created_at: datetime | None,
     now: datetime,
     rail_txn_id: str | None = None,
-) -> None:
-    """Upsert Gate-authoritative payment_intent -> approval link, overriding any stale local entry (N2)."""
+) -> bool:
+    """Upsert Gate-authoritative payment_intent -> approval link, overriding any stale local entry (N2).
+
+    Returns False when core has no such approval (e.g. Gate and core data diverged after a demo reset):
+    the caller treats the intent as unresolved and defers it instead of failing the whole worker tick.
+    """
     clean_rail = rail_txn_id.strip() if isinstance(rail_txn_id, str) and rail_txn_id.strip() else None
+    try:
+        with conn.transaction():
+            _insert_payment_intent_link(conn, payment_intent_id, tenant_id, invoice_id, approval_id, now, gate_created_at, clean_rail)
+    except psycopg.errors.ForeignKeyViolation:
+        logger.warning(
+            "Gate intent %s links approval %s unknown to core (invoice %s); deferring it",
+            payment_intent_id, approval_id, invoice_id,
+        )
+        return False
+    return True
+
+
+def _insert_payment_intent_link(conn, payment_intent_id, tenant_id, invoice_id, approval_id, now, gate_created_at, clean_rail) -> None:
     conn.execute(
         """
         INSERT INTO core.payment_intent_links (
@@ -151,16 +168,16 @@ def _resolve_intent_association(
         gate_ts = _parse_gate_ts(
             event_data.get("intent_created_at") or event_data.get("created_at") or event_occurred_at
         )
-        if payment_intent_id:
-            _upsert_payment_intent_link(
-                conn,
-                payment_intent_id=payment_intent_id,
-                tenant_id=tenant_id,
-                invoice_id=invoice_id,
-                approval_id=apv_id,
-                gate_created_at=gate_ts,
-                now=now,
-            )
+        if payment_intent_id and not _upsert_payment_intent_link(
+            conn,
+            payment_intent_id=payment_intent_id,
+            tenant_id=tenant_id,
+            invoice_id=invoice_id,
+            approval_id=apv_id,
+            gate_created_at=gate_ts,
+            now=now,
+        ):
+            return None, None
         return apv_id, gate_ts
 
     if not payment_intent_id:
@@ -189,7 +206,7 @@ def _resolve_intent_association(
                     ):
                         return None, None
                     gate_ts = _parse_gate_ts(row.get("created_at") or event_occurred_at)
-                    _upsert_payment_intent_link(
+                    if not _upsert_payment_intent_link(
                         conn,
                         payment_intent_id=payment_intent_id,
                         tenant_id=tenant_id,
@@ -198,7 +215,8 @@ def _resolve_intent_association(
                         gate_created_at=gate_ts,
                         now=now,
                         rail_txn_id=row.get("rail_txn_id"),
-                    )
+                    ):
+                        return None, None
                     return row_apv.strip(), gate_ts
     except (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege):
         pass
@@ -231,7 +249,7 @@ def _resolve_intent_association(
                         return None, None
                     gate_ts = _parse_gate_ts(pi_obj.get("created_at") or event_occurred_at)
                     rail_info = pi_obj.get("rail") if isinstance(pi_obj.get("rail"), dict) else {}
-                    _upsert_payment_intent_link(
+                    if not _upsert_payment_intent_link(
                         conn,
                         payment_intent_id=payment_intent_id,
                         tenant_id=tenant_id,
@@ -240,7 +258,8 @@ def _resolve_intent_association(
                         gate_created_at=gate_ts,
                         now=now,
                         rail_txn_id=rail_info.get("rail_txn_id") or pi_obj.get("rail_txn_id"),
-                    )
+                    ):
+                        return None, None
                     return pi_resp_apv.strip(), gate_ts
             except UpstreamToolError:
                 logger.warning(
@@ -2064,16 +2083,17 @@ def execute_scheduled_payments_once(
                 continue
 
             gate_ts = _parse_gate_ts(pi_obj.get("created_at"))
-            with conn.transaction():
-                _upsert_payment_intent_link(
-                    conn,
-                    payment_intent_id=pi_id.strip(),
-                    tenant_id=row["tenant_id"],
-                    invoice_id=row["invoice_id"],
-                    approval_id=gate_apv_id.strip(),
-                    gate_created_at=gate_ts,
-                    now=clk.now(),
-                )
+            # Never execute an intent core cannot link to one of its approvals.
+            if not _upsert_payment_intent_link(
+                conn,
+                payment_intent_id=pi_id.strip(),
+                tenant_id=row["tenant_id"],
+                invoice_id=row["invoice_id"],
+                approval_id=gate_apv_id.strip(),
+                gate_created_at=gate_ts,
+                now=clk.now(),
+            ):
+                continue
             if pi_obj.get("status") == "authorized" and gate_apv_id.strip() == row["approval_id"]:
                 exec_res = gate_client.execute_intent(payment_intent_id=pi_id.strip())
                 results.append(exec_res)

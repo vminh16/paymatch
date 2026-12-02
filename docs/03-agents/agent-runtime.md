@@ -125,7 +125,7 @@ START → open_session (code: lấy token, tool, bot được phép theo task_ty
 
 ## 9. Scale
 
-- `agent-worker` không trạng thái; thêm worker = thêm sức chứa.
+- `agent-worker` không trạng thái; thêm worker = thêm sức chứa. Một tiến trình chạy nhiều luồng nhận việc song song, mỗi luồng một `worker_id` riêng (`<WORKER_ID>-<số>`): `AGENT_WORKER_SLOTS` luồng nhận mọi loại việc (mặc định 3) và `AGENT_QUESTION_SLOTS` luồng chỉ nhận câu hỏi (mặc định 1), để chat vẫn trả lời nhanh khi đang chạy lô hóa đơn. Tổng giữ dưới trần `MAX_CONCURRENT_JOBS_PER_TENANT` của core. Chế độ `record` chạy 1 luồng vì ghi chung một file cassette.
 - Claim job bằng `SELECT … FOR UPDATE SKIP LOCKED` + lease; worker chết → lease hết → job chạy lại từ đầu với attempt mới; nộp kết quả idempotent theo `(job, attempt, bot)`.
 - Hàng đợi tách theo `task_type`: hỏi đáp ưu tiên cao hơn để người dùng không chờ sau hàng loạt hóa đơn.
 - Giới hạn đồng thời theo tenant và ngân sách gọi LLM toàn hệ thống.
