@@ -1676,349 +1676,356 @@ def process_ledger_outbox_once(
             if pi_id and pi_id in deferred_intents:
                 continue
 
-            with conn.transaction():
-                if tid and inv_id and ev_type in invoice_payment_events:
-                    inv = conn.execute(
-                        """
-                        SELECT invoice_id, store_id, status, severity
-                        FROM core.invoices
-                        WHERE tenant_id = %s AND invoice_id = %s
-                        FOR UPDATE
-                        """,
-                        (tid, inv_id),
-                    ).fetchone()
-                    if inv is not None:
-                        bound_apv_id, bound_gate_ts = _resolve_intent_association(
-                            conn,
-                            tenant_id=tid,
-                            invoice_id=inv_id,
-                            payment_intent_id=pi_id,
-                            event_data=data,
-                            event_occurred_at=_parse_gate_ts(ev.get("occurred_at")),
-                            gate_client=gate_client,
-                            now=now,
-                        )
-                        # B3/N1: Unknown or mismatched approval linkage -> defer this intent & all later events for it
-                        if bound_apv_id is None:
-                            if pi_id:
-                                deferred_intents.add(str(pi_id))
-                            logger.warning(
-                                "Deferring %s event %s for invoice %s: unresolved approval_id for payment_intent %s",
-                                ev_type,
-                                ev["event_id"],
-                                inv_id,
-                                pi_id,
-                            )
-                            continue
-
-                        if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
-                            continue
-
-                        active_apv = conn.execute(
+            # One bad event (e.g. Gate pointing at an approval core no longer has) must not stop the worker.
+            try:
+                with conn.transaction():
+                    if tid and inv_id and ev_type in invoice_payment_events:
+                        inv = conn.execute(
                             """
-                            SELECT approval_id, job_id, purchase_order_id, method
-                            FROM core.approvals
-                            WHERE tenant_id = %s AND invoice_id = %s AND status = 'active'
-                            LIMIT 1
+                            SELECT invoice_id, store_id, status, severity
+                            FROM core.invoices
+                            WHERE tenant_id = %s AND invoice_id = %s
+                            FOR UPDATE
                             """,
                             (tid, inv_id),
                         ).fetchone()
-                        generation_matches = (
-                            active_apv is not None and active_apv["approval_id"] == bound_apv_id
-                        )
-                        # N2: Fence older intent on the SAME approval strictly by Gate created_at
-                        if generation_matches and pi_id and _is_superseded_by_newer_gate_intent(
-                            conn,
-                            tenant_id=tid,
-                            invoice_id=inv_id,
-                            approval_id=bound_apv_id,
-                            payment_intent_id=str(pi_id),
-                            gate_created_at=bound_gate_ts,
-                        ):
-                            generation_matches = False
+                        if inv is not None:
+                            bound_apv_id, bound_gate_ts = _resolve_intent_association(
+                                conn,
+                                tenant_id=tid,
+                                invoice_id=inv_id,
+                                payment_intent_id=pi_id,
+                                event_data=data,
+                                event_occurred_at=_parse_gate_ts(ev.get("occurred_at")),
+                                gate_client=gate_client,
+                                now=now,
+                            )
+                            # B3/N1: Unknown or mismatched approval linkage -> defer this intent & all later events for it
+                            if bound_apv_id is None:
+                                if pi_id:
+                                    deferred_intents.add(str(pi_id))
+                                logger.warning(
+                                    "Deferring %s event %s for invoice %s: unresolved approval_id for payment_intent %s",
+                                    ev_type,
+                                    ev["event_id"],
+                                    inv_id,
+                                    pi_id,
+                                )
+                                continue
 
-                        if ev_type == "payment.authorized":
-                            if generation_matches:
-                                upd = conn.execute(
-                                    """
-                                    UPDATE core.invoices
-                                    SET status = 'paying', version = version + 1, updated_at = %s
-                                    WHERE tenant_id = %s AND invoice_id = %s AND status = 'scheduled'
-                                    RETURNING status
-                                    """,
-                                    (now, tid, inv_id),
-                                ).fetchone()
-                                if upd and pi_id:
+                            if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
+                                continue
+
+                            active_apv = conn.execute(
+                                """
+                                SELECT approval_id, job_id, purchase_order_id, method
+                                FROM core.approvals
+                                WHERE tenant_id = %s AND invoice_id = %s AND status = 'active'
+                                LIMIT 1
+                                """,
+                                (tid, inv_id),
+                            ).fetchone()
+                            generation_matches = (
+                                active_apv is not None and active_apv["approval_id"] == bound_apv_id
+                            )
+                            # N2: Fence older intent on the SAME approval strictly by Gate created_at
+                            if generation_matches and pi_id and _is_superseded_by_newer_gate_intent(
+                                conn,
+                                tenant_id=tid,
+                                invoice_id=inv_id,
+                                approval_id=bound_apv_id,
+                                payment_intent_id=str(pi_id),
+                                gate_created_at=bound_gate_ts,
+                            ):
+                                generation_matches = False
+
+                            if ev_type == "payment.authorized":
+                                if generation_matches:
+                                    upd = conn.execute(
+                                        """
+                                        UPDATE core.invoices
+                                        SET status = 'paying', version = version + 1, updated_at = %s
+                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'scheduled'
+                                        RETURNING status
+                                        """,
+                                        (now, tid, inv_id),
+                                    ).fetchone()
+                                    if upd and pi_id:
+                                        _emit_payment_sse(
+                                            conn,
+                                            tenant_id=tid,
+                                            store_id=inv["store_id"],
+                                            invoice_id=inv_id,
+                                            payment_intent_id=pi_id,
+                                            pi_status="authorized",
+                                            now=now,
+                                        )
+
+                            elif ev_type == "payment.executed":
+                                if pi_id:
+                                    rail_txn = data.get("rail_txn_id")
+                                    if isinstance(rail_txn, str) and rail_txn.strip():
+                                        conn.execute(
+                                            """
+                                            UPDATE core.payment_intent_links
+                                            SET rail_txn_id = %s
+                                            WHERE payment_intent_id = %s
+                                              AND tenant_id = %s
+                                              AND invoice_id = %s
+                                            """,
+                                            (rail_txn.strip(), pi_id, tid, inv_id),
+                                        )
+                                if generation_matches:
+                                    upd = conn.execute(
+                                        """
+                                        UPDATE core.invoices
+                                        SET status = 'paid', version = version + 1, updated_at = %s
+                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
+                                        RETURNING status
+                                        """,
+                                        (now, tid, inv_id),
+                                    ).fetchone()
+                                    if upd:
+                                        conn.execute(
+                                            """
+                                            UPDATE core.approvals
+                                            SET status = 'consumed'
+                                            WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
+                                            """,
+                                            (tid, bound_apv_id),
+                                        )
+                                        if pi_id:
+                                            _emit_payment_sse(
+                                                conn,
+                                                tenant_id=tid,
+                                                store_id=inv["store_id"],
+                                                invoice_id=inv_id,
+                                                payment_intent_id=pi_id,
+                                                pi_status="settled",
+                                                now=now,
+                                            )
+
+                            elif ev_type == "payment.failed":
+                                if generation_matches:
+                                    upd1 = conn.execute(
+                                        """
+                                        UPDATE core.invoices
+                                        SET status = 'payment_failed', version = version + 1, updated_at = %s
+                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
+                                        RETURNING status
+                                        """,
+                                        (now, tid, inv_id),
+                                    ).fetchone()
+                                    if upd1:
+                                        conn.execute(
+                                            """
+                                            UPDATE core.invoices
+                                            SET status = 'pending_approval', scheduled_for = NULL, version = version + 1, updated_at = %s
+                                            WHERE tenant_id = %s AND invoice_id = %s AND status = 'payment_failed'
+                                            """,
+                                            (now, tid, inv_id),
+                                        )
+                                        sup_rows = conn.execute(
+                                            """
+                                            UPDATE core.approvals
+                                            SET status = 'superseded', superseded_at = %s, superseded_reason = 'PAYMENT_FAILED'
+                                            WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
+                                            RETURNING approval_id, purchase_order_id, method
+                                            """,
+                                            (now, tid, bound_apv_id),
+                                        ).fetchall()
+                                        for apv in sup_rows:
+                                            conn.execute(
+                                                """
+                                                INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                                                VALUES (%s, 'approval.superseded', 1, %s, %s, %s, %s)
+                                                """,
+                                                (
+                                                    new_id("evt"),
+                                                    now,
+                                                    tid,
+                                                    ev.get("trace_id"),
+                                                    Jsonb(
+                                                        {
+                                                            "approval_id": apv["approval_id"],
+                                                            "invoice_id": inv_id,
+                                                            "purchase_order_id": apv["purchase_order_id"],
+                                                            "method": apv["method"],
+                                                            "reason": "PAYMENT_FAILED",
+                                                        }
+                                                    ),
+                                                ),
+                                            )
+                                        _notify_payment_issue(
+                                            conn,
+                                            tenant_id=tid,
+                                            store_id=inv["store_id"],
+                                            invoice_id=inv_id,
+                                            now=now,
+                                            trace_id=ev.get("trace_id"),
+                                        )
+                                        if pi_id:
+                                            _emit_payment_sse(
+                                                conn,
+                                                tenant_id=tid,
+                                                store_id=inv["store_id"],
+                                                invoice_id=inv_id,
+                                                payment_intent_id=pi_id,
+                                                pi_status="failed",
+                                                now=now,
+                                            )
+
+                            elif ev_type == "payment.denied":
+                                if generation_matches:
+                                    reasons = data.get("gate_reasons") or []
+                                    reason_codes_gate = {
+                                        (r.get("code") if isinstance(r, dict) else str(r)) for r in reasons
+                                    }
+                                    target_st = (
+                                        "blocked"
+                                        if (reason_codes_gate & {"BLOCKED_INVOICE", "OFFICIAL_FRAUD_LIST"})
+                                        else "pending_approval"
+                                    )
+                                    upd = conn.execute(
+                                        """
+                                        UPDATE core.invoices
+                                        SET status = %s, scheduled_for = NULL, version = version + 1, updated_at = %s
+                                        WHERE tenant_id = %s AND invoice_id = %s AND status IN ('scheduled', 'paying')
+                                        RETURNING status
+                                        """,
+                                        (target_st, now, tid, inv_id),
+                                    ).fetchone()
+                                    if upd:
+                                        sup_rows = conn.execute(
+                                            """
+                                            UPDATE core.approvals
+                                            SET status = 'superseded', superseded_at = %s, superseded_reason = 'PAYMENT_DENIED'
+                                            WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
+                                            RETURNING approval_id, purchase_order_id, method
+                                            """,
+                                            (now, tid, bound_apv_id),
+                                        ).fetchall()
+                                        for apv in sup_rows:
+                                            conn.execute(
+                                                """
+                                                INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
+                                                VALUES (%s, 'approval.superseded', 1, %s, %s, %s, %s)
+                                                """,
+                                                (
+                                                    new_id("evt"),
+                                                    now,
+                                                    tid,
+                                                    ev.get("trace_id"),
+                                                    Jsonb(
+                                                        {
+                                                            "approval_id": apv["approval_id"],
+                                                            "invoice_id": inv_id,
+                                                            "purchase_order_id": apv["purchase_order_id"],
+                                                            "method": apv["method"],
+                                                            "reason": "PAYMENT_DENIED",
+                                                        }
+                                                    ),
+                                                ),
+                                            )
+                                        _notify_payment_issue(
+                                            conn,
+                                            tenant_id=tid,
+                                            store_id=inv["store_id"],
+                                            invoice_id=inv_id,
+                                            now=now,
+                                            trace_id=ev.get("trace_id"),
+                                        )
+                                        if pi_id:
+                                            _emit_payment_sse(
+                                                conn,
+                                                tenant_id=tid,
+                                                store_id=inv["store_id"],
+                                                invoice_id=inv_id,
+                                                payment_intent_id=pi_id,
+                                                pi_status="denied",
+                                                now=now,
+                                            )
+
+                            elif ev_type == "payment.expired":
+                                apv_belongs = generation_matches
+                                if not apv_belongs and active_apv is None:
+                                    owned = conn.execute(
+                                        """
+                                        SELECT 1 FROM core.approvals
+                                        WHERE tenant_id = %s AND invoice_id = %s AND approval_id = %s
+                                        """,
+                                        (tid, inv_id, bound_apv_id),
+                                    ).fetchone()
+                                    apv_belongs = owned is not None
+
+                                if data.get("reason") == "AUTHORIZATION_TIMEOUT" and apv_belongs:
+                                    latest_job = conn.execute(
+                                        """
+                                        SELECT job_id FROM core.jobs
+                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
+                                        ORDER BY completed_at DESC NULLS LAST, job_id DESC
+                                        LIMIT 1
+                                        """,
+                                        (tid, inv_id),
+                                    ).fetchone()
+                                    apv_still_valid = (
+                                        active_apv is not None
+                                        and active_apv["approval_id"] == bound_apv_id
+                                        and latest_job is not None
+                                        and active_apv["job_id"] is not None
+                                        and active_apv["job_id"] == latest_job["job_id"]
+                                    )
+                                    if apv_still_valid:
+                                        conn.execute(
+                                            """
+                                            UPDATE core.invoices
+                                            SET status = 'scheduled', version = version + 1, updated_at = %s
+                                            WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
+                                            """,
+                                            (now, tid, inv_id),
+                                        )
+                                    else:
+                                        upd = conn.execute(
+                                            """
+                                            UPDATE core.invoices
+                                            SET status = 'pending_approval', scheduled_for = NULL, version = version + 1, updated_at = %s
+                                            WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
+                                            RETURNING status
+                                            """,
+                                            (now, tid, inv_id),
+                                        ).fetchone()
+                                        if upd and active_apv is not None:
+                                            conn.execute(
+                                                """
+                                                UPDATE core.approvals
+                                                SET status = 'superseded', superseded_at = %s, superseded_reason = 'NEW_JOB'
+                                                WHERE approval_id = %s AND status = 'active'
+                                                """,
+                                                (now, active_apv["approval_id"]),
+                                            )
+                                if pi_id and apv_belongs:
                                     _emit_payment_sse(
                                         conn,
                                         tenant_id=tid,
                                         store_id=inv["store_id"],
                                         invoice_id=inv_id,
                                         payment_intent_id=pi_id,
-                                        pi_status="authorized",
+                                        pi_status="expired",
                                         now=now,
                                     )
-
-                        elif ev_type == "payment.executed":
-                            if pi_id:
-                                rail_txn = data.get("rail_txn_id")
-                                if isinstance(rail_txn, str) and rail_txn.strip():
-                                    conn.execute(
-                                        """
-                                        UPDATE core.payment_intent_links
-                                        SET rail_txn_id = %s
-                                        WHERE payment_intent_id = %s
-                                          AND tenant_id = %s
-                                          AND invoice_id = %s
-                                        """,
-                                        (rail_txn.strip(), pi_id, tid, inv_id),
-                                    )
-                            if generation_matches:
-                                upd = conn.execute(
-                                    """
-                                    UPDATE core.invoices
-                                    SET status = 'paid', version = version + 1, updated_at = %s
-                                    WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
-                                    RETURNING status
-                                    """,
-                                    (now, tid, inv_id),
-                                ).fetchone()
-                                if upd:
-                                    conn.execute(
-                                        """
-                                        UPDATE core.approvals
-                                        SET status = 'consumed'
-                                        WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
-                                        """,
-                                        (tid, bound_apv_id),
-                                    )
-                                    if pi_id:
-                                        _emit_payment_sse(
-                                            conn,
-                                            tenant_id=tid,
-                                            store_id=inv["store_id"],
-                                            invoice_id=inv_id,
-                                            payment_intent_id=pi_id,
-                                            pi_status="settled",
-                                            now=now,
-                                        )
-
-                        elif ev_type == "payment.failed":
-                            if generation_matches:
-                                upd1 = conn.execute(
-                                    """
-                                    UPDATE core.invoices
-                                    SET status = 'payment_failed', version = version + 1, updated_at = %s
-                                    WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
-                                    RETURNING status
-                                    """,
-                                    (now, tid, inv_id),
-                                ).fetchone()
-                                if upd1:
-                                    conn.execute(
-                                        """
-                                        UPDATE core.invoices
-                                        SET status = 'pending_approval', scheduled_for = NULL, version = version + 1, updated_at = %s
-                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'payment_failed'
-                                        """,
-                                        (now, tid, inv_id),
-                                    )
-                                    sup_rows = conn.execute(
-                                        """
-                                        UPDATE core.approvals
-                                        SET status = 'superseded', superseded_at = %s, superseded_reason = 'PAYMENT_FAILED'
-                                        WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
-                                        RETURNING approval_id, purchase_order_id, method
-                                        """,
-                                        (now, tid, bound_apv_id),
-                                    ).fetchall()
-                                    for apv in sup_rows:
-                                        conn.execute(
-                                            """
-                                            INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
-                                            VALUES (%s, 'approval.superseded', 1, %s, %s, %s, %s)
-                                            """,
-                                            (
-                                                new_id("evt"),
-                                                now,
-                                                tid,
-                                                ev.get("trace_id"),
-                                                Jsonb(
-                                                    {
-                                                        "approval_id": apv["approval_id"],
-                                                        "invoice_id": inv_id,
-                                                        "purchase_order_id": apv["purchase_order_id"],
-                                                        "method": apv["method"],
-                                                        "reason": "PAYMENT_FAILED",
-                                                    }
-                                                ),
-                                            ),
-                                        )
-                                    _notify_payment_issue(
-                                        conn,
-                                        tenant_id=tid,
-                                        store_id=inv["store_id"],
-                                        invoice_id=inv_id,
-                                        now=now,
-                                        trace_id=ev.get("trace_id"),
-                                    )
-                                    if pi_id:
-                                        _emit_payment_sse(
-                                            conn,
-                                            tenant_id=tid,
-                                            store_id=inv["store_id"],
-                                            invoice_id=inv_id,
-                                            payment_intent_id=pi_id,
-                                            pi_status="failed",
-                                            now=now,
-                                        )
-
-                        elif ev_type == "payment.denied":
-                            if generation_matches:
-                                reasons = data.get("gate_reasons") or []
-                                reason_codes_gate = {
-                                    (r.get("code") if isinstance(r, dict) else str(r)) for r in reasons
-                                }
-                                target_st = (
-                                    "blocked"
-                                    if (reason_codes_gate & {"BLOCKED_INVOICE", "OFFICIAL_FRAUD_LIST"})
-                                    else "pending_approval"
-                                )
-                                upd = conn.execute(
-                                    """
-                                    UPDATE core.invoices
-                                    SET status = %s, scheduled_for = NULL, version = version + 1, updated_at = %s
-                                    WHERE tenant_id = %s AND invoice_id = %s AND status IN ('scheduled', 'paying')
-                                    RETURNING status
-                                    """,
-                                    (target_st, now, tid, inv_id),
-                                ).fetchone()
-                                if upd:
-                                    sup_rows = conn.execute(
-                                        """
-                                        UPDATE core.approvals
-                                        SET status = 'superseded', superseded_at = %s, superseded_reason = 'PAYMENT_DENIED'
-                                        WHERE tenant_id = %s AND approval_id = %s AND status = 'active'
-                                        RETURNING approval_id, purchase_order_id, method
-                                        """,
-                                        (now, tid, bound_apv_id),
-                                    ).fetchall()
-                                    for apv in sup_rows:
-                                        conn.execute(
-                                            """
-                                            INSERT INTO core.outbox (event_id, type, schema_version, occurred_at, tenant_id, trace_id, data)
-                                            VALUES (%s, 'approval.superseded', 1, %s, %s, %s, %s)
-                                            """,
-                                            (
-                                                new_id("evt"),
-                                                now,
-                                                tid,
-                                                ev.get("trace_id"),
-                                                Jsonb(
-                                                    {
-                                                        "approval_id": apv["approval_id"],
-                                                        "invoice_id": inv_id,
-                                                        "purchase_order_id": apv["purchase_order_id"],
-                                                        "method": apv["method"],
-                                                        "reason": "PAYMENT_DENIED",
-                                                    }
-                                                ),
-                                            ),
-                                        )
-                                    _notify_payment_issue(
-                                        conn,
-                                        tenant_id=tid,
-                                        store_id=inv["store_id"],
-                                        invoice_id=inv_id,
-                                        now=now,
-                                        trace_id=ev.get("trace_id"),
-                                    )
-                                    if pi_id:
-                                        _emit_payment_sse(
-                                            conn,
-                                            tenant_id=tid,
-                                            store_id=inv["store_id"],
-                                            invoice_id=inv_id,
-                                            payment_intent_id=pi_id,
-                                            pi_status="denied",
-                                            now=now,
-                                        )
-
-                        elif ev_type == "payment.expired":
-                            apv_belongs = generation_matches
-                            if not apv_belongs and active_apv is None:
-                                owned = conn.execute(
-                                    """
-                                    SELECT 1 FROM core.approvals
-                                    WHERE tenant_id = %s AND invoice_id = %s AND approval_id = %s
-                                    """,
-                                    (tid, inv_id, bound_apv_id),
-                                ).fetchone()
-                                apv_belongs = owned is not None
-
-                            if data.get("reason") == "AUTHORIZATION_TIMEOUT" and apv_belongs:
-                                latest_job = conn.execute(
-                                    """
-                                    SELECT job_id FROM core.jobs
-                                    WHERE tenant_id = %s AND invoice_id = %s AND status = 'completed'
-                                    ORDER BY completed_at DESC NULLS LAST, job_id DESC
-                                    LIMIT 1
-                                    """,
-                                    (tid, inv_id),
-                                ).fetchone()
-                                apv_still_valid = (
-                                    active_apv is not None
-                                    and active_apv["approval_id"] == bound_apv_id
-                                    and latest_job is not None
-                                    and active_apv["job_id"] is not None
-                                    and active_apv["job_id"] == latest_job["job_id"]
-                                )
-                                if apv_still_valid:
-                                    conn.execute(
-                                        """
-                                        UPDATE core.invoices
-                                        SET status = 'scheduled', version = version + 1, updated_at = %s
-                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
-                                        """,
-                                        (now, tid, inv_id),
-                                    )
-                                else:
-                                    upd = conn.execute(
-                                        """
-                                        UPDATE core.invoices
-                                        SET status = 'pending_approval', scheduled_for = NULL, version = version + 1, updated_at = %s
-                                        WHERE tenant_id = %s AND invoice_id = %s AND status = 'paying'
-                                        RETURNING status
-                                        """,
-                                        (now, tid, inv_id),
-                                    ).fetchone()
-                                    if upd and active_apv is not None:
-                                        conn.execute(
-                                            """
-                                            UPDATE core.approvals
-                                            SET status = 'superseded', superseded_at = %s, superseded_reason = 'NEW_JOB'
-                                            WHERE approval_id = %s AND status = 'active'
-                                            """,
-                                            (now, active_apv["approval_id"]),
-                                        )
-                            if pi_id and apv_belongs:
-                                _emit_payment_sse(
-                                    conn,
-                                    tenant_id=tid,
-                                    store_id=inv["store_id"],
-                                    invoice_id=inv_id,
-                                    payment_intent_id=pi_id,
-                                    pi_status="expired",
-                                    now=now,
-                                )
+                        else:
+                            if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
+                                continue
                     else:
                         if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
                             continue
-                else:
-                    if not record_receipt(conn, source="ledger.outbox", event_id=ev["event_id"]):
-                        continue
-                    if ev_type.startswith("escrow.") and gate_client is not None:
-                        handle_escrow_event(conn, gate_client, event=ev, now=now)
+                        if ev_type.startswith("escrow.") and gate_client is not None:
+                            handle_escrow_event(conn, gate_client, event=ev, now=now)
+            except (psycopg.Error, UpstreamToolError):
+                logger.warning("Skipping ledger event %s for now", ev["event_id"], exc_info=True)
+                if pi_id:
+                    deferred_intents.add(str(pi_id))
+                continue
                 processed += 1
 
         if len(rows) < batch_size:
@@ -2139,11 +2146,17 @@ def run_worker_tick(
                 ingested_count = sum(1 for r in ingested if not r.already_existed)
             except Exception:
                 logger.warning("poll_sources_once failed; continuing outbox dispatch", exc_info=True)
+        conn.commit()
         core_events = process_core_outbox_once(conn, gate_client, clock=clk)
+        conn.commit()
         # Second pass in same tick so chained events (job.completed -> approved -> scheduled) settle promptly
         core_events += process_core_outbox_once(conn, gate_client, clock=clk)
+        conn.commit()
         ledger_events = process_ledger_outbox_once(conn, gate_client=gate_client, clock=clk)
+        # Gate reads core through its own connection: commit approvals and schedules before asking it to pay.
+        conn.commit()
         scheduled_runs = len(execute_scheduled_payments_once(conn, gate_client, clock=clk))
+        conn.commit()
         refund_due_escrows_once(conn, gate_client, clock=clk)
         # Nit 1: prune expired approval_previews
         try:

@@ -35,6 +35,22 @@ TENANT_B = "ten_01M88AXX2KPMD46VQQTDDH040J"
 AGENT_KEY = "worker-test-key"
 
 
+class SeparateReaderGate:
+    """Gate reads core through its own connection, so it only sees what the worker has committed."""
+
+    def __init__(self, gate: "RecordingGate", db: Any) -> None:
+        self._gate, self._db, self.unseen = gate, db, []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._gate, name)
+
+    def create_intent(self, *, invoice_id: str, approval_id: str) -> dict[str, Any]:
+        with self._db.connect() as conn:
+            if conn.execute("SELECT 1 FROM core.approvals WHERE approval_id = %s", (approval_id,)).fetchone() is None:
+                self.unseen.append(approval_id)
+        return self._gate.create_intent(invoice_id=invoice_id, approval_id=approval_id)
+
+
 class RecordingGate:
     def __init__(self) -> None:
         self.created: list[tuple[str, str, str]] = []  # (pi_id, invoice_id, approval_id)
@@ -242,8 +258,10 @@ def test_f2_autopay_scheduling_gate_and_ledger_outbox_to_paid(
     assert comp.json()["invoice_status"] == "auto_pay_eligible"
 
     # Worker tick: creates mandate approval -> approved -> scheduled -> executes via Gate
-    stats = run_worker_tick(seeded_db, source_port=None, gate_client=gate, clock=fixed_clock)
+    reader = SeparateReaderGate(gate, seeded_db)
+    stats = run_worker_tick(seeded_db, source_port=None, gate_client=reader, clock=fixed_clock)
     assert stats["scheduled_runs"] == 1
+    assert reader.unseen == []
     assert len(gate.created) == 1
     assert len(gate.executed) == 1
     pi_id = gate.created[0][0]
@@ -269,6 +287,21 @@ def test_f2_autopay_scheduling_gate_and_ledger_outbox_to_paid(
                 ),
             )
 
+    # An earlier event Gate cannot resolve (its approval is gone) must not stop the good ones behind it.
+    with seeded_db.connect() as conn:
+        conn.execute(
+            "INSERT INTO ledger.outbox (event_id, type, occurred_at, tenant_id, data) VALUES (%s, 'payment.executed', %s, %s, %s)",
+            (new_id("evt"), fixed_clock.now() - timedelta(seconds=1), TENANT_A,
+             Jsonb({"payment_intent_id": "pi_poison", "invoice_id": inv_id, "rail_txn_id": "rtx_0", "settled_at": fixed_clock.now().isoformat()})),
+        )
+    real_get_intent = gate.get_intent
+
+    def get_intent(*, payment_intent_id: str) -> dict[str, Any] | None:
+        if payment_intent_id == "pi_poison":
+            raise UpstreamToolError("UPSTREAM_UNAVAILABLE", "gate GET /intents/pi_poison HTTP 404")
+        return real_get_intent(payment_intent_id=payment_intent_id)
+
+    gate.get_intent = get_intent  # type: ignore[method-assign]
     run_worker_tick(seeded_db, source_port=None, gate_client=gate, clock=fixed_clock)
     with seeded_db.connect() as conn:
         inv = conn.execute("SELECT status FROM core.invoices WHERE invoice_id = %s", (inv_id,)).fetchone()
