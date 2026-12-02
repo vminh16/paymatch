@@ -77,11 +77,24 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
   const lastMessageStatus = messages.at(-1)?.status
   // Shown from the click until the server echoes the question, so a send is never silent.
   const pendingText = sending && sendingText && messages.findLast((m) => m.role === 'user')?.text !== sendingText ? sendingText : null
-  // Show the latest message on open and answer; only this viewport moves, never the page.
+  const latestQuestionId = pendingText ? 'q-pending' : (() => { const q = messages.findLast((m) => m.role === 'user'); return q ? `q-${q.message_id}` : null })()
+  const anchored = useRef(false)
+  const seenQuestion = useRef(latestQuestionId)
+  // Open a chat at its end; only this viewport moves, never the page.
   useEffect(() => {
+    anchored.current = false
+    seenQuestion.current = latestQuestionId
     const viewport = scrollRef.current
     if (viewport) viewport.scrollTop = viewport.scrollHeight
-  }, [conversation?.conversation_id, messages.length, lastMessageStatus, pendingText])
+  }, [conversation?.conversation_id])
+  // A new question goes to the top of the viewport with its answer below it; cards after the chat must not push it away.
+  useEffect(() => {
+    const viewport = scrollRef.current
+    if (!viewport || !latestQuestionId) return
+    if (seenQuestion.current !== latestQuestionId) { seenQuestion.current = latestQuestionId; anchored.current = true }
+    if (anchored.current) scrollWithin(document.getElementById(latestQuestionId), 'start', viewport)
+    else viewport.scrollTop = viewport.scrollHeight
+  }, [latestQuestionId, messages.length, lastMessageStatus])
 
   useEffect(() => {
     const viewport = scrollRef.current
@@ -89,7 +102,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
     if (!viewport || !content || typeof ResizeObserver === 'undefined') return
     let following = true
     const track = () => { following = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 8 }
-    const observer = new ResizeObserver(() => { if (following) viewport.scrollTop = viewport.scrollHeight })
+    const observer = new ResizeObserver(() => { if (following && !anchored.current) viewport.scrollTop = viewport.scrollHeight })
     observer.observe(content)
     viewport.addEventListener('scroll', track, { passive: true })
     return () => { observer.disconnect(); viewport.removeEventListener('scroll', track) }
@@ -166,7 +179,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
                 {messages.map((m) => (
                   <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage text={m.text} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onOpenSource={onOpenSource} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
-                {pendingText && <li className="scroll-mt-6"><PendingQuestion text={pendingText} /></li>}
+                {pendingText && <li id="q-pending" className="scroll-mt-6"><PendingQuestion text={pendingText} /></li>}
                 {conversation && hasAnalysisTurn && bot === 'chief-accountant' && !invoiceId && !conversation.context?.invoice_id && !orderId && ['owner', 'accountant'].includes(readSession()?.user.role ?? '') && (
                   <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onOpenDetail={onOpenAnalysis && ((batchId) => onOpenAnalysis(conversation.conversation_id, batchId))} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
                 )}

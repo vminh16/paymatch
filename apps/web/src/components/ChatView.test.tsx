@@ -168,15 +168,15 @@ it('T10c6 keeps new chats at the top and scrolls only the message viewport on ar
   r.rerender(view([message]))
   const viewport = screen.getByText('First question').closest('ol')!.parentElement!
   Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 900 })
-  viewport.scrollTop = 100
-  r.rerender(view([{ ...message, status: 'pending' }]))
-  r.rerender(view([{ ...message, status: 'completed' }]))
-  expect(viewport.scrollTop).toBe(900)
-  viewport.scrollTop = 100
   const target = screen.getByText('First question').closest('li')!
   vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 140, bottom: 160 } as DOMRect)
+  // The asked question stays pinned to the top while its answer arrives, whatever follows it.
+  viewport.scrollTop = 100
+  r.rerender(view([{ ...message, status: 'completed' }]))
+  expect(viewport.scrollTop).toBe(240)
+  viewport.scrollTop = 100
   r.rerender(view([message, { ...message, message_id: 'second', text: 'Second question' }]))
-  expect(viewport.scrollTop).toBe(900)
+  expect(viewport.scrollTop).toBe(100)
   const scroll = vi.fn()
   viewport.scrollTo = scroll
   viewport.scrollTop = 100
