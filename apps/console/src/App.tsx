@@ -4,6 +4,7 @@ import { ConsoleDataProvider } from './api/store'
 import type { StaffSession } from './api/types'
 import { ToastHost } from './lib/ui'
 import { AccessLog, Evidence } from './pages/Evidence'
+import { Platform } from './pages/Platform'
 import { Home } from './pages/Home'
 import { KillSwitches } from './pages/KillSwitches'
 import { Alerts, Cases, CrossAlerts } from './pages/Risk'
@@ -84,6 +85,7 @@ export default function App() {
 function PageView({ route }: { route: Route }) {
   const pages = {
     home: Home,
+    platform: Platform,
     alerts: Alerts,
     cases: Cases,
     cross: CrossAlerts,

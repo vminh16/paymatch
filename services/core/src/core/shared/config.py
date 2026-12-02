@@ -38,6 +38,7 @@ class CoreSettings:
     session_signing_key_pem: str | None = None
     merchant_port: int = 8001
     console_port: int = 8002
+    console_metrics_window_days: int = 30
     internal_port: int = 8003
     worker_poll_interval_s: float = 2.0
     job_lease_seconds: int = 120
@@ -74,6 +75,7 @@ class CoreSettings:
         sse_max_raw = os.getenv("SSE_MAX_IDLE_SECONDS")
         return cls(
             database_url=db_url,
+            console_metrics_window_days=max(1, int(os.getenv("CONSOLE_METRICS_WINDOW_DAYS", "30"))),
             demo_reset_database_url=demo_reset_dsn,
             sim_url=os.getenv("SIM_URL", "http://localhost:8200/sim").rstrip("/"),
             gate_url=os.getenv("GATE_URL", "http://localhost:8100/gate").rstrip("/"),

@@ -8,7 +8,7 @@ info:
     (maker-checker + kiểm danh sách chính thức SIMO), cảnh báo chéo (F3, gỡ qua case maker-checker),
     ngắt khẩn cấp / kill switch (F4, bật 1 người bởi RA/RL, gỡ maker-checker bởi RL ≠ maker),
     tra bằng chứng CSKH theo mã ticket `^CS-\d{8}-\d{4}$` (F6, che PII, ghi `access_log`),
-    và nhật ký truy cập (`access-log`).
+    nhật ký truy cập (`access-log`) và GET nền tảng chỉ đọc (T17).
 
     **Quy ước chung:** Chỉ mở trong mạng nội bộ MoMo. Mọi endpoint (trừ `/console/healthz`,
     `/console/readyz`, `POST /console/auth/session`) bắt buộc `Authorization: Bearer <staff_jwt>`.
@@ -40,6 +40,192 @@ tags:
     description: Tra bằng chứng CSKH theo mã ticket (F6, che PII) và nhật ký truy cập
 
 paths:
+  /console/tenants:
+    get:
+      operationId: getConsoleTenants
+      summary: Chỉ đọc nền tảng (PA RL)
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleTenantPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/tenants/{tenant_id}/stores:
+    get:
+      operationId: getConsoleTenantStores
+      summary: Chỉ đọc nền tảng (PA RL)
+      parameters:
+      - name: tenant_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConsoleStore'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /console/tools:
+    get:
+      operationId: getConsoleTools
+      summary: Chỉ đọc nền tảng (PA)
+      parameters: []
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConsoleTool'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/tool-grants:
+    get:
+      operationId: getConsoleToolGrants
+      summary: Chỉ đọc nền tảng (PA)
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: tenant_id
+        in: query
+        schema:
+          type: string
+      - name: tool_id
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleToolGrantPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/bots:
+    get:
+      operationId: getConsoleBots
+      summary: Chỉ đọc nền tảng (PA)
+      parameters: []
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConsoleBot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/bots/{bot_id}/metrics:
+    get:
+      operationId: getConsoleBotMetrics
+      summary: Chỉ đọc nền tảng (PA)
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: window_days
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+        description: Mặc định CONSOLE_METRICS_WINDOW_DAYS (30).
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleBotMetrics'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /console/model-configs:
+    get:
+      operationId: getConsoleModelConfigs
+      summary: Chỉ đọc nền tảng (PA)
+      parameters: []
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConsoleModelConfig'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /console/policies:
+    get:
+      operationId: getConsolePolicies
+      summary: Chỉ đọc nền tảng (mọi vai)
+      parameters: []
+      responses:
+        '200':
+          description: Dữ liệu chỉ đọc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsolePolicies'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /console/healthz:
     get:
       operationId: getConsoleHealthz
@@ -1194,6 +1380,274 @@ components:
             $ref: '../schemas/problem.schema.json'
 
   schemas:
+    ConsoleTenant:
+      type: object
+      additionalProperties: false
+      required:
+      - tenant_id
+      - name
+      - created_at
+      - mandate_mode
+      properties:
+        tenant_id:
+          type: string
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        mandate_mode:
+          type:
+          - string
+          - 'null'
+          enum:
+          - review_only
+          - ask_first
+          - auto_pay
+          - null
+    ConsoleStore:
+      type: object
+      additionalProperties: false
+      required:
+      - store_id
+      - name
+      - address
+      properties:
+        store_id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+    ConsoleTool:
+      type: object
+      additionalProperties: false
+      required:
+      - tool_id
+      - description
+      - input_schema
+      - output_schema
+      - default_provenance
+      - scope
+      - granted_tenant_count
+      properties:
+        tool_id:
+          type: string
+        description:
+          type: string
+        input_schema:
+          type: object
+        output_schema:
+          type: object
+        default_provenance:
+          type: string
+          enum:
+          - trusted
+          - untrusted
+        scope:
+          type: string
+        granted_tenant_count:
+          type: integer
+          minimum: 0
+    ConsoleToolGrant:
+      type: object
+      additionalProperties: false
+      required:
+      - grant_id
+      - tenant_id
+      - tenant_name
+      - tool_id
+      - enabled
+      - created_at
+      properties:
+        grant_id:
+          type: string
+        tenant_id:
+          type: string
+        tenant_name:
+          type: string
+        tool_id:
+          type: string
+        enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    ConsoleBot:
+      type: object
+      additionalProperties: false
+      required:
+      - bot_id
+      - name
+      - enabled
+      - archived
+      - active_version
+      - tenant_bot_count
+      properties:
+        bot_id:
+          type: string
+        name:
+          type:
+          - string
+          - 'null'
+        enabled:
+          type: boolean
+        archived:
+          type: boolean
+        active_version:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        tenant_bot_count:
+          type: [integer, "null"]
+          minimum: 0
+    ConsoleBotMetrics:
+      type: object
+      additionalProperties: false
+      required:
+      - window_days
+      - jobs
+      - findings_by_severity
+      - timeout_rate
+      - invalid_output_rate
+      - false_alarm_rate
+      properties:
+        window_days:
+          type: integer
+          minimum: 1
+        jobs:
+          type: integer
+          minimum: 0
+        findings_by_severity:
+          type: object
+          additionalProperties: false
+          required:
+          - green
+          - yellow
+          - red
+          properties:
+            green:
+              type: integer
+              minimum: 0
+            yellow:
+              type: integer
+              minimum: 0
+            red:
+              type: integer
+              minimum: 0
+        timeout_rate:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 1
+        invalid_output_rate:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 1
+        false_alarm_rate:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 1
+    ConsoleModelConfig:
+      type: object
+      additionalProperties: false
+      required:
+      - purpose
+      - primary_model
+      - fallback_model
+      - max_tokens
+      - timeout_s
+      properties:
+        purpose:
+          type: string
+          enum:
+          - bot
+          - brief
+        primary_model:
+          type: string
+        fallback_model:
+          type: string
+        max_tokens:
+          type: integer
+          minimum: 1
+        timeout_s:
+          type: integer
+          minimum: 1
+    ConsolePolicies:
+      type: object
+      additionalProperties: false
+      required:
+      - platform_limits
+      - kill_switches
+      properties:
+        platform_limits:
+          $ref: ../schemas/platform-limits.schema.json
+        kill_switches:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - policy_id
+            - scope
+            - status
+            - engaged_at
+            properties:
+              policy_id:
+                type: string
+              scope:
+                type: string
+                enum:
+                - indicator
+                - tenant
+                - bot
+                - tool
+                - auto_pay_global
+              status:
+                type: string
+                enum:
+                - engaged
+              engaged_at:
+                type:
+                - string
+                - 'null'
+                format: date-time
+    ConsoleTenantPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleTenant'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    ConsoleToolGrantPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleToolGrant'
+        next_cursor:
+          type:
+          - string
+          - 'null'
     HealthStatus:
       type: object
       additionalProperties: false

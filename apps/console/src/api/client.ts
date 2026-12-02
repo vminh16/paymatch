@@ -441,3 +441,29 @@ export function listAccessLog(
   if (params.staff_id?.trim()) qs.set('staff_id', params.staff_id.trim())
   return requestJson<Page<AccessLogEntry>>(`/console/access-log?${qs.toString()}`, { token, signal })
 }
+
+// Read-only platform catalog. Keep the existing request timeout and Vietnamese errors.
+export function getPlatformTenants(token: string, signal?: AbortSignal, cursor?: string | null): Promise<Page<import('./platform-types').PlatformTenant>> {
+  return requestJson(`/console/tenants${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { token, signal })
+}
+export function getPlatformStores(token: string, tenantId: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformStore[]> {
+  return requestJson(`/console/tenants/${encodeURIComponent(tenantId)}/stores`, { token, signal })
+}
+export function getPlatformTools(token: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformTool[]> {
+  return requestJson('/console/tools', { token, signal })
+}
+export function getPlatformGrants(token: string, toolId: string, signal?: AbortSignal, cursor?: string | null): Promise<Page<import('./platform-types').PlatformGrant>> {
+  return requestJson(`/console/tool-grants?tool_id=${encodeURIComponent(toolId)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { token, signal })
+}
+export function getPlatformBots(token: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformBot[]> {
+  return requestJson('/console/bots', { token, signal })
+}
+export function getPlatformMetrics(token: string, botId: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformMetrics> {
+  return requestJson(`/console/bots/${encodeURIComponent(botId)}/metrics`, { token, signal })
+}
+export function getPlatformModels(token: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformModel[]> {
+  return requestJson('/console/model-configs', { token, signal })
+}
+export function getPlatformPolicies(token: string, signal?: AbortSignal): Promise<import('./platform-types').PlatformPolicies> {
+  return requestJson('/console/policies', { token, signal })
+}
