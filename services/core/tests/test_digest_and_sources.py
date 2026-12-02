@@ -853,6 +853,7 @@ def test_digest_reports_money_about_to_leave_and_which_the_auto_pay_rule_approve
     )
     assert [p["invoice_id"] for p in digest["upcoming_payments"]] == ["inv_auto", "inv_late"]
     assert [p["by_mandate"] for p in digest["upcoming_payments"]] == [True, False]
+    assert digest["upcoming_payments"][0]["severity"] == "green"
     assert digest["upcoming_payments"][0]["scheduled_for"] == "2026-11-27"
     assert digest["upcoming"] == {"count": 2, "total_vnd": 31_500_000}
     line = next(s for s in digest["summary_lines"] if s.startswith("Sắp trừ tiền"))

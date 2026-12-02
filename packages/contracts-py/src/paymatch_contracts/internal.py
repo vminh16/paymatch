@@ -2242,6 +2242,13 @@ class DailyDigestInput(BaseModel):
     due_days: Annotated[int | None, Field(ge=1, le=30)] = 7
 
 
+class Severity2(Enum):
+    green = 'green'
+    yellow = 'yellow'
+    red = 'red'
+    NoneType_None = None
+
+
 class DigestUpcomingPayment(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -2259,6 +2266,7 @@ class DigestUpcomingPayment(BaseModel):
     ]
     by_mandate: bool
     store_name: str | None
+    severity: Severity2 | None
 
 
 class DigestMoneyCount(BaseModel):
@@ -2288,7 +2296,7 @@ class DigestSourceBucket(BaseModel):
     total_vnd: SignedMoneyVnd | None
 
 
-class Severity2(StrEnum):
+class Severity3(StrEnum):
     green = 'green'
     yellow = 'yellow'
     red = 'red'
@@ -2300,7 +2308,7 @@ class DigestSeverityBucket(BaseModel):
         extra='forbid',
         populate_by_name=True,
     )
-    severity: Severity2
+    severity: Severity3
     label: str
     count: Annotated[int, Field(ge=0)]
     total_vnd: SignedMoneyVnd | None

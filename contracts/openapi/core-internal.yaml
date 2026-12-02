@@ -4331,7 +4331,7 @@ components:
       title: DigestUpcomingPayment
       type: object
       additionalProperties: false
-      required: [invoice_id, vendor_name, number, amount_vnd, scheduled_for, by_mandate, store_name]
+      required: [invoice_id, vendor_name, number, amount_vnd, scheduled_for, by_mandate, store_name, severity]
       properties:
         invoice_id: {type: string}
         vendor_name: {type: string}
@@ -4345,6 +4345,9 @@ components:
         by_mandate: {type: boolean}
         store_name:
           type: [string, 'null']
+        severity:
+          type: [string, 'null']
+          enum: [green, yellow, red, null]
     DigestMoneyCount:
       title: DigestMoneyCount
       type: object

@@ -12,6 +12,8 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
+    // The labels test reads the core tool registry; only vitest may reach outside the app.
+    fs: process.env.VITEST ? { allow: ['../..'] } : undefined,
     proxy: {
       '/console/': { target: consoleApiTarget, changeOrigin: true },
       '/sim/': { target: simWorldTarget, changeOrigin: true },

@@ -75,6 +75,7 @@ export type DigestUpcomingPayment = {
   scheduled_for: string | null
   by_mandate: boolean
   store_name: string | null
+  severity?: 'green' | 'yellow' | 'red' | null
 }
 
 export type DigestPayment = {

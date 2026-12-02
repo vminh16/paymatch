@@ -231,6 +231,7 @@ def build_daily_digest(
             "amount_vnd": int(inv["total_vnd"]) if inv.get("total_vnd") is not None else None,
             "scheduled_for": _due_date(inv.get("scheduled_for")).isoformat() if inv.get("scheduled_for") else None,
             "by_mandate": inv.get("approval_method") == "mandate",
+            "severity": inv.get("severity"),
             "store_name": inv.get("store_name"),
         }
         for inv in upcoming_rows
