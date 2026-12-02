@@ -1,5 +1,5 @@
 import { displayText } from '../lib/display-text'
-import { Check, ChevronRight, X } from 'lucide-react'
+import { Check, ChevronUp, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { useJobProgress } from '../api/queries'
@@ -48,8 +48,8 @@ export const TOOL_LABEL: Record<string, string> = {
 function stepText(step: Step): { who: BotId; running: string; done: string } {
   if (step.kind !== 'bot' && step.kind !== 'tool') {
     return step.kind === 'plan'
-      ? { who: 'chief-accountant', running: 'Đọc câu hỏi, chọn bot cần hỏi', done: 'Chọn bot cần hỏi' }
-      : { who: 'chief-accountant', running: 'Viết câu trả lời, kiểm từng con số', done: 'Viết câu trả lời, số liệu có nguồn' }
+      ? { who: 'chief-accountant', running: 'Kế toán trưởng đang đọc câu hỏi, chọn bot cần hỏi…', done: 'Kế toán trưởng chọn bot cần hỏi' }
+      : { who: 'chief-accountant', running: 'Kế toán trưởng đang viết câu trả lời, kiểm từng con số…', done: 'Kế toán trưởng viết câu trả lời, số liệu có nguồn' }
   }
   const tool = step.tool_id
   const task = tool ? (Object.hasOwn(TOOL_LABEL, tool) ? TOOL_LABEL[tool] : 'tra cứu dữ liệu') : 'nhận việc'
@@ -68,72 +68,68 @@ const seconds = (events: JobEvent[]) => {
 export function ThinkingTimeline({ jobId, pending, conversationId }: { jobId: string; pending: boolean; conversationId?: string }) {
   const progress = useJobProgress(jobId, conversationId, !pending)
   const steps = buildWorkSteps(progress.events)
-  if (pending) return <>
-    <LiveStatus steps={steps} />
-    {progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{displayText(progress.draft)}</div>}
+  return <>
+    <Timeline steps={steps} live={pending} duration={pending ? null : seconds(progress.events)} />
+    {pending && progress.draft && <div className="mt-2 text-sm whitespace-pre-line"><p className="font-medium">Bản nháp chưa kiểm nguồn</p>{displayText(progress.draft)}</div>}
   </>
-  return <Trace steps={steps} duration={seconds(progress.events)} />
 }
 
-// Keep all real steps visible while retaining the existing Motion transitions.
-function LiveStatus({ steps }: { steps: Step[] }) {
-  return <div role="status" className="mt-3">
-    {!steps.length && <p className="text-sm text-muted">Đang nhận câu hỏi…</p>}
-    <ol className="space-y-2">
-      <AnimatePresence initial={false}>
-        {steps.map((step, index) => {
-          const text = stepText(step)
-          return <motion.li key={index} initial={{ opacity: 0, y: 6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22 }} className="flex items-center gap-2.5 text-sm text-muted">
-            <BotAvatar id={text.who} size={24} mood={step.status === 'running' ? 'thinking' : 'idle'} />
-            <span>{step.status === 'running' ? text.running : text.done}</span>
-            {step.status === 'done' && <Check size={14} aria-label="xong" className="shrink-0 text-green" />}
-            {step.status === 'failed' && <X size={14} aria-label="lỗi" className="shrink-0 text-red" />}
-          </motion.li>
-        })}
-      </AnimatePresence>
-    </ol>
-  </div>
-}
-
-// After the answer: a quiet summary line that unfolds into the full step list.
-function Trace({ steps, duration }: { steps: Step[]; duration: string | null }) {
-  const [open, setOpen] = useState(false)
-  const bots = [...new Set(steps.flatMap((s) => (s.kind === 'bot' ? [s.bot_id] : [])))]
+// One block for both phases: open while the bots work, folded to a summary once the answer is in.
+function Timeline({ steps, live, duration }: { steps: Step[]; live: boolean; duration: string | null }) {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const open = userOpen ?? live
+  const bots = [...new Set(steps.map((s) => stepText(s).who))]
+  const stateOf = (bot: BotId) => {
+    const own = steps.filter((s) => stepText(s).who === bot)
+    return own.some((s) => s.status === 'failed') ? 'failed' : own.every((s) => s.status === 'done') ? 'done' : live ? 'working' : 'unconfirmed'
+  }
+  const current = [...steps].reverse().find((s) => s.status === 'running')
+  const title = live
+    ? current ? stepText(current).running : steps.length ? 'Đang chuyển sang bước tiếp theo…' : 'Đang nhận câu hỏi…'
+    : `Đã làm gì · ${steps.length} bước${duration ? ` · ${duration}` : ''}`
   return (
-    <div className="mt-1.5">
+    <div role={live ? 'status' : undefined} className="mt-1.5">
       <button
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setUserOpen(!open)}
         aria-expanded={open}
-        title={bots.map((b) => (BOTS[b]?.name ?? 'Trợ lý')).join(', ')}
-        className="-ml-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 text-[13px] text-muted hover:bg-hover hover:text-ink"
+        aria-label={`${title}. ${open ? 'Thu gọn' : 'Mở'} các bước`}
+        className="-ml-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] text-muted hover:bg-hover hover:text-ink"
       >
-        <span className="flex -space-x-1.5">
-          {bots.map((b) => (
-            <BotAvatar key={b} id={b} size={24} animated={false} className="rounded-full bg-canvas ring-2 ring-canvas" />
-          ))}
-        </span>
-        <span>
-          Đã làm gì · {steps.length} bước{duration && ` · ${duration}`}
-        </span>
-        <ChevronRight size={15} aria-hidden className={cn('transition-transform duration-200', open && 'rotate-90')} />
+        {live && <span aria-hidden className="size-2 shrink-0 animate-pulse rounded-full bg-accent" />}
+        <span>{title}</span>
+        <ChevronUp size={15} aria-hidden className={cn('shrink-0 transition-transform duration-200', !open && 'rotate-180')} />
       </button>
-
+      {bots.length > 0 && <ul aria-label="Bot đang tham gia" className="mt-1 flex flex-wrap gap-1.5">
+        {bots.map((b) => {
+          const state = stateOf(b)
+          const working = state === 'working'
+          return <li key={b} className={cn('flex items-center gap-1.5 rounded-full border py-0.5 pr-2.5 pl-0.5 text-xs', working ? 'border-accent/40 bg-accent/10 text-ink' : 'border-line text-muted')}>
+            <BotAvatar id={b} size={20} animated={working} mood={working ? 'thinking' : 'idle'} />
+            {BOTS[b]?.name ?? 'Trợ lý'}
+            <span className="sr-only">{{ working: 'đang làm', done: 'đã xong', failed: 'gặp lỗi', unconfirmed: 'chưa xác nhận xong' }[state]}</span>
+            {state === 'done' && <Check size={12} aria-hidden className="text-green" />}
+            {state === 'failed' && <X size={12} aria-hidden className="text-red" />}
+          </li>
+        })}
+      </ul>}
       {/* grid-rows 0fr→1fr animates height without measuring, so it stays smooth. */}
       <div className={cn('grid transition-[grid-template-rows,opacity] duration-300 ease-out', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
         <ol className="relative overflow-hidden" inert={!open}>
           <span aria-hidden className="absolute top-4 bottom-4 left-[19px] w-px bg-line" />
-          {steps.map((step, i) => {
-            const text = stepText(step)
-            return (
-              <li key={i} className="relative flex items-center gap-3 py-1.5 pl-1">
-                <span className="relative z-10 rounded-full bg-canvas p-0.5">
-                  <BotAvatar id={text.who} size={28} animated={false} />
-                </span>
-                <span className="text-sm text-muted">{step.status === 'running' ? `${BOTS[text.who]?.name ?? 'Trợ lý'} · Chưa có xác nhận hoàn tất` : text.done}</span>
-                {step.status === 'failed' ? <X size={15} aria-label="lỗi" className="text-red" /> : step.status === 'done' ? <Check size={15} aria-label="xong" className="text-green" /> : null}
-              </li>
-            )
-          })}
+          <AnimatePresence initial={false}>
+            {steps.map((step, i) => {
+              const text = stepText(step)
+              return (
+                <motion.li key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }} className="relative flex items-center gap-3 py-1.5 pl-1">
+                  <span className="relative z-10 rounded-full bg-canvas p-0.5">
+                    <BotAvatar id={text.who} size={28} animated={live && step.status === 'running'} mood={live && step.status === 'running' ? 'thinking' : 'idle'} />
+                  </span>
+                  <span className="text-sm text-muted">{step.status !== 'running' ? text.done : live ? text.running : `${BOTS[text.who]?.name ?? 'Trợ lý'} · Chưa có xác nhận hoàn tất`}</span>
+                  {step.status === 'failed' ? <X size={15} aria-label="lỗi" className="text-red" /> : step.status === 'done' ? <Check size={15} aria-label="xong" className="text-green" /> : null}
+                </motion.li>
+              )
+            })}
+          </AnimatePresence>
         </ol>
       </div>
     </div>

@@ -353,3 +353,5 @@ T15: Chat đọc ở 16px, khoảng dòng 1.6, rộng khoảng 68ch; giữ cấu
 - Chat hiển thị “chưa xác minh” ở vị trí số liệu bị ẩn, kèm số giá trị không truy được nguồn. Giữ nguyên phần trích nguyên văn và mã đánh dấu `[?]` trong dữ liệu API.
 - Lịch sử chi và CSV dùng ngày thanh toán của công nợ trước PayMatch. Các khoản có biên nhận qua Gate hiển thị thời điểm giao dịch.
 - Màn hóa đơn đã từ chối chỉ tải thư điều chỉnh khi có người bán trong danh bạ và có lý do lưu phù hợp để soạn thư.
+- Thẻ lô phân tích trong chat chỉ hiện tiến độ (phần trăm), số hóa đơn theo màu và tối đa 3 hóa đơn đỏ. Danh sách mọi hóa đơn của lô mở ở pane "Kết quả kiểm hóa đơn" bên phải.
+- Khối suy nghĩ của trợ lý đóng/mở được cả khi đang chạy, ghi tên bot đang làm và hiện chip các bot được gọi.

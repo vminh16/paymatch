@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { saveSession } from '../lib/session'
-import { AnalysisFlow } from './AnalysisFlow'
+import { AnalysisDetail, AnalysisFlow } from './AnalysisFlow'
 
 const proposal = { invoice_ids: ['inv_a'], count: 1, total_vnd: 26500000, unknown_amount_count: 0, source_labels: ['Email'], summary: 'Đã thu thập 1 hóa đơn mới từ Email, tổng 26.500.000đ; tất cả chưa phân tích.', label: 'Phân tích 1 hóa đơn mới' }
 const row = { invoice_id: 'inv_a', job_id: 'job_a', vendor_name: 'Cà phê Tây Nguyên', total_vnd: 26500000, source_label: 'Email', status: 'investigating', severity: null, job_status: 'running', bot_states: [{ bot_id: 'tax', state: 'running', severity: null }], reason: 'Đội trợ lý đang kiểm tra hóa đơn.', auto_paid_vnd: null, primary_action: 'Xem lý do' }
@@ -19,26 +19,29 @@ it('starts only on click, uses idempotency, receives live team progress and rest
     return new Response(JSON.stringify(current))
   })
   vi.stubGlobal('fetch', fetch)
-  const open = vi.fn(), action = vi.fn()
-  const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnalysisFlow conversationId="cnv_day" onOpenInvoice={open} onAction={action} /></QueryClientProvider>)
+  const open = vi.fn(), action = vi.fn(), detail = vi.fn()
+  const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AnalysisFlow conversationId="cnv_day" onOpenInvoice={open} onOpenDetail={detail} onAction={action} /></QueryClientProvider>)
   const first = show()
   fireEvent.click(await screen.findByRole('button', { name: 'Phân tích 1 hóa đơn mới' }))
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   const call = fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(call[1]?.headers).toHaveProperty('Idempotency-Key')
   const card = await screen.findByRole('region', { name: 'Lô phân tích' })
-  expect(within(card).getByText('0/1 xong')).toBeVisible()
+  expect(within(card).getByText('0/1 xong · 0%')).toBeVisible()
   expect(within(card).getByText(/Thuế.*đang làm/)).toBeVisible()
   await waitFor(() => expect(writer).toBeDefined())
   current = { proposal: null, batches: [{ ...batch, completed_count: 1, rows: [{ ...row, status: 'paid', severity: 'green', job_status: 'completed', bot_states: [], auto_paid_vnd: 26500000, primary_action: 'Xem biên nhận', reason: 'Đã chi an toàn qua cổng thanh toán.' }] }] }
   await act(async () => writer!.enqueue(new TextEncoder().encode(`event: analysis.snapshot\ndata: ${JSON.stringify(current)}\n\n`)))
-  expect(await screen.findByText('1/1 xong')).toBeVisible()
+  expect(await screen.findByText('1/1 xong · 100%')).toBeVisible()
   expect(screen.getByText(/Đã tự chi.*26.500.000/)).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Xem biên nhận' }))
-  expect(open).toHaveBeenCalledWith('inv_a')
+  expect(screen.getByRole('progressbar', { name: 'Tiến độ phân tích' })).toHaveAttribute('aria-valuenow', '1')
+  // Paid green invoices stay out of the chat; the full list opens in the side pane.
+  expect(screen.queryByRole('button', { name: 'Xem biên nhận' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết từng hóa đơn' }))
+  expect(detail).toHaveBeenCalledWith(batch.batch_id)
   first.unmount()
   show()
-  expect(await screen.findByText('1/1 xong')).toBeVisible()
+  expect(await screen.findByText('1/1 xong · 100%')).toBeVisible()
   expect(screen.queryByRole('button', { name: /Phân tích.*mới/ })).toBeNull()
   expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
 })
@@ -90,6 +93,22 @@ it('T20 invalidates live merchant consumers when the batch snapshot completes', 
   render(<QueryClientProvider client={client}><AnalysisFlow conversationId="live" onOpenInvoice={vi.fn()} onAction={vi.fn()} /></QueryClientProvider>)
   await waitFor(() => expect(writer).toBeDefined())
   await act(async () => writer!.enqueue(new TextEncoder().encode(`event: analysis.snapshot\ndata: ${JSON.stringify({ proposal: null, batches: [{ ...batch, completed_count: 1, rows: [{ ...row, job_status: 'completed', status: 'paid', severity: 'green' }] }] })}\n\n`)))
-  expect(await screen.findByText('1/1 xong')).toBeVisible()
+  expect(await screen.findByText('1/1 xong · 100%')).toBeVisible()
   for (const key of ['digest', 'invoices', 'approval-queue', 'invoice', 'findings']) expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
+})
+
+it('the side pane lists every invoice of the batch, filters by colour and opens one', async () => {
+  const rows = [
+    { invoice_id: 'inv_r', job_id: 'j1', vendor_name: 'Công ty Đỏ', total_vnd: 1000, source_label: 'email', status: 'blocked', severity: 'red', job_status: 'completed', bot_states: [], reason: '', auto_paid_vnd: null, primary_action: 'Xem lý do' },
+    { invoice_id: 'inv_g', job_id: 'j2', vendor_name: 'Công ty Xanh', total_vnd: 2000, source_label: 'email', status: 'paid', severity: 'green', job_status: 'completed', bot_states: [], reason: '', auto_paid_vnd: 2000, primary_action: 'Xem biên nhận' },
+  ]
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  qc.setQueryData(['analysis', 'cnv_pane'], { proposal: null, batches: [{ batch_id: 'b1', created_at: '', total_count: 2, completed_count: 2, bulk_candidate_invoice_ids: [], rows }] })
+  const open = vi.fn()
+  render(<QueryClientProvider client={qc}><AnalysisDetail conversationId="cnv_pane" batchId="b1" onOpenInvoice={open} /></QueryClientProvider>)
+  expect(screen.getByText('Công ty Đỏ')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Đỏ' }))
+  expect(screen.queryByText('Công ty Xanh')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Công ty Đỏ/ }))
+  expect(open).toHaveBeenCalledWith('inv_r')
 })

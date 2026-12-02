@@ -53,11 +53,12 @@ type Props = {
   onOpenInvoice: (invoiceId: string) => void
   onOpenSource?: (source: NonNullable<import('../api/types').CitationSource['open']>) => void
   onOpenToday?: () => void
+  onOpenAnalysis?: (conversationId: string, batchId: string) => void
   onAskDigest?: (title: string, prompt: string) => void
   paneInvoiceId?: string | null
 }
 
-export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenSource, onOpenToday, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
+export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpenPurchaseOrder, draftTitle, sending, onSend, onNew, onAction, onUpload, onOpenInvoice, onOpenSource, onOpenToday, onOpenAnalysis, onAskDigest, paneInvoiceId, blocked, error, onRefresh, onArchive, localNotice, draftText, onDraftChange }: Props) {
   const orderId = conversation?.context?.purchase_order_id ?? purchaseOrderId
   const orderCard = orderId && <PurchaseOrderContextCard purchaseOrderId={orderId} onOpen={() => onOpenPurchaseOrder?.(orderId)} />
   const display = useBotDisplay(bot)
@@ -161,7 +162,7 @@ export function ChatView({ conversation, bot, invoiceId, purchaseOrderId, onOpen
                   <li key={m.message_id} id={m.role === 'user' ? `q-${m.message_id}` : undefined} className="scroll-mt-6">{m.role === 'user' ? <UserMessage message={m} /> : <AssistantMessage message={m} suppressActions={m === messages.at(-1) && analysisProposalFor === questions.at(-1)?.message_id && isAnalysisQuestion(questions.at(-1)?.text ?? '')} bot={bot} onOpenSource={onOpenSource} onAction={onAction} onRetry={() => { const index = messages.indexOf(m); const question = messages.slice(0, index).findLast((p) => p.role === 'user'); if (question) void onSend(question.text) }} />}</li>
                 ))}
                 {conversation && hasAnalysisTurn && bot === 'chief-accountant' && !invoiceId && !conversation.context?.invoice_id && !orderId && ['owner', 'accountant'].includes(readSession()?.user.role ?? '') && (
-                  <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
+                  <li><AnalysisFlow key={`${conversation.conversation_id}-${questions.at(-1)?.message_id}`} conversationId={conversation.conversation_id} onOpenInvoice={onOpenInvoice} onOpenDetail={onOpenAnalysis && ((batchId) => onOpenAnalysis(conversation.conversation_id, batchId))} onAction={onAction} onProposal={(available) => setAnalysisProposalFor(available ? questions.at(-1)?.message_id ?? null : null)} /></li>
                 )}
                 {invoice && (
                   <li>

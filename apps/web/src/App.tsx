@@ -362,6 +362,7 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
                 }}
                 onOpenPurchaseOrder={(id) => setPane({ kind: 'purchase_order', purchaseOrderId: id })}
                 onOpenToday={() => setPane({ kind: 'today' })}
+                onOpenAnalysis={(conversationId, batchId) => setPane({ kind: 'analysis', conversationId, batchId })}
                 onAskDigest={(title, prompt) => open({ botId: CHIEF, fresh: true, title, preparedText: prompt })}
                 paneInvoiceId={pane?.kind === 'invoice' ? pane.invoiceId : null}
               />

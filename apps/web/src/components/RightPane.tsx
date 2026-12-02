@@ -1,3 +1,4 @@
+import { AnalysisDetail } from './AnalysisFlow'
 import { AutoPayExplanation } from './AutoPayExplanation'
 import { BusinessHelp } from './BusinessHelp'
 import { uploadSourceLabel } from '../lib/upload-metadata'
@@ -48,6 +49,7 @@ export type Pane =
   | { kind: 'history'; period?: ReportPeriod }
   | { kind: 'summary' }
   | { kind: 'today' }
+  | { kind: 'analysis'; conversationId: string; batchId?: string }
   | { kind: 'mandate' }
   | { kind: 'stats'; period?: ReportPeriod }
   | { kind: 'expenses' }
@@ -62,6 +64,7 @@ const TITLE: Record<Pane['kind'], string> = {
   history: 'Lịch sử chi tiền',
   summary: 'Tóm tắt trong ngày',
   today: 'Hôm nay có gì?',
+  analysis: 'Kết quả kiểm hóa đơn',
   mandate: 'Quy tắc chi tiền',
   stats: 'Thống kê chi tiêu',
   expenses: 'Chi ngoài hóa đơn',
@@ -114,6 +117,7 @@ export function RightPane({ pane, onClose, onPane, onChat }: Props) {
         {pane.kind === 'history' && <HistoryView key={pane.period?.openKey ?? 'default'} period={pane.period} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'summary' && <SummaryView onPane={onPane} onChat={onChat} />}
         {pane.kind === 'today' && <TodayDigestPane onPane={onPane} onChat={onChat} />}
+        {pane.kind === 'analysis' && <AnalysisDetail conversationId={pane.conversationId} batchId={pane.batchId} onOpenInvoice={(invoiceId) => onPane({ kind: 'invoice', invoiceId })} />}
         {pane.kind === 'mandate' && <MandateView />}
         {pane.kind === 'stats' && <StatsView key={pane.period?.openKey ?? 'default'} period={pane.period} onPane={onPane} onChat={onChat} />}
         {pane.kind === 'expenses' && <ExpensesView />}

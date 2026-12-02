@@ -56,12 +56,13 @@ test('T18: ask, explicitly start, watch one batch stream, reload and act on real
     expect(stored.rows.map((r) => r.invoice_id)).toEqual(batch.rows.map((r: { invoice_id: string }) => r.invoice_id))
     return stored.completed_count
   }, { timeout: 750_000, intervals: [3_000, 5_000] }).toBe(batch.total_count)
-  await expect(restored.getByText(`${batch.total_count}/${batch.total_count} xong`)).toBeVisible()
+  await expect(restored.getByText(`${batch.total_count}/${batch.total_count} xong · 100%`)).toBeVisible()
   const state = await apiGet<ConversationAnalysis>(page, path)
   const stored = state.batches.find((b) => b.batch_id === batch.batch_id)!
   const row = stored.rows.find((r) => r.invoice_id === invoiceId)!
-  const item = restored.getByRole('listitem').filter({ hasText: row.vendor_name }).filter({ hasText: row.reason }).first()
-  await item.getByRole('button', { name: row.primary_action, exact: true }).click()
+  // The chat card only shows progress and counts; every invoice is listed in the side pane.
+  await restored.getByRole('button', { name: 'Xem chi tiết từng hóa đơn' }).click()
+  await rightPane(page, 'Kết quả kiểm hóa đơn').getByRole('button').filter({ hasText: row.vendor_name }).first().click()
   const detail = rightPane(page, 'Hóa đơn')
   await detail.getByRole('button', { name: /^Truy vết/ }).click()
   await detail.getByText('Xem bằng chứng', { exact: true }).first().click()

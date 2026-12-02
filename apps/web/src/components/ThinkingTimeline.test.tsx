@@ -32,9 +32,9 @@ it('A10 never rotates back to reading after composition begins', async () => {
   const t = setup()
   await t.emit('supervisor.step', '2026-11-29T10:00:00Z')
   await t.emit('supervisor.step', '2026-11-29T10:00:01Z')
-  await screen.findByText('Viết câu trả lời, kiểm từng con số')
+  await screen.findAllByText('Kế toán trưởng đang viết câu trả lời, kiểm từng con số…')
   await act(async () => { await new Promise((r) => setTimeout(r, 2400)) })
-  expect(screen.queryByText('Đọc câu hỏi, chọn bot cần hỏi')).toBeNull()
+  expect(screen.queryByText('Kế toán trưởng đang đọc câu hỏi, chọn bot cần hỏi…')).toBeNull()
 })
 
 it('A4 reads a finished reply stream only once when its events expired', async () => {
@@ -85,8 +85,8 @@ it('T15 keeps supervisor-only work visible, with every real tool call in order',
   await t.emit('supervisor.step', '2026-11-29T10:00:00Z')
   await t.emit('supervisor.tool_called', '2026-11-29T10:00:01Z', { tool_id: 'spending_summary' })
   await t.emit('supervisor.tool_called', '2026-11-29T10:00:02Z', { tool_id: 'payment_history' })
-  expect(screen.getByText(/Kế toán trưởng.*tổng chi/)).toBeInTheDocument()
-  expect(screen.getByText(/Kế toán trưởng.*lịch sử thanh toán/)).toBeInTheDocument()
+  expect(screen.getAllByText(/Kế toán trưởng.*tổng chi/).length).toBeGreaterThan(0)
+  expect(screen.getAllByText(/Kế toán trưởng.*lịch sử thanh toán/).length).toBeGreaterThan(0)
   await t.emit('job.completed', '2026-11-26T09:00:00Z')
   t.finish()
   fireEvent.click(await screen.findByRole('button', { name: /Đã làm gì · 3 bước/ }))
