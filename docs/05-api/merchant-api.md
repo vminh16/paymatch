@@ -292,6 +292,7 @@ T19 xử lý thứ tự sự kiện: `:link-purchase-order` cũng nhận hóa đ
 
 
 T15: Trích dẫn merchant bổ sung `source: {label, open?: {kind: invoice|purchase_order|vendor|stats|payments|cashflow, id?}}`, code dựng từ tool_call đã lưu cùng tenant/job/attempt; record kiểm lại tenant/quán trước khi trả liên kết. Nguồn không mở được hiện nhãn tiếng Việt. Không lưu source vào lịch sử nội bộ/AnswerSubmission. Nhấp số mở pane hoặc nguồn ngắn; bỏ hộp “Giá trị có nguồn”.
+Mỗi giá trị trích dẫn tìm trong output (mọi tool, kể cả tool bot dùng) đúng một dòng tin cậy có `invoice_id`/`purchase_order_id` mang chính giá trị đó; nếu thấy thì giá trị mở chứng từ ấy. Các giá trị trong cùng trích dẫn mà mở chứng từ khác nhau được tách thành nhiều trích dẫn cùng `tool_call_id`, nên mỗi số hóa đơn trong câu trả lời mở đúng hóa đơn ở pane bên.
 
 ### Phase 2 E1 — Lưu trữ và quản trị memory theo bot (02/12/2026)
 

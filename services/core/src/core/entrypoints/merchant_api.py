@@ -1,7 +1,7 @@
 """FastAPI process for merchant-api (port 8001, prefix /m) per contracts/openapi/core-merchant.yaml."""
 
 from __future__ import annotations
-from core.merchant.domain.citation_sources import citation_source
+from core.merchant.domain.citation_sources import split_by_source
 
 import asyncio
 import base64
@@ -3807,8 +3807,8 @@ def create_merchant_app(
                     return row is not None and (principal.role != 'store_manager' or row['store_id'] in principal.store_ids)
 
                 message['citations'] = [
-                    dict(c, source=citation_source(by_id.get(c['tool_call_id']), visible, c.get('values')))
-                    for c in message['citations']
+                    part for c in message['citations']
+                    for part in split_by_source(c, by_id.get(c['tool_call_id']), visible)
                 ]
                 if (
                     cfg.memory_agent_enabled and cfg.question_context_enabled and not message.get("scope_hidden")
