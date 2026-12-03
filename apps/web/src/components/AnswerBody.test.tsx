@@ -51,3 +51,12 @@ it('T15 cited values open code-built record sources, otherwise show a readable s
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('renders a markdown pipe table in the answer as a table with cited cells, never raw pipes', () => {
+  render(<AnswerBody text={'Hôm nay có 17 hóa đơn.\n\n| Nguồn | Số lượng |\n|---|---:|\n| Email | 9 |\n| Tải lên | 0 |'} citations={[{ tool_call_id: 'a', values: ['9'] }]} />)
+  const table = screen.getByRole('table')
+  expect(table).not.toHaveTextContent('|')
+  expect(screen.getAllByRole('row')).toHaveLength(3)
+  expect(screen.getByRole('columnheader', { name: 'Số lượng' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^9 ·/ })).toBeInTheDocument()
+})

@@ -59,6 +59,21 @@ function Structure({ text, inline }: { text: string; inline: (text: string) => R
   const blocks: ReactNode[] = []
   for (let index = 0; index < lines.length;) {
     if (!lines[index].trim()) { index++; continue }
+    // Models sometimes write a markdown pipe table in the text; show it as a table, never as raw pipes.
+    if (/^\s*\|.*\|\s*$/.test(lines[index])) {
+      const rows: string[][] = []
+      while (index < lines.length && /^\s*\|.*\|\s*$/.test(lines[index])) {
+        const cells = lines[index].trim().slice(1, -1).split('|').map((cell) => cell.trim())
+        if (!cells.every((cell) => /^:?-{2,}:?$/.test(cell))) rows.push(cells)
+        index++
+      }
+      const [head, ...body] = rows
+      blocks.push(<div key={index} className="overflow-x-auto rounded-xl border border-line"><table className="w-full text-[14px]">
+        <thead className="bg-canvas text-left"><tr>{head.map((cell, i) => <th key={i} className="px-3 py-2 font-semibold">{inline(cell)}</th>)}</tr></thead>
+        <tbody>{body.map((row, r) => <tr key={r} className="border-t border-line">{row.map((cell, i) => <td key={i} className="px-3 py-2">{inline(cell)}</td>)}</tr>)}</tbody>
+      </table></div>)
+      continue
+    }
     const list = /^(\s*)([-*+] |\d+[.)] )(.*)$/.exec(lines[index])
     if (list) {
       const ordered = /^\d/.test(list[2])
